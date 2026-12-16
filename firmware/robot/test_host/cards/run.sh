@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# PC tests for the card reader and Card Coding (no robot needed): g++ with Arduino stubs.
+# Checks card decoding/debounce, the Card Coding flow, and that every card program passes the
+# real Blocks validator. Run from anywhere: firmware/robot/test_host/cards/run.sh
+set -euo pipefail
+H="$(cd "$(dirname "$0")" && pwd)"; R="$H/../../src/blocks"; B="$H/build"; mkdir -p "$B"; cd "$B"
+F="-std=gnu++17 -DARDUINO=10819 -I$H/stubs -I$R -I$R/vm -fsanitize=address,undefined"
+g++ $F "$H/test_program.cpp" "$R/card_program.cpp" "$R/vm/program.cpp" -o test_program && ./test_program
+g++ $F "$H/test_reader.cpp" "$H/plat.cpp" "$R/card_reader.cpp" -o test_reader && ./test_reader | grep -v '^\[Cards\]'
+g++ $F "$H/test_flow.cpp" "$R/card_coding.cpp" "$R/card_program.cpp" "$R/vm/program.cpp" -o test_flow && ./test_flow

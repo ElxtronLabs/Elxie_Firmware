@@ -1,0 +1,393 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Elxie IR sensor test</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+:root{--bg:#F3F6F8;--panel:#FFFFFF;--ink:#15243B;--soft:#5A6B80;--line:#D5E0E7;--blue:#1E9FD8;--orange:#F2A33A;--purple:#8E5BD8;
+--pass:#1F8A4C;--warn:#B7791F;--fail:#C53030}
+*{box-sizing:border-box}
+body{margin:0;font-family:"Segoe UI",Inter,Arial,sans-serif;background:var(--bg);color:var(--ink)}
+header{display:flex;align-items:center;gap:16px;padding:14px 24px;background:var(--ink);color:#fff;position:sticky;top:0;z-index:5}
+header h1{font-size:20px;margin:0 16px 0 0;font-weight:700}
+header .st{font-size:14px;color:#B8C7D6}
+header .st b{color:#7FE0A8}
+button{font:inherit;font-size:14px;border:0;border-radius:8px;padding:8px 14px;background:var(--blue);color:#fff;cursor:pointer;font-weight:600}
+button.ghost{background:transparent;border:1px solid #9FB3C8;color:inherit}
+button.light{background:#E7EEF3;color:var(--ink)}
+button:disabled{opacity:.45;cursor:default}
+main{display:grid;grid-template-columns:1.35fr 1fr;gap:20px;padding:20px 24px;max-width:1600px;margin:0 auto}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
+.panel h2{margin:0 0 4px;font-size:18px}
+.panel .hint{margin:0 0 14px;color:var(--soft);font-size:14px;line-height:1.45}
+.full{grid-column:1/-1}
+/* front view */
+.front{position:relative}
+.row{display:flex;gap:8px;align-items:flex-end}
+.tile{flex:1;min-width:0;border:2px solid var(--line);border-radius:10px;padding:6px 6px 8px;text-align:center;background:#fff;transition:background .1s}
+.tile .ch{font-weight:700;font-size:15px}
+.tile .nm{font-size:12px;color:var(--soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.tile .bar{height:70px;background:#EDF2F5;border-radius:6px;margin:6px 0;position:relative;overflow:hidden}
+.tile .bar i{position:absolute;left:0;right:0;bottom:0;background:#2E3B4E}
+.tile .bar s{position:absolute;left:0;right:0;height:2px;background:var(--orange)}
+.tile .v{font-variant-numeric:tabular-nums;font-weight:700;font-size:16px}
+.tile .mm{font-size:11px;color:var(--soft);font-variant-numeric:tabular-nums}
+.tile.hot{box-shadow:0 0 0 3px var(--orange)}
+.tile.found{box-shadow:0 0 0 3px var(--pass)}
+.grp{margin:14px 0 4px;font-size:13px;font-weight:700;color:var(--soft);text-transform:uppercase;letter-spacing:.06em;display:flex;justify-content:space-between}
+.robot{border:3px solid #9FB3C8;border-radius:40px 40px 22px 22px;padding:16px;background:#FAFCFD}
+.corners{display:flex;justify-content:space-between}
+.corners .tile{flex:none;width:150px}
+.lr{display:flex;justify-content:space-between;font-size:12px;color:var(--soft);margin-top:6px}
+.tag{display:inline-block;border-radius:999px;padding:2px 10px;font-size:12px;font-weight:700}
+/* card */
+.cells{display:flex;gap:6px;margin:8px 0}
+.cell{flex:1;text-align:center;border-radius:8px;padding:8px 0;font-weight:700;border:2px solid var(--purple)}
+.cell.W{background:#fff;color:var(--ink)} .cell.B{background:#15243B;color:#fff}
+.cell small{display:block;font-weight:400;font-size:11px;opacity:.8}
+.decode{font-size:28px;font-weight:800;margin:6px 0}
+/* tables */
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{text-align:left;padding:5px 8px;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+th{background:#EEF4F8}
+.PASS{color:var(--pass);font-weight:700}.WARN{color:var(--warn);font-weight:700}.FAIL{color:var(--fail);font-weight:700}
+.big{font-size:20px;font-weight:700;margin:8px 0}
+.prog{height:8px;background:#EDF2F5;border-radius:4px;overflow:hidden;margin:8px 0}
+.prog i{display:block;height:100%;background:var(--blue);width:0}
+pre{background:#0E1726;color:#CFE3F5;border-radius:10px;padding:10px 12px;font-size:12px;height:180px;overflow:auto;margin:8px 0 0;white-space:pre-wrap}
+code.out{display:block;background:#EEF4F8;border-radius:8px;padding:10px;font-size:13px;margin-top:8px;white-space:pre-wrap}
+.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input[type=text]{font:inherit;font-size:14px;padding:7px 10px;border:1px solid var(--line);border-radius:8px;flex:1}
+select{font:inherit;font-size:14px;padding:7px 10px;border-radius:8px;border:1px solid var(--line)}
+.nosupport{background:#FFF4E5;border:1px solid #F2A33A;border-radius:10px;padding:12px 16px;margin:16px 24px;display:none}
+</style>
+</head>
+<body>
+<header>
+  <h1>Elxie · IR sensor test</h1>
+  <button id="btnConnect">Connect Elxie</button>
+  <button id="btnStream" class="ghost" disabled>Pause</button>
+  <span class="st" id="status">Not connected. Plug the robot in by USB (Home firmware), close any serial monitor, then press Connect.</span>
+</header>
+<div class="nosupport" id="nosupport">This page needs <b>Chrome</b> or <b>Edge</b> on a computer (Web Serial). Open it there.</div>
+<main>
+  <section class="panel full">
+    <h2>Live view · looking at the robot from the front</h2>
+    <p class="hint">Raw ADC value of each mux channel (0–4095), 20 times a second. Lower bar = more light reflected (white, or something close). Small numbers under each bar are the lowest and highest values seen; <b>Reset min/max</b> clears them.</p>
+    <div class="robot">
+      <div class="grp"><span>Front corner sensors (obstacle)</span><span></span></div>
+      <div class="corners" id="corners"></div>
+      <div class="grp"><span>Floor line array · 8 sensors along the front edge</span><span id="lineNote"></span></div>
+      <div class="row" id="lineRow"></div>
+      <div class="lr"><span>◀ your left (robot’s right)</span><span>your right (robot’s left) ▶</span></div>
+      <div class="grp"><span>Card slot · 6 sensors</span><span id="cardNote"></span></div>
+      <div class="row" id="cardRow"></div>
+      <div class="lr"><span>◀ your left</span><span>your right ▶</span></div>
+    </div>
+    <div class="ctl" style="margin-top:12px"><button class="light" id="btnReset">Reset min/max</button>
+    <span class="hint" style="margin:0">Order shown is the firmware’s map. Use the <b>Order finder</b> below to check it on this robot.</span></div>
+  </section>
+
+  <section class="panel">
+    <h2>Order finder</h2>
+    <p class="hint">Finds which mux channel each physical sensor is on. Keep every sensor uncovered (slot empty, robot lifted off the floor or on a plain dark surface), press <b>Start</b>, then cover one sensor at a time with a white paper or a fingertip, from <b>your left to your right</b> as you face the robot’s front.</p>
+    <div class="ctl"><select id="ofArray"><option value="line">Floor line array (8)</option><option value="card">Card slot (6)</option></select>
+      <button id="ofStart" disabled>Start</button><button class="light" id="ofSkip" disabled>Skip</button><button class="light" id="ofRedo" disabled>Redo last</button></div>
+    <div class="big" id="ofMsg">Connect first.</div>
+    <div class="prog"><i id="ofProg"></i></div>
+    <table id="ofTable"></table>
+    <code class="out" id="ofOut" style="display:none"></code>
+  </section>
+
+  <section class="panel">
+    <h2>Card decode</h2>
+    <p class="hint">What the card reader sees right now, using the white/black lines saved by CALIBRATE_CARDS. Cells in card order (b0 at the top of the card).</p>
+    <div class="cells" id="cells"></div>
+    <div class="decode" id="decode">–</div>
+    <div class="hint" id="thr" style="margin:0"></div>
+    <div class="grp" style="margin-top:18px"><span>Stuck / dead check</span><span></span></div>
+    <p class="hint">Press Start, then for 10 seconds wave a white paper over <b>every</b> sensor (corners, line array) and slide a white card in and out of the slot.</p>
+    <div class="ctl"><button id="scStart" disabled>Start 10 s check</button><span id="scMsg" class="hint" style="margin:0"></span></div>
+    <div class="prog"><i id="scProg"></i></div>
+    <table id="scTable"></table>
+  </section>
+
+  <section class="panel full">
+    <h2>Serial</h2>
+    <div class="ctl"><input type="text" id="cmd" placeholder="Send a command, e.g. cards?   irinfo?   cardtest" disabled><button id="btnSend" disabled>Send</button>
+    <label class="hint" style="margin:0"><input type="checkbox" id="showIr"> show IR lines</label></div>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const CARD_NAMES = ["?", "START", "STOP", "Forward", "Back", "Turn left", "Turn right", "Spin", "Wait", "Beep", "Flash lights", "Happy"];
+const CELL_NAMES = ["b0", "b1", "b2", "b3", "b4", "P"];
+// Channel map: replaced by the robot's "irinfo?" answer when connected.
+let MAP = { line: [0, 1, 2, 3, 4, 5, 6, 7], corner: [9, 15], card: [14, 8, 10, 12, 13, 11], thr: null };
+const raw = new Array(16).fill(0), mn = new Array(16).fill(4095), mx = new Array(16).fill(0);
+const tiles = {};
+let port = null, reader = null, writer = null, streaming = false, gotData = false;
+
+if (!("serial" in navigator)) { $("nosupport").style.display = "block"; $("btnConnect").disabled = true; }
+
+// ------------------------------------------------------------ drawing
+function tile(ch, name, color) {
+  const d = document.createElement("div");
+  d.className = "tile"; d.style.borderColor = color;
+  d.innerHTML = `<div class="ch">ch ${ch}</div><div class="nm">${name}</div><div class="bar"><i></i><s style="display:none"></s></div><div class="v">–</div><div class="mm">–</div>`;
+  tiles[ch] = { el: d, bar: d.querySelector(".bar i"), thr: d.querySelector(".bar s"), v: d.querySelector(".v"), mm: d.querySelector(".mm") };
+  return d;
+}
+function build() {
+  for (const k in tiles) delete tiles[k];
+  const c = $("corners"); c.innerHTML = "";
+  // From the front, the robot's front-right corner (C2) is on your left.
+  c.append(tile(MAP.corner[1], "C2 · robot front-right", "var(--orange)"), tile(MAP.corner[0], "C1 · robot front-left", "var(--orange)"));
+  const lr = $("lineRow"); lr.innerHTML = "";
+  // IR_LINE_CHANNELS runs robot-left -> robot-right, so from the front it is reversed.
+  [...MAP.line].reverse().forEach((ch) => lr.append(tile(ch, "Line " + (MAP.line.indexOf(ch) + 1), "var(--blue)")));
+  const cr = $("cardRow"); cr.innerHTML = "";
+  MAP.card.forEach((ch, i) => cr.append(tile(ch, "cell " + CELL_NAMES[i], "var(--purple)")));
+  $("lineNote").textContent = "Line 1 = robot’s left (firmware order)";
+  $("cardNote").textContent = "b0 … P";
+  const cells = $("cells"); cells.innerHTML = "";
+  CELL_NAMES.forEach((n, i) => { const e = document.createElement("div"); e.className = "cell B"; e.id = "cell" + i; e.innerHTML = `${n}<small>ch ${MAP.card[i]}</small>`; cells.append(e); });
+  if (MAP.thr) {
+    $("thr").textContent = "White/black lines: " + MAP.card.map((ch, i) => `ch ${ch} ${MAP.thr[i]}`).join(" · ");
+    MAP.card.forEach((ch, i) => { const t = tiles[ch].thr; t.style.display = "block"; t.style.bottom = (MAP.thr[i] / 4095 * 100) + "%"; });
+  }
+  render();
+}
+function shade(v) { const g = Math.round(255 - (v / 4095) * 200); return `rgb(${g},${g},${Math.min(255, g + 8)})`; }
+function render() {
+  for (let ch = 0; ch < 16; ch++) {
+    const t = tiles[ch]; if (!t) continue;
+    if (!gotData) continue;
+    t.bar.style.height = (raw[ch] / 4095 * 100) + "%";
+    t.v.textContent = raw[ch];
+    t.mm.textContent = mx[ch] >= mn[ch] ? `${mn[ch]}–${mx[ch]}` : "–";
+    t.el.style.background = shade(raw[ch]);
+    t.el.style.color = raw[ch] > 2400 ? "#fff" : "";
+    t.mm.style.color = raw[ch] > 2400 ? "#D5E0E7" : "";
+    t.el.querySelector(".nm").style.color = raw[ch] > 2400 ? "#D5E0E7" : "";
+  }
+}
+
+// ------------------------------------------------------------ serial
+async function connect() {
+  try {
+    port = await navigator.serial.requestPort();
+    await port.open({ baudRate: 115200, bufferSize: 16384 });
+  } catch (e) { status("Not connected: " + e.message); return; }
+  writer = port.writable.getWriter();
+  status("Connected. Asking the robot for its sensor map…");
+  $("btnConnect").textContent = "Disconnect";
+  ["btnStream", "cmd", "btnSend", "ofStart", "scStart"].forEach((id) => $(id).disabled = false);
+  readLoop();
+  await send("irinfo?");
+  await send("cards?");
+  await send("irstream on"); streaming = true; $("btnStream").textContent = "Pause";
+  setTimeout(() => { if (!gotData) status("Connected, but no IR data yet. Is the latest Home firmware (with irstream) on the robot?", true); }, 2500);
+}
+async function disconnect() {
+  try { await send("irstream off"); } catch (e) {}
+  try { reader && await reader.cancel(); } catch (e) {}
+  try { writer && writer.releaseLock(); } catch (e) {}
+  try { port && await port.close(); } catch (e) {}
+  port = null; writer = null; reader = null; streaming = false; gotData = false;
+  $("btnConnect").textContent = "Connect Elxie";
+  ["btnStream", "cmd", "btnSend", "ofStart", "scStart"].forEach((id) => $(id).disabled = true);
+  status("Disconnected.");
+}
+async function send(cmd) {
+  if (!writer) return;
+  await writer.write(new TextEncoder().encode(cmd + "\n"));
+  log("> " + cmd);
+}
+async function readLoop() {
+  const dec = new TextDecoder();
+  let buf = "";
+  try {
+    while (port && port.readable) {
+      reader = port.readable.getReader();
+      try {
+        for (;;) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buf += dec.decode(value, { stream: true });
+          let i;
+          while ((i = buf.indexOf("\n")) >= 0) { onLine(buf.slice(0, i).replace(/\r$/, "")); buf = buf.slice(i + 1); }
+        }
+      } finally { reader.releaseLock(); }
+    }
+  } catch (e) { status("Connection lost: " + e.message, true); }
+}
+function onLine(line) {
+  if (line.startsWith("IR ")) { onIr(line); if ($("showIr").checked) log(line); return; }
+  log(line);
+  let m;
+  if ((m = line.match(/^IRINFO line ([\d,]+) corner ([\d,]+) card ([\d,]+) thr ([\d,]+)/))) {
+    MAP = { line: m[1].split(",").map(Number), corner: m[2].split(",").map(Number), card: m[3].split(",").map(Number), thr: m[4].split(",").map(Number) };
+    build();
+  }
+}
+function onIr(line) {
+  const p = line.split(" ");
+  const v = p[1].split(",").map(Number);
+  if (v.length !== 16 || v.some(isNaN)) return;
+  for (let ch = 0; ch < 16; ch++) { raw[ch] = v[ch]; if (v[ch] < mn[ch]) mn[ch] = v[ch]; if (v[ch] > mx[ch]) mx[ch] = v[ch]; }
+  if (!gotData) { gotData = true; status("<b>Live</b> · 20 readings a second"); }
+  const cells = p[2] || "", code = p[3] || "-";
+  for (let i = 0; i < 6; i++) { const e = $("cell" + i); if (e) e.className = "cell " + (cells[i] === "W" ? "W" : "B"); }
+  $("decode").textContent = code === "-" ? "Slot empty" : code === "x" ? "Not a valid card (bad parity)" : `Card ${code} · ${CARD_NAMES[+code] || "unused code"}`;
+  finderTick(); stuckTick();
+  render();
+}
+function status(html, warn) { $("status").innerHTML = html; $("status").style.color = warn ? "#FFD08A" : ""; }
+const logLines = [];
+function log(s) { logLines.push(s); if (logLines.length > 300) logLines.shift(); const l = $("log"); l.textContent = logLines.join("\n"); l.scrollTop = l.scrollHeight; }
+
+// ------------------------------------------------------------ order finder
+let of = null;   // { arr, expected (front-view left->right), base[], pos, found[], phase, holdCh, holdSince }
+function finderStart() {
+  const arr = $("ofArray").value;
+  const expected = arr === "line" ? [...MAP.line].reverse() : [...MAP.card];
+  of = { arr, expected, base: raw.slice(), pos: 0, found: [], phase: "cover", holdCh: -1, holdSince: 0 };
+  ["ofSkip", "ofRedo"].forEach((id) => $(id).disabled = false);
+  $("ofOut").style.display = "none";
+  Object.values(tiles).forEach((t) => t.el.classList.remove("found", "hot"));
+  finderShow();
+}
+function finderShow() {
+  const n = of.expected.length;
+  $("ofProg").style.width = (of.pos / n * 100) + "%";
+  if (of.pos >= n) { finderDone(); return; }
+  $("ofMsg").textContent = of.phase === "cover"
+    ? `Cover sensor ${of.pos + 1} of ${n}, counting from your left, and hold still…`
+    : "Got it. Now uncover it.";
+  let h = "<tr><th>From your left</th><th>Found channel</th><th>Firmware expects</th><th></th></tr>";
+  for (let i = 0; i < n; i++) {
+    const f = of.found[i], e = of.expected[i];
+    const verdict = f === undefined ? "" : f === null ? '<span class="WARN">skipped</span>' : f === e ? '<span class="PASS">match</span>' : '<span class="FAIL">different</span>';
+    h += `<tr><td>${i + 1}</td><td>${f === undefined ? (i === of.pos ? "…" : "") : f === null ? "–" : "ch " + f}</td><td>ch ${e}</td><td>${verdict}</td></tr>`;
+  }
+  $("ofTable").innerHTML = h;
+}
+function finderTick() {
+  if (!of || of.pos >= of.expected.length) return;
+  const now = performance.now();
+  // biggest change from the baseline, over all 16 channels (finds wiring mix-ups too)
+  let best = -1, bestD = 0;
+  for (let ch = 0; ch < 16; ch++) {
+    const d = Math.abs(raw[ch] - of.base[ch]);
+    const need = Math.max(350, of.base[ch] * 0.25);
+    if (d > need && d > bestD) { best = ch; bestD = d; }
+  }
+  Object.values(tiles).forEach((t) => t.el.classList.remove("hot"));
+  if (best >= 0 && tiles[best]) tiles[best].el.classList.add("hot");
+  if (of.phase === "cover") {
+    if (best >= 0 && of.found.indexOf(best) < 0) {
+      if (best !== of.holdCh) { of.holdCh = best; of.holdSince = now; }
+      else if (now - of.holdSince > 500) { of.found[of.pos] = best; tiles[best] && tiles[best].el.classList.add("found"); of.phase = "release"; finderShow(); }
+    } else { of.holdCh = -1; }
+  } else if (of.phase === "release") {
+    const ch = of.found[of.pos];
+    if (Math.abs(raw[ch] - of.base[ch]) < Math.max(350, of.base[ch] * 0.25) / 2) { of.pos++; of.phase = "cover"; of.holdCh = -1; finderShow(); }
+  }
+}
+function finderSkip() { if (!of || of.pos >= of.expected.length) return; of.found[of.pos] = null; of.pos++; of.phase = "cover"; finderShow(); }
+function finderRedo() {
+  if (!of || of.pos === 0 && of.phase === "cover") return;
+  if (of.phase === "cover") of.pos--;
+  const ch = of.found[of.pos]; if (ch != null && tiles[ch]) tiles[ch].el.classList.remove("found");
+  of.found.length = of.pos; of.phase = "cover"; of.holdCh = -1; finderShow();
+}
+function finderDone() {
+  const f = of.found, e = of.expected, n = e.length;
+  finderShowRows();
+  const complete = f.every((c) => c !== null && c !== undefined);
+  const same = complete && f.every((c, i) => c === e[i]);
+  const reversed = complete && f.every((c, i) => c === e[n - 1 - i]);
+  let msg, out = "";
+  if (same) msg = "✓ Matches the firmware’s order.";
+  else if (!complete) msg = "Some sensors were skipped. Run it again to check them all.";
+  else {
+    msg = reversed ? "The order is reversed compared with the firmware." : "The order is different from the firmware.";
+    if (of.arr === "line") out = "Suggested fix in firmware/robot/src/blocks/blocks_config.h (robot’s left → right):\n#define IR_LINE_CHANNELS   { " + [...f].reverse().join(", ") + " }";
+    else out = "Found, from your left to your right: ch " + f.join(", ") + "\nIf the card goes in with b0 on your left, CARD_CHANNELS in blocks_config.h would be:\n#define CARD_CHANNELS      { " + f.join(", ") + " }    // b0, b1, b2, b3, b4, P\nCheck with a real card before changing it.";
+  }
+  const groupCh = of.arr === "line" ? MAP.line : MAP.card;
+  const strays = f.filter((c) => c != null && groupCh.indexOf(c) < 0);
+  if (strays.length) out += (out ? "\n\n" : "") + "Unexpected channel(s) " + strays.join(", ") + " reacted: they belong to another group. Check the wiring, or the sensor you covered.";
+  $("ofMsg").innerHTML = msg;
+  $("ofProg").style.width = "100%";
+  $("ofOut").style.display = out ? "block" : "none"; $("ofOut").textContent = out;
+  log("ORDER " + of.arr + ": found " + f.map((c) => c == null ? "-" : c).join(",") + " expected " + e.join(","));
+}
+function finderShowRows() {
+  const n = of.expected.length;
+  let h = "<tr><th>From your left</th><th>Found channel</th><th>Firmware expects</th><th></th></tr>";
+  for (let i = 0; i < n; i++) {
+    const f = of.found[i], e = of.expected[i];
+    const verdict = f == null ? '<span class="WARN">skipped</span>' : f === e ? '<span class="PASS">match</span>' : '<span class="FAIL">different</span>';
+    h += `<tr><td>${i + 1}</td><td>${f == null ? "–" : "ch " + f}</td><td>ch ${e}</td><td>${verdict}</td></tr>`;
+  }
+  $("ofTable").innerHTML = h;
+}
+
+// ------------------------------------------------------------ stuck / dead check
+let sc = null;
+function stuckStart() {
+  sc = { t0: performance.now(), mn: new Array(16).fill(4095), mx: new Array(16).fill(0), n: 0 };
+  $("scMsg").textContent = "Wave a white paper over every sensor now…"; $("scTable").innerHTML = "";
+}
+function stuckTick() {
+  if (!sc) return;
+  for (let ch = 0; ch < 16; ch++) { sc.mn[ch] = Math.min(sc.mn[ch], raw[ch]); sc.mx[ch] = Math.max(sc.mx[ch], raw[ch]); }
+  sc.n++;
+  const t = (performance.now() - sc.t0) / 10000;
+  $("scProg").style.width = Math.min(100, t * 100) + "%";
+  if (t >= 1) stuckDone();
+}
+function groupOf(ch) {
+  if (MAP.line.indexOf(ch) >= 0) return "Line " + (MAP.line.indexOf(ch) + 1);
+  if (MAP.card.indexOf(ch) >= 0) return "Card " + CELL_NAMES[MAP.card.indexOf(ch)];
+  if (ch === MAP.corner[0]) return "Corner C1 (front-left)";
+  if (ch === MAP.corner[1]) return "Corner C2 (front-right)";
+  return "unused";
+}
+function stuckDone() {
+  let h = "<tr><th>ch</th><th>Sensor</th><th>Min</th><th>Max</th><th>Range</th><th>Result</th></tr>", fails = 0, warns = 0;
+  for (let ch = 0; ch < 16; ch++) {
+    const lo = sc.mn[ch], hi = sc.mx[ch], r = hi - lo;
+    let v = "PASS", why = "reacts";
+    if (hi <= 5) { v = "FAIL"; why = "stuck at 0 (short / no power?)"; }
+    else if (lo >= 4090) { v = "FAIL"; why = "stuck at 4095 (open / not connected?)"; }
+    else if (r < 150) { v = "WARN"; why = "barely changed: covered it?"; }
+    if (v === "FAIL") fails++; if (v === "WARN") warns++;
+    h += `<tr><td>${ch}</td><td>${groupOf(ch)}</td><td>${lo}</td><td>${hi}</td><td>${r}</td><td class="${v}">${v} · ${why}</td></tr>`;
+  }
+  $("scTable").innerHTML = h;
+  $("scMsg").innerHTML = fails ? `<span class="FAIL">${fails} channel(s) failed</span>` : warns ? `<span class="WARN">${warns} channel(s) need a second look</span>` : '<span class="PASS">All 16 channels react</span>';
+  log(`STUCKCHECK fail ${fails} warn ${warns}`);
+  sc = null;
+}
+
+// ------------------------------------------------------------ buttons
+$("btnConnect").onclick = () => port ? disconnect() : connect();
+$("btnStream").onclick = async () => { streaming = !streaming; await send("irstream " + (streaming ? "on" : "off")); $("btnStream").textContent = streaming ? "Pause" : "Resume"; };
+$("btnReset").onclick = () => { mn.fill(4095); mx.fill(0); render(); };
+$("btnSend").onclick = () => { const c = $("cmd").value.trim(); if (c) { send(c); $("cmd").value = ""; } };
+$("cmd").addEventListener("keydown", (e) => { if (e.key === "Enter") $("btnSend").click(); });
+$("ofStart").onclick = finderStart;
+$("ofSkip").onclick = finderSkip;
+$("ofRedo").onclick = finderRedo;
+$("scStart").onclick = stuckStart;
+window.addEventListener("beforeunload", () => { if (writer) writer.write(new TextEncoder().encode("irstream off\n")); });
+build();
+</script>
+</body>
+</html>
