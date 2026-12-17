@@ -9,7 +9,7 @@
 // ========================================
 #define DEVICE_NAME "ELXIE"
 #define FIRMWARE_VERSION "3.0.0"
-#define ROBOT_FW_DATE "2026.12.15"   // printed at start; bump with every firmware change (remote: REMOTE_FW_VERSION)
+#define ROBOT_FW_DATE "2026.12.15" // printed at start; bump with every firmware change (remote: REMOTE_FW_VERSION)
 
 // ========================================
 // MOTOR DRIVER (TB6612FNG) PINS & DEFAULTS
@@ -27,7 +27,7 @@
 // RC, the pet moves (MotorController) and Elxie Blocks (src/blocks/motors.cpp).
 // Oct 2026 robots: the left motor is wired reversed (Forward made the robot spin left).
 #define MOTOR_A_INVERT 0
-#define MOTOR_B_INVERT 0 // Dec 2026: left motor rewired (was 1)
+#define MOTOR_B_INVERT 1 // left wheel: 1 = forward on this robot (checked with dirtest, 15 Dec 2026)
 
 constexpr int DEFAULT_SPEED = 180;
 
@@ -47,10 +47,10 @@ constexpr int DEFAULT_SPEED = 180;
 // drift to one side. Elxie Blocks has its own heading hold (HEADING_HOLD_KP in blocks_config.h).
 // Both depend on IMU_YAW_SIGN in src/blocks/blocks_config.h: check it with "yawtest" over USB.
 #define DRIVE_HOLD_ENABLE 1
-#define DRIVE_HOLD_KP 3.0f        // PWM (of 255) per degree of heading drift
-#define DRIVE_HOLD_MAX 40         // largest correction, PWM
-#define DRIVE_HOLD_MIN_PWM 60     // slower than this the hold is off
-#define DRIVE_HOLD_GIVEUP_DEG 30  // drift larger than this = something is wrong: hold switches off
+#define DRIVE_HOLD_KP 3.0f       // PWM (of 255) per degree of heading drift
+#define DRIVE_HOLD_MAX 40        // largest correction, PWM
+#define DRIVE_HOLD_MIN_PWM 60    // slower than this the hold is off
+#define DRIVE_HOLD_GIVEUP_DEG 30 // drift larger than this = something is wrong: hold switches off
 
 // Per-wheel trim (1.00 = no change), separate for forward and backward, because cheap gear
 // motors often differ in one direction only. Lower the faster wheel: "drivetest" over USB
@@ -121,9 +121,9 @@ constexpr uint8_t BOTTOM_CH[4] = {10, 8, 12, 13}; // FL, FR, RL, RR
 // so the pin sees pack x 47/147 (meter, Oct 2026: pack 7.72 V, GPIO7 2.47 V).
 // Percent: Li-ion curve on the per-cell voltage (pack / 2).
 #define BATT_CELLS 2
-#define BATT_R_TOP_OHM 100000.0f  // battery side
+#define BATT_R_TOP_OHM 100000.0f   // battery side
 #define BATT_R_BOTTOM_OHM 47000.0f // to GND
-#define BATT_CAL 1.000f           // multimeter / reading, if a robot reads off
+#define BATT_CAL 1.000f            // multimeter / reading, if a robot reads off
 #define BATT_WARN_PCT 35
 #define BATT_CLEAR_PCT 40
 #define BATT_SAMPLE_MS 2000UL
