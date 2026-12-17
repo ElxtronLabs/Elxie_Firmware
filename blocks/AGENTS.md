@@ -3,6 +3,18 @@
 You are working on **Elxie Block Code**, a block-coding platform (ages 5–12) for the Elxie robot (ESP32-S3).
 Paths below are relative to `blocks/`. Read `docs/ARCHITECTURE.md` for design context, but note that its React/Vite/pnpm package layout describes a proposed architecture. The current editor is browser JavaScript in `apps/studio/`; the independent Next.js companion is `../../elxie-ui`. Read the relevant `spec/*.md` before touching code in that area.
 
+## Product architecture
+
+Follow the parent firmware AGENTS.md and the approved
+ELXIE_CORE.md, ARCHITECTURE.md and PROTOCOLS.md in the
+common workspace docs/ directory.
+
+The Blocks architecture described in local documentation
+must not override the approved system architecture.
+
+Prioritize Milestone 1 requirements. Preserve existing
+Blocks functionality without expanding unrelated features.
+
 ## The contract comes first
 - `spec/opcodes.json` is the single source of truth for opcodes, syscalls, events, enums, limits and error codes.
 - **Never hand-edit** generated opcode files. Edit the JSON and run `python3 tools/gen_opcodes.py`: it updates the canonical C++ header, protocol TypeScript constants, studio JS constants and the integrated robot header in `../firmware/robot/src/blocks/vm/` when present. Use `--check` for verification without writes.
@@ -22,6 +34,16 @@ If you change VM behavior on purpose: `tests/run_tests.sh --update`, then show t
 - Legacy standalone hardware constants live in `firmware/main/board_config.h`; integrated robot configuration lives in `../firmware/robot/src/blocks/blocks_config.h`. Do not change pins without confirmed hardware requirements.
 - Shared editor/compiler code is owned here and copied to the companion by the sync tool. Keep UI-specific bridge code in the UI repository.
 - The compiler must follow every rule in `spec/02-bytecode.md` → "Compiler rules" (END per script, argument order, PUSH sizing, source map, stack-depth check).
+- Reuse the existing VM for physical card programs,
+  miniature IF/THEN rules and full block programs wherever
+  practical.
+- Program Manager owns execution authorization, profile
+  isolation, persistence and progression restrictions.
+- VM hardware operations must use shared hardware services
+  and the centralized safety supervisor.
+- Uploading a program must not automatically execute it.
+- Enforce programming unlocks on the robot, not only in
+  the companion application.
 
 ## Code style
 - Preserve the existing browser JavaScript architecture; do not introduce React, Zustand or a package migration for routine fixes. Keep generated TypeScript constants compatible with strict TypeScript.
