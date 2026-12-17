@@ -3,6 +3,7 @@
 #include <Wire.h>
 #include <math.h>
 #include "../blocks/blocks_config.h" // IMU_YAW_SIGN: one setting for games and Blocks
+#include "MotorOutput.h"
 
 // MPU6050 registers
 static const uint8_t kRegGyroConfig = 0x1B;
@@ -10,15 +11,7 @@ static const uint8_t kRegGyroZ = 0x47;
 
 void MotorController::begin()
 {
-    pinMode(PIN_STBY, OUTPUT);
-    pinMode(PIN_AIN1, OUTPUT);
-    pinMode(PIN_AIN2, OUTPUT);
-    pinMode(PIN_BIN1, OUTPUT);
-    pinMode(PIN_BIN2, OUTPUT);
-    pinMode(PIN_PWMA, OUTPUT);
-    pinMode(PIN_PWMB, OUTPUT);
-
-    digitalWrite(PIN_STBY, LOW);
+    motor_output::begin();
     enabled = false;
 }
 
@@ -214,35 +207,27 @@ void MotorController::update()
 
 void MotorController::driveMotorA(int speed, bool forward)
 {
-    if (MOTOR_A_INVERT)
-        forward = !forward;
-    digitalWrite(PIN_AIN1, forward ? HIGH : LOW);
-    digitalWrite(PIN_AIN2, forward ? LOW : HIGH);
-    analogWrite(PIN_PWMA, constrain(speed, 0, 255));
+    speed = constrain(speed, 0, 255);
+    motor_output::writeWheel(false, forward ? speed : -speed);
 }
 
 void MotorController::driveMotorB(int speed, bool forward)
 {
-    if (MOTOR_B_INVERT)
-        forward = !forward;
-    digitalWrite(PIN_BIN1, forward ? HIGH : LOW);
-    digitalWrite(PIN_BIN2, forward ? LOW : HIGH);
-    analogWrite(PIN_PWMB, constrain(speed, 0, 255));
+    speed = constrain(speed, 0, 255);
+    motor_output::writeWheel(true, forward ? speed : -speed);
 }
 
 void MotorController::stop()
 {
     reqLeft = reqRight = outLeft = outRight = 0;
     holding = false;
-    analogWrite(PIN_PWMA, 0);
-    analogWrite(PIN_PWMB, 0);
-    digitalWrite(PIN_STBY, LOW);
+    motor_output::stop();
     enabled = false;
 }
 
 void MotorController::enable()
 {
-    digitalWrite(PIN_STBY, HIGH);
+    motor_output::enable();
     enabled = true;
 }
 

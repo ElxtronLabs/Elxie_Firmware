@@ -1,0 +1,40 @@
+#include <assert.h>
+
+#include <map>
+
+#include <Arduino.h>
+
+#include "../../src/config/BoardConfig.h"
+#include "../../src/hardware/MotorOutput.h"
+
+static std::map<int, int> modes;
+static std::map<int, int> digital;
+static std::map<int, int> pwm;
+
+void pinMode(uint8_t pin, uint8_t mode) { modes[pin] = mode; }
+void digitalWrite(uint8_t pin, uint8_t value) { digital[pin] = value; }
+void analogWrite(uint8_t pin, int value) { pwm[pin] = value; }
+
+int main() {
+  motor_output::begin();
+  assert(modes[PIN_STBY] == OUTPUT);
+  assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0);
+  assert(digital[PIN_STBY] == LOW);
+
+  motor_output::writeWheel(true, 140);
+  assert(digital[PIN_BIN1] == LOW && digital[PIN_BIN2] == HIGH);  // left motor is inverted
+  assert(pwm[PIN_PWMB] == 140);
+
+  motor_output::writeWheel(false, -300);
+  assert(digital[PIN_AIN1] == LOW && digital[PIN_AIN2] == HIGH);
+  assert(pwm[PIN_PWMA] == 255);  // bounded output
+
+  motor_output::stop();
+  assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0);
+  assert(digital[PIN_STBY] == LOW);
+
+  motor_output::brake();
+  assert(digital[PIN_STBY] == HIGH);
+  assert(digital[PIN_AIN1] == HIGH && digital[PIN_AIN2] == HIGH && pwm[PIN_PWMA] == 255);
+  assert(digital[PIN_BIN1] == HIGH && digital[PIN_BIN2] == HIGH && pwm[PIN_PWMB] == 255);
+}
