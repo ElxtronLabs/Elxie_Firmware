@@ -3,7 +3,15 @@
 const fs = require('fs'), path = require('path'), cp = require('child_process');
 const ROOT = path.resolve(__dirname, '../..');
 global.window = global;
-global.Blockly = require(process.env.BLOCKLY || 'blockly');
+// Test the exact vendored Blockly served by the editor. Its shadow blocks need
+// XML DOM support on Node; inject the same dependency used by Blockly's Node wrapper.
+global.Blockly = require(process.env.BLOCKLY || `${ROOT}/apps/studio/vendor/blockly/blockly_compressed.js`);
+if (!process.env.BLOCKLY) {
+  const { JSDOM } = require('jsdom');
+  Blockly.utils.xml.injectDependencies(new JSDOM('<!DOCTYPE html>').window);
+  Blockly.setLocale(require(`${ROOT}/apps/studio/vendor/blockly/en.js`));
+  Object.assign(Blockly.Blocks, require(`${ROOT}/apps/studio/vendor/blockly/blocks_compressed.js`));
+}
 for (const f of ['spec.gen.js', 'assembler.js', 'blocks.js', 'compiler.js']) eval(fs.readFileSync(`${ROOT}/apps/studio/js/${f}`, 'utf8'));
 ElxBlocks.register(Blockly);
 

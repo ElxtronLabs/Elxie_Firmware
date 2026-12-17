@@ -8,12 +8,13 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 FW="$ROOT/firmware"
 fail=0
 n=0
-for f in $(find "$FW/main" "$FW/components/elx_vm" "$ROOT/../testbench/main" -name '*.cpp'); do
+SOURCES=$(find "$FW/main" "$FW/components/elx_vm" "$ROOT/../firmware/testbench/robot/main" -name '*.cpp')
+while IFS= read -r f; do
   n=$((n + 1))
   if ! g++ -std=gnu++2b -O2 -c -o /dev/null -Wall -Wextra -Wformat-truncation=1 -Wno-format -Wno-unused-parameter -Wno-missing-field-initializers -Werror \
       -I"$FW/components/u8g2/csrc" -I"$ROOT/tests/host_compile/idf_stubs" -I"$FW/main" -I"$FW/components/elx_vm/include" "$f"; then
     echo "FAIL: ${f#$ROOT/}"; fail=1
   fi
-done
+done <<< "$SOURCES"
 echo "ESP-IDF type-check: $n files"
 exit $fail
