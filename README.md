@@ -83,6 +83,7 @@ This independent repository is intended to start with a fresh Git history using 
 |---|---|
 | Original repository | [ElxtronLabs/elxie](https://github.com/ElxtronLabs/elxie) |
 | Source commit | [`d42773dddd27087c18dad6e7c3cf5e860c24645a`](https://github.com/ElxtronLabs/elxie/commit/d42773dddd27087c18dad6e7c3cf5e860c24645a) |
+| Source commit date | 2026-12-15 (15 Dec 2026; as reported from the original repository history) |
 | Extraction scope | Robot, remote, testbenches, Blocks, relevant tools and documentation |
 | Excluded | Previous companion application, unrelated UI deployment files, local secrets and build outputs |
 
