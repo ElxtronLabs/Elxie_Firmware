@@ -1,0 +1,13 @@
+# ELXIE product contract
+
+Canonical, versioned contract between the app and the robot (firmware repository). The UI pins a released version.
+
+| File | Purpose |
+|---|---|
+| `VERSION` | Contract version. `0.1.0`, reviewed and accepted by the UI developer |
+| `product/FREE_RIDE.md` | Semantics: ownership, drive, telemetry, safety, error handling |
+| `product/messages.json` | Machine-readable message registry (names, types, fields, ranges, errors) |
+| `fixtures/valid.json`, `fixtures/invalid.json` | Frames both sides must accept / reject |
+| `tools/check-fixtures.mjs` | `node contracts/tools/check-fixtures.mjs` checks the fixtures against the registry (no dependencies) |
+
+Scope today: Free Ride. Other operations are added with their features (PROTOCOLS.md §6 lists the later ones).
