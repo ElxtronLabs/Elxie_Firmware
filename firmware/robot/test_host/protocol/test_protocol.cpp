@@ -1,0 +1,494 @@
+// Host tests for the product protocol engine, driven by the shared contract fixtures.
+#include "ProductProtocol.h"
+#include <ArduinoJson.h>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <functional>
+#include <sstream>
+#include <string>
+#include <vector>
+
+using namespace product;
+
+static int failures = 0;
+#define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
+
+struct FakeApi : Api
+{
+    State st;
+    Err startErr = Err::OK, stopErr = Err::OK, acquireErr = Err::OK, honkErr = Err::OK, ledErr = Err::OK;
+    uint16_t session = 17;
+    SensorSample sample;
+    int starts = 0, stopFreeRides = 0, acquires = 0, releases = 0, drives = 0, stops = 0, honks = 0, leds = 0;
+    uint16_t lastSession = 0, lastSeq = 0, lastDur = 0;
+    int16_t lastX = 0, lastY = 0;
+    uint8_t lastR = 0, lastG = 0, lastB = 0;
+
+    const char *firmwareVersion() override { return "3.0.0"; }
+    State state() override { return st; }
+    Err startFreeRide(Activity &now) override { starts++; if (startErr == Err::OK) st.activity = Activity::FREE_RIDE; now = st.activity; return startErr; }
+    Err stopFreeRide(Activity &now) override { stopFreeRides++; if (stopErr == Err::OK) st.activity = Activity::IDLE; now = st.activity; return stopErr; }
+    Err acquireControl(AcquireResult &o) override
+    {
+        acquires++;
+        if (acquireErr != Err::OK) return acquireErr;
+        o.sessionId = session; o.leaseMs = 300; o.sessionIdleMs = 10000; o.previousOwner = st.owner; st.owner = Owner::APP;
+        return Err::OK;
+    }
+    Err releaseControl(uint16_t sid, Owner &owner, Activity &act) override
+    {
+        releases++;
+        if (st.owner != Owner::APP || sid != session) return Err::SESSION_EXPIRED;
+        st.owner = st.remoteConnected ? Owner::REMOTE : Owner::NONE; st.activity = Activity::IDLE;
+        owner = st.owner; act = st.activity;
+        return Err::OK;
+    }
+    void drive(uint16_t sid, uint16_t seq, int16_t x, int16_t y) override { drives++; lastSession = sid; lastSeq = seq; lastX = x; lastY = y; }
+    void stop() override { stops++; }
+    Err honk(uint16_t d) override { honks++; lastDur = d; return honkErr; }
+    Err setLedColor(uint8_t r, uint8_t g, uint8_t b) override { leds++; lastR = r; lastG = g; lastB = b; return ledErr; }
+    SensorSample sensors() override { return sample; }
+};
+
+struct Rec : Sink
+{
+    std::vector<std::string> control;
+    std::vector<std::pair<uint8_t, std::string>> stream;
+    void sendControl(const std::string &f) override { control.push_back(f); }
+    void sendStream(uint8_t k, const std::string &f) override { stream.push_back({k, f}); }
+};
+
+struct Rig
+{
+    FakeApi api;
+    Rec rec;
+    Protocol p;
+    uint32_t now = 1000;
+    JsonDocument emitted; // for the contract checker
+    Rig(bool hello = true)
+    {
+        p.begin(&api, &rec);
+        api.st.robotBatteryPct = 80;
+        if (hello) sendHello();
+    }
+    static JsonDocument parse(const std::string &s) { JsonDocument d; deserializeJson(d, s); return d; }
+    void record(const char *to, const std::string &frame)
+    {
+        JsonObject o = emitted.add<JsonObject>();
+        if (to) o["to"] = to;
+        o["frame"] = parse(frame);
+    }
+    // send one frame; returns the first control reply (null doc if none)
+    JsonDocument send(const std::string &frame)
+    {
+        std::string reqName = parse(frame)["name"] | "";
+        const size_t before = rec.control.size();
+        p.onFrame(frame.c_str(), now);
+        JsonDocument first;
+        for (size_t i = before; i < rec.control.size(); i++)
+        {
+            JsonDocument d = parse(rec.control[i]);
+            const bool isRes = strcmp(d["type"] | "", "res") == 0;
+            record(isRes ? reqName.c_str() : nullptr, rec.control[i]);
+            if (i == before) first = d;
+        }
+        return first;
+    }
+    void sendHello() { send(R"({"v":1,"type":"cmd","id":"h","name":"device.hello","data":{"client":{"name":"t","version":"1"},"protocol":{"major":1,"minor":0}}})"); rec.control.clear(); }
+    void tick(uint32_t dt)
+    {
+        now += dt;
+        const size_t before = rec.stream.size();
+        p.tick(now);
+        for (size_t i = before; i < rec.stream.size(); i++) record(nullptr, rec.stream[i].second);
+    }
+    void event(std::function<void()> f)
+    {
+        const size_t before = rec.control.size();
+        f();
+        for (size_t i = before; i < rec.control.size(); i++) record(nullptr, rec.control[i]);
+    }
+};
+
+static std::string cmd(const char *name, const char *data = "{}", const char *id = "c1", const char *type = "cmd")
+{
+    return std::string(R"({"v":1,"type":")") + type + R"(","id":")" + id + R"(","name":")" + name + R"(","data":)" + data + "}";
+}
+static const char *err(JsonDocument &d) { return d["error"]["code"] | ""; }
+
+// ------------------------------------------------------------------ scenarios
+static void before_hello_only_stop_works()
+{
+    Rig t(false);
+    JsonDocument r = t.send(cmd("device.getState", "{}", "q1", "query"));
+    CHECK(r["ok"] == false && !strcmp(err(r), "INVALID_STATE"));
+    r = t.send(cmd("control.acquire"));
+    CHECK(!strcmp(err(r), "INVALID_STATE") && t.api.acquires == 0);
+    t.p.onFrame(R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"s17","seq":1,"x":0,"y":500}})", t.now);
+    CHECK(t.api.drives == 0);
+    r = t.send(cmd("control.stop"));
+    CHECK(r["ok"] == true && t.api.stops == 1);
+}
+
+static void hello_negotiates_version()
+{
+    Rig t(false);
+    JsonDocument r = t.send(R"({"v":1,"type":"cmd","id":"h1","name":"device.hello","data":{"client":{"name":"app","version":"1.2"},"protocol":{"major":2,"minor":0}}})");
+    CHECK(r["ok"] == false && !strcmp(err(r), "VERSION_MISMATCH") && !t.p.handshakeDone());
+    r = t.send(cmd("device.getState", "{}", "q1", "query"));
+    CHECK(!strcmp(err(r), "INVALID_STATE"));                 // still locked after a failed hello
+    r = t.send(R"({"v":1,"type":"cmd","id":"h2","name":"device.hello","data":{"client":{"name":"app","version":"1.2"},"protocol":{"major":1,"minor":7}}})");
+    CHECK(r["ok"] == true && t.p.handshakeDone());           // a newer minor is fine
+    CHECK(r["data"]["protocol"]["major"] == 1);
+    CHECK(!strcmp(r["data"]["firmware"] | "", "3.0.0"));
+    CHECK(r["data"]["capabilities"].size() == 6);
+    CHECK(!strcmp(r["id"] | "", "h2"));
+}
+
+static void get_state_reports_the_robot()
+{
+    Rig t;
+    t.api.st = State{Activity::FREE_RIDE, Owner::REMOTE, true, 76, 55};
+    JsonDocument r = t.send(cmd("device.getState", "{}", "q1", "query"));
+    CHECK(r["ok"] == true && !strcmp(r["data"]["activity"] | "", "freeRide") && !strcmp(r["data"]["owner"] | "", "remote"));
+    CHECK(r["data"]["remoteConnected"] == true && r["data"]["robotBatteryPct"] == 76 && r["data"]["remoteBatteryPct"] == 55);
+    t.api.st.remoteBatteryPct = -1;
+    r = t.send(cmd("device.getState", "{}", "q2", "query"));
+    CHECK(r["data"]["remoteBatteryPct"].isNull());
+}
+
+static void free_ride_entry_and_exit()
+{
+    Rig t;
+    JsonDocument r = t.send(cmd("activity.startFreeRide"));
+    CHECK(r["ok"] == true && !strcmp(r["data"]["activity"] | "", "freeRide"));
+    t.api.startErr = Err::BUSY;
+    r = t.send(cmd("activity.startFreeRide", "{}", "c2"));
+    CHECK(r["ok"] == false && !strcmp(err(r), "BUSY") && r["error"]["retryable"] == false);
+    r = t.send(cmd("activity.stopFreeRide", "{}", "c3"));
+    CHECK(r["ok"] == true && !strcmp(r["data"]["activity"] | "", "idle"));
+    t.api.stopErr = Err::CONTROL_DENIED;
+    r = t.send(cmd("activity.stopFreeRide", "{}", "c4"));
+    CHECK(!strcmp(err(r), "CONTROL_DENIED"));
+}
+
+static void acquire_drive_release()
+{
+    Rig t;
+    t.api.st.owner = Owner::REMOTE; t.api.st.activity = Activity::FREE_RIDE;
+    JsonDocument r = t.send(cmd("control.acquire"));
+    CHECK(r["ok"] == true && !strcmp(r["data"]["sessionId"] | "", "s17") && r["data"]["leaseMs"] == 300);
+    CHECK(r["data"]["sessionIdleMs"] == 10000 && !strcmp(r["data"]["previousOwner"] | "", "remote"));
+
+    t.send(R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"s17","seq":65535,"x":-1000,"y":1000}})");
+    CHECK(t.api.drives == 1 && t.api.lastSession == 17 && t.api.lastSeq == 65535 && t.api.lastX == -1000 && t.api.lastY == 1000);
+    t.send(R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"nope","seq":1,"x":5,"y":5}})");
+    CHECK(t.api.drives == 2 && t.api.lastSession == 0); // the robot's gate refuses session 0
+
+    r = t.send(R"({"v":1,"type":"cmd","id":"r0","name":"control.release","data":{"sessionId":"s99"}})");
+    CHECK(!strcmp(err(r), "SESSION_EXPIRED"));
+    t.api.st.remoteConnected = true;
+    r = t.send(R"({"v":1,"type":"cmd","id":"r1","name":"control.release","data":{"sessionId":"s17"}})");
+    CHECK(r["ok"] == true && !strcmp(r["data"]["owner"] | "", "remote") && !strcmp(r["data"]["activity"] | "", "idle"));
+
+    t.api.acquireErr = Err::INVALID_STATE;
+    r = t.send(cmd("control.acquire", "{}", "c9"));
+    CHECK(!strcmp(err(r), "INVALID_STATE"));
+    t.api.acquireErr = Err::SAFETY_RESTRICTED;
+    r = t.send(cmd("control.acquire", "{}", "c10"));
+    CHECK(!strcmp(err(r), "SAFETY_RESTRICTED"));
+}
+
+static void invalid_drive_frames_never_reach_the_robot()
+{
+    Rig t;
+    const char *bad[] = {
+        R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"s17","seq":1,"x":1001,"y":0}})",
+        R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"s17","seq":1,"x":0,"y":0.5}})",
+        R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"s17","seq":-1,"x":0,"y":0}})",
+        R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"s17","seq":65536,"x":0,"y":0}})",
+        R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":17,"seq":1,"x":0,"y":0}})",
+        R"({"v":1,"type":"stream","name":"control.drive","data":{"seq":1,"x":0,"y":0}})",
+        R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"s17","seq":1,"x":"0","y":0}})",
+        R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"s17","seq":1,"x":null,"y":0}})",
+        R"({"v":1,"type":"stream","name":"control.drive","data":{"sessionId":"s17","seq":1,"x":0,"y":0}}garbage)",
+        R"({"v":1,"type":"stream","name":"control.drive","data":[]})",
+    };
+    for (const char *f : bad) t.p.onFrame(f, t.now);
+    CHECK(t.api.drives == 0);
+    CHECK(t.rec.control.empty()); // a bad stream frame gets no reply
+}
+
+static void feedback_commands()
+{
+    Rig t;
+    JsonDocument r = t.send(cmd("feedback.honk"));
+    CHECK(r["ok"] == true && t.api.lastDur == 200);
+    r = t.send(cmd("feedback.honk", R"({"durationMs":300})", "c2"));
+    CHECK(r["ok"] == true && t.api.lastDur == 300);
+    r = t.send(cmd("feedback.honk", R"({"durationMs":49})", "c3"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.honks == 2);
+    t.api.honkErr = Err::CONTROL_DENIED;
+    r = t.send(cmd("feedback.honk", "{}", "c4"));
+    CHECK(!strcmp(err(r), "CONTROL_DENIED"));
+    t.api.ledErr = Err::OK;
+    r = t.send(cmd("feedback.setLedColor", R"({"r":255,"g":128,"b":0})", "c5"));
+    CHECK(r["ok"] == true && t.api.lastR == 255 && t.api.lastG == 128 && t.api.lastB == 0);
+    r = t.send(cmd("feedback.setLedColor", R"({"r":256,"g":0,"b":0})", "c6"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.leds == 1);
+    r = t.send(cmd("feedback.setLedColor", R"({"r":1,"g":2})", "c7"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+}
+
+static void telemetry_status_always_sensors_only_for_the_owner()
+{
+    Rig t;
+    t.api.st = State{Activity::FREE_RIDE, Owner::REMOTE, true, 76, -1};
+    JsonDocument r = t.send(cmd("telemetry.subscribe", R"({"groups":["status","sensors"]})"));
+    CHECK(r["ok"] == true && r["data"]["granted"].size() == 1 && !strcmp(r["data"]["granted"][0] | "", "status"));
+    CHECK(r["data"]["pending"].size() == 1 && !strcmp(r["data"]["pending"][0] | "", "sensors"));
+
+    t.tick(0);
+    CHECK(t.rec.stream.size() == 1 && t.rec.stream[0].first == 0); // status only
+    JsonDocument s = Rig::parse(t.rec.stream[0].second);
+    CHECK(!strcmp(s["name"] | "", "telemetry.status") && s["data"]["robotBatteryPct"] == 76 && s["data"]["remoteBatteryPct"].isNull());
+    CHECK(s["data"]["seq"] == 0 && s["data"]["uptimeMs"] == t.now);
+    t.tick(999);  CHECK(t.rec.stream.size() == 1);                 // 1 Hz
+    t.tick(1);    CHECK(t.rec.stream.size() == 2);
+    CHECK(Rig::parse(t.rec.stream[1].second)["data"]["seq"] == 1);
+
+    // the app takes control: the sensor group starts at once, at its own rate
+    t.api.st.owner = Owner::APP;
+    t.api.sample = SensorSample{245, false, true, 90, false, true};
+    t.tick(10);
+    CHECK(t.rec.stream.size() == 3 && t.rec.stream[2].first == 1);
+    JsonDocument q = Rig::parse(t.rec.stream[2].second);
+    CHECK(q["data"]["distanceMm"] == 245 && q["data"]["distanceValid"] == true && q["data"]["obstacleFrontRight"] == true);
+    CHECK(q["data"]["headingDeg"] == 90 && q["data"]["headingValid"] == true && q["data"]["touchActive"] == true);
+    t.tick(199);  CHECK(t.rec.stream.size() == 3);
+    t.tick(1);    CHECK(t.rec.stream.size() == 4);
+
+    // no echo, no magnetometer: null and not valid, never zero
+    t.api.sample = SensorSample{};
+    t.tick(200);
+    q = Rig::parse(t.rec.stream.back().second);
+    CHECK(q["data"]["distanceMm"].isNull() && q["data"]["distanceValid"] == false && q["data"]["headingDeg"].isNull() && q["data"]["headingValid"] == false);
+
+    // the app lets go: sensors stop, and start at once again when it takes control back
+    t.api.st.owner = Owner::REMOTE;
+    const size_t n = t.rec.stream.size();
+    t.tick(200); t.tick(200);
+    for (size_t i = n; i < t.rec.stream.size(); i++) CHECK(t.rec.stream[i].first == 0);
+    t.api.st.owner = Owner::APP;
+    const size_t m = t.rec.stream.size();
+    t.tick(1);
+    CHECK(t.rec.stream.size() == m + 1 && t.rec.stream.back().first == 1);
+}
+
+static void subscribe_when_app_already_owns_and_unsubscribe()
+{
+    Rig t;
+    t.api.st.owner = Owner::APP;
+    JsonDocument r = t.send(cmd("telemetry.subscribe", R"({"groups":["sensors"]})"));
+    CHECK(r["data"]["granted"].size() == 1 && r["data"]["pending"].size() == 0);
+    t.tick(0);
+    CHECK(t.rec.stream.size() == 1 && t.rec.stream[0].first == 1);
+    r = t.send(cmd("telemetry.unsubscribe", R"({"groups":["sensors"]})", "c2"));
+    CHECK(r["ok"] == true);
+    t.tick(1000); t.tick(1000);
+    CHECK(t.rec.stream.size() == 1);
+    r = t.send(cmd("telemetry.subscribe", R"({"groups":[]})", "c3"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+    r = t.send(cmd("telemetry.subscribe", R"({"groups":["pet"]})", "c4"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+}
+
+static void seq_wraps_and_nothing_streams_without_hello()
+{
+    Rig t(false);
+    t.p.tick(100);
+    CHECK(t.rec.stream.empty());
+    Rig u;
+    u.send(cmd("telemetry.subscribe", R"({"groups":["status"]})"));
+    for (int i = 0; i < 65538; i++) u.p.tick(u.now += 1000);
+    JsonDocument s = Rig::parse(u.rec.stream.back().second);
+    CHECK(s["data"]["seq"] == 65537 % 65536);
+}
+
+static void events_only_after_hello_and_in_contract_shape()
+{
+    Rig t(false);
+    t.p.notifyActivityChanged(Activity::FREE_RIDE);
+    CHECK(t.rec.control.empty());
+    Rig u;
+    u.event([&] { u.p.notifyActivityChanged(Activity::FREE_RIDE); });
+    u.event([&] { u.p.notifyOwnerChanged(Owner::APP, OwnerReason::ACQUIRED, 17); });
+    u.event([&] { u.p.notifyOwnerChanged(Owner::REMOTE, OwnerReason::RELEASED, 0); });
+    u.event([&] { u.p.notifyStopped(StopReason::LEASE_EXPIRED); });
+    CHECK(u.rec.control.size() == 4);
+    JsonDocument e = Rig::parse(u.rec.control[1]);
+    CHECK(!strcmp(e["data"]["owner"] | "", "app") && !strcmp(e["data"]["sessionId"] | "", "s17"));
+    e = Rig::parse(u.rec.control[2]);
+    CHECK(e["data"]["sessionId"].isNull());
+}
+
+static void disconnect_forgets_handshake_and_subscriptions()
+{
+    Rig t;
+    t.send(cmd("telemetry.subscribe", R"({"groups":["status"]})"));
+    t.p.onDisconnect();
+    CHECK(!t.p.handshakeDone());
+    t.tick(5000);
+    CHECK(t.rec.stream.empty());
+}
+
+static void unknown_and_malformed_frames()
+{
+    Rig t;
+    JsonDocument r = t.send(R"({"v":1,"type":"cmd","id":"x","name":"game_start","data":{}})");
+    CHECK(!strcmp(err(r), "UNKNOWN_COMMAND"));
+    r = t.send(R"({"v":2,"type":"cmd","id":"x","name":"control.stop","data":{}})");
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.stops == 0);
+    t.p.onFrame("{broken", t.now);
+    t.p.onFrame("[]", t.now);
+    t.p.onFrame("", t.now);
+    t.p.onFrame(nullptr, t.now);
+    t.p.onFrame(R"({"v":1,"type":"cmd","name":"control.stop","data":{}})", t.now); // no id: cannot be answered
+    t.p.onFrame(R"({"v":1,"type":"cmd","id":"x","name":"control.stop","data":{}} {"v":1})", t.now);   // two objects
+    t.p.onFrame(R"({"v":1,"type":"cmd","id":"x","name":"control.stop","data":{}}x)", t.now);          // trailing bytes
+    t.p.onFrame(R"({"v":1,"type":"cmd","id":"x","name":"control.stop","data":{"a":"}{"}} )", t.now);  // braces in a string are fine
+    CHECK(t.api.stops == 1 && t.rec.control.size() == 3);
+    t.p.onFrame(R"({"v":1,"type":"res","id":"x","ok":true,"data":{}})", t.now);    // the app does not send these
+    CHECK(t.rec.control.size() == 3);
+    r = t.send(R"({"v":1,"type":"cmd","id":"x","name":"device.getState","data":{}})"); // wrong type for the name
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+}
+
+// ------------------------------------------------------------------ shared fixtures
+static std::string slurp(const std::string &path)
+{
+    std::ifstream f(path);
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+static void fixtures(const std::string &dir)
+{
+    JsonDocument reg, valid, invalid;
+    CHECK(!deserializeJson(reg, slurp(dir + "/product/messages.json")));
+    CHECK(!deserializeJson(valid, slurp(dir + "/fixtures/valid.json")));
+    CHECK(!deserializeJson(invalid, slurp(dir + "/fixtures/invalid.json")));
+
+    auto fromApp = [&](const char *name) {
+        for (JsonObject m : reg["messages"].as<JsonArray>())
+            if (!strcmp(m["name"] | "", name))
+                return !strcmp(m["from"] | "", "app");
+        return false;
+    };
+    auto frameText = [](JsonObject it) {
+        if (it["raw"].is<const char *>())
+        {
+            std::string raw = it["raw"].as<const char *>();
+            return raw == "@OVERSIZE" ? std::string(513, 'x') : raw;
+        }
+        std::string s;
+        serializeJson(it["frame"], s);
+        return s;
+    };
+
+    int accepted = 0, rejected = 0;
+    {
+        // every valid frame the app can send is understood: no INVALID_MESSAGE / UNKNOWN_COMMAND
+        Rig t;
+        for (JsonObject it : valid.as<JsonArray>())
+        {
+            if (it["to"].is<const char *>() || !fromApp(it["frame"]["name"] | ""))
+                continue;
+            const size_t before = t.rec.control.size();
+            t.p.onFrame(frameText(it).c_str(), t.now);
+            for (size_t i = before; i < t.rec.control.size(); i++)
+            {
+                JsonDocument d = Rig::parse(t.rec.control[i]);
+                const char *code = d["error"]["code"] | "";
+                if (!strcmp(code, "INVALID_MESSAGE") || !strcmp(code, "UNKNOWN_COMMAND"))
+                {
+                    printf("FAIL valid fixture refused: %s\n", (const char *)(it["note"] | "?"));
+                    failures++;
+                }
+            }
+            accepted++;
+        }
+    }
+    {
+        // every invalid frame is refused or dropped, and nothing reaches the robot
+        for (JsonObject it : invalid.as<JsonArray>())
+        {
+            if (it["to"].is<const char *>())
+                continue; // a response fixture, checked by the contract checker
+            Rig t;
+            t.p.onFrame(frameText(it).c_str(), t.now);
+            const FakeApi &a = t.api;
+            const bool touched = a.starts || a.stopFreeRides || a.acquires || a.releases || a.drives || a.stops || a.honks || a.leds;
+            bool badReply = false;
+            for (const std::string &f : t.rec.control)
+            {
+                JsonDocument d = Rig::parse(f);
+                const char *code = d["error"]["code"] | "";
+                if (d["ok"] != false || (strcmp(code, "INVALID_MESSAGE") && strcmp(code, "UNKNOWN_COMMAND")))
+                    badReply = true;
+            }
+            if (touched || badReply)
+            {
+                printf("FAIL invalid fixture accepted: %s\n", (const char *)(it["note"] | "?"));
+                failures++;
+            }
+            rejected++;
+        }
+    }
+    CHECK(accepted >= 14 && rejected >= 20); // a sanity floor: the fixtures were really exercised
+    printf("fixtures: %d valid frames understood, %d invalid refused\n", accepted, rejected);
+}
+
+int main(int argc, char **argv)
+{
+    const std::string dir = argc > 1 ? argv[1] : "../../../../contracts";
+    before_hello_only_stop_works(); hello_negotiates_version(); get_state_reports_the_robot();
+    free_ride_entry_and_exit(); acquire_drive_release(); invalid_drive_frames_never_reach_the_robot();
+    feedback_commands(); telemetry_status_always_sensors_only_for_the_owner();
+    subscribe_when_app_already_owns_and_unsubscribe(); seq_wraps_and_nothing_streams_without_hello();
+    events_only_after_hello_and_in_contract_shape(); disconnect_forgets_handshake_and_subscriptions();
+    unknown_and_malformed_frames(); fixtures(dir);
+
+    // A fixed scripted session whose every robot frame is checked by the contract checker.
+    if (argc > 2)
+    {
+        Rig t;
+        t.api.st = State{Activity::IDLE, Owner::REMOTE, true, 80, 60};
+        t.send(cmd("device.getState", "{}", "q1", "query"));
+        t.send(cmd("telemetry.subscribe", R"({"groups":["status","sensors"]})", "t1"));
+        t.send(cmd("activity.startFreeRide", "{}", "f1"));
+        t.send(cmd("control.acquire", "{}", "a1"));
+        t.send(cmd("feedback.honk", R"({"durationMs":300})", "k1"));
+        t.send(cmd("feedback.setLedColor", R"({"r":1,"g":2,"b":3})", "l1"));
+        t.event([&] { t.p.notifyOwnerChanged(Owner::APP, OwnerReason::ACQUIRED, 17); });
+        t.tick(0); t.tick(300); t.tick(1000);
+        t.api.sample = SensorSample{};
+        t.tick(1000);
+        t.send(cmd("control.stop", "{}", "s1"));
+        t.event([&] { t.p.notifyStopped(StopReason::STOP); });
+        t.send(R"({"v":1,"type":"cmd","id":"r1","name":"control.release","data":{"sessionId":"s17"}})");
+        t.send(R"({"v":1,"type":"cmd","id":"r2","name":"control.release","data":{"sessionId":"s17"}})");
+        t.api.startErr = Err::BUSY;
+        t.send(cmd("activity.startFreeRide", "{}", "f2"));
+        t.send(cmd("telemetry.unsubscribe", R"({"groups":["sensors"]})", "u1"));
+        t.event([&] { t.p.notifyActivityChanged(Activity::IDLE); });
+        std::string out;
+        serializeJson(t.emitted, out);
+        std::ofstream(argv[2]) << out;
+    }
+
+    printf(failures ? "product protocol: %d FAILED\n" : "product protocol OK\n", failures);
+    return failures ? 1 : 0;
+}

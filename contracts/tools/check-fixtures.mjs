@@ -1,5 +1,6 @@
 // Checks contracts/fixtures against contracts/product/messages.json. No dependencies.
-// Usage: node contracts/tools/check-fixtures.mjs   (exit 0 = all fixtures behave as labelled)
+// Usage: node contracts/tools/check-fixtures.mjs [--emitted frames.json]
+//   no option: exit 0 = all fixtures behave as labelled; --emitted: every frame the robot produced is valid
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
@@ -84,6 +85,16 @@ function validate(item) {
   if (f.data === undefined || typeof f.data !== "object") errs.push("data required");
   else checkFields(m.data, f.data, "data", errs);
   return errs;
+}
+
+// --emitted <file>: frames the robot produced (JSON array of {to?, frame}); every one must be valid.
+const ei = process.argv.indexOf("--emitted");
+if (ei > 0) {
+  const emitted = JSON.parse(readFileSync(process.argv[ei + 1], "utf8"));
+  let wrong = 0;
+  for (const it of emitted) { const e = validate(it); if (e.length) { wrong++; console.log(`FAIL emitted ${JSON.stringify(it.frame)}: ${e.join("; ")}`); } }
+  console.log(`${emitted.length} emitted frames, ${wrong} wrong`);
+  process.exit(wrong || emitted.length === 0 ? 1 : 0);
 }
 
 let bad = 0;

@@ -1,0 +1,603 @@
+#include "ProductProtocol.h"
+
+#include <ArduinoJson.h>
+#include <stdlib.h>
+#include <string.h>
+
+namespace product
+{
+namespace
+{
+const char *activityName(Activity a)
+{
+    switch (a)
+    {
+    case Activity::FREE_RIDE: return "freeRide";
+    case Activity::GAME: return "game";
+    case Activity::BLOCKS: return "blocks";
+    case Activity::PAIRING: return "pairing";
+    default: return "idle";
+    }
+}
+
+const char *ownerName(Owner o)
+{
+    switch (o)
+    {
+    case Owner::REMOTE: return "remote";
+    case Owner::APP: return "app";
+    default: return "none";
+    }
+}
+
+const char *ownerReasonName(OwnerReason r)
+{
+    switch (r)
+    {
+    case OwnerReason::ACQUIRED: return "acquired";
+    case OwnerReason::RELEASED: return "released";
+    case OwnerReason::DISCONNECTED: return "disconnected";
+    case OwnerReason::SESSION_EXPIRED: return "sessionExpired";
+    default: return "remoteLink";
+    }
+}
+
+const char *stopReasonName(StopReason r)
+{
+    switch (r)
+    {
+    case StopReason::LEASE_EXPIRED: return "leaseExpired";
+    case StopReason::RELEASED: return "released";
+    case StopReason::DISCONNECTED: return "disconnected";
+    case StopReason::SESSION_EXPIRED: return "sessionExpired";
+    default: return "stop";
+    }
+}
+
+const char *errName(Err e)
+{
+    switch (e)
+    {
+    case Err::INVALID_STATE: return "INVALID_STATE";
+    case Err::BUSY: return "BUSY";
+    case Err::CONTROL_DENIED: return "CONTROL_DENIED";
+    case Err::SAFETY_RESTRICTED: return "SAFETY_RESTRICTED";
+    case Err::SESSION_EXPIRED: return "SESSION_EXPIRED";
+    default: return "INVALID_MESSAGE";
+    }
+}
+
+std::string sessionString(uint16_t id) { return "s" + std::to_string((unsigned)id); }
+
+// "s17" -> 17. Anything else is 0 = no session, which the robot never accepts.
+uint16_t parseSession(const char *s)
+{
+    if (!s || s[0] != 's' || s[1] < '0' || s[1] > '9')
+        return 0;
+    char *end = nullptr;
+    const unsigned long v = strtoul(s + 1, &end, 10);
+    return (*end == '\0' && v > 0 && v <= 0xFFFF) ? (uint16_t)v : 0;
+}
+
+// A frame is exactly one JSON object: nothing but whitespace may follow its closing brace
+// (the JSON parser itself stops after the first value and ignores the rest).
+bool singleObject(const char *t)
+{
+    while (*t == ' ' || *t == '\t')
+        t++;
+    if (*t != '{')
+        return false;
+    int depth = 0;
+    bool inString = false;
+    for (; *t; t++)
+    {
+        const char c = *t;
+        if (inString)
+        {
+            if (c == '\\' && t[1])
+                t++;
+            else if (c == '"')
+                inString = false;
+        }
+        else if (c == '"')
+            inString = true;
+        else if (c == '{' || c == '[')
+            depth++;
+        else if (c == '}' || c == ']')
+        {
+            if (--depth == 0)
+            {
+                for (t++; *t; t++)
+                    if (*t != ' ' && *t != '\t' && *t != '\r' && *t != '\n')
+                        return false;
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+std::string dump(const JsonDocument &doc)
+{
+    std::string out;
+    serializeJson(doc, out);
+    return out;
+}
+
+// ---- field checks. A value is accepted only if it has the exact type (an integer is not a float).
+bool intIn(JsonVariantConst v, int32_t lo, int32_t hi, int32_t &out)
+{
+    if (!v.is<int32_t>())
+        return false;
+    const int32_t x = v.as<int32_t>();
+    if (x < lo || x > hi)
+        return false;
+    out = x;
+    return true;
+}
+
+bool strIn(JsonVariantConst v, size_t minLen, size_t maxLen, const char *&out)
+{
+    if (!v.is<const char *>())
+        return false;
+    const char *s = v.as<const char *>();
+    const size_t n = strlen(s);
+    if (n < minLen || n > maxLen)
+        return false;
+    out = s;
+    return true;
+}
+
+enum Group : uint8_t { G_STATUS = 1, G_SENSORS = 2 };
+
+// groups: non-empty array of "status" / "sensors"
+bool parseGroups(JsonVariantConst v, uint8_t &mask)
+{
+    if (!v.is<JsonArrayConst>())
+        return false;
+    JsonArrayConst a = v.as<JsonArrayConst>();
+    if (a.size() == 0)
+        return false;
+    mask = 0;
+    for (JsonVariantConst g : a)
+    {
+        const char *s = nullptr;
+        if (!strIn(g, 1, 16, s))
+            return false;
+        if (!strcmp(s, "status"))
+            mask |= G_STATUS;
+        else if (!strcmp(s, "sensors"))
+            mask |= G_SENSORS;
+        else
+            return false;
+    }
+    return true;
+}
+
+void addGroups(JsonArray a, uint8_t mask)
+{
+    if (mask & G_STATUS)
+        a.add("status");
+    if (mask & G_SENSORS)
+        a.add("sensors");
+}
+} // namespace
+
+void Protocol::begin(Api *api, Sink *sink)
+{
+    api_ = api;
+    sink_ = sink;
+    onDisconnect();
+}
+
+void Protocol::onDisconnect()
+{
+    helloDone_ = false;
+    subStatus_ = subSensors_ = false;
+    statusStarted_ = sensorsStarted_ = sensorsWasOn_ = false;
+}
+
+void Protocol::onFrame(const char *text, uint32_t now)
+{
+    (void)now;
+    if (!api_ || !sink_ || !text)
+        return;
+
+    JsonDocument doc;
+    if (!singleObject(text) || deserializeJson(doc, text) || !doc.is<JsonObjectConst>())
+        return; // not one JSON object: nothing to answer, no id to answer to
+
+    const char *type = doc["type"].is<const char *>() ? doc["type"].as<const char *>() : "";
+    const char *name = doc["name"].is<const char *>() ? doc["name"].as<const char *>() : "";
+    const char *id = nullptr;
+    if (!strIn(doc["id"], 1, 64, id))
+        id = nullptr;
+
+    auto reply = [&](bool ok, JsonDocument &out) {
+        out["v"] = 1;
+        out["type"] = "res";
+        out["id"] = id;
+        out["ok"] = ok;
+        sink_->sendControl(dump(out));
+    };
+    auto fail = [&](const char *code) {
+        if (!id)
+            return; // cannot be correlated
+        JsonDocument out;
+        JsonObject e = out["error"].to<JsonObject>();
+        e["code"] = code;
+        e["retryable"] = false;
+        reply(false, out);
+    };
+    auto failErr = [&](Err e) { fail(errName(e)); };
+
+    if (!doc["v"].is<int>() || doc["v"].as<int>() != 1)
+    {
+        fail("INVALID_MESSAGE");
+        return;
+    }
+    const bool isCmd = !strcmp(type, "cmd"), isQuery = !strcmp(type, "query"), isStream = !strcmp(type, "stream");
+    if (!strcmp(type, "res") || !strcmp(type, "event"))
+        return; // the app does not send these
+    if (!isCmd && !isQuery && !isStream)
+    {
+        fail("INVALID_MESSAGE");
+        return;
+    }
+
+    // name -> expected type
+    enum { HELLO, GET_STATE, START_FR, STOP_FR, ACQUIRE, DRIVE, STOP, RELEASE, HONK, LED, SUB, UNSUB, NONE } op = NONE;
+    char expect = 'c'; // c cmd, q query, s stream
+    if (!strcmp(name, "device.hello")) op = HELLO;
+    else if (!strcmp(name, "device.getState")) { op = GET_STATE; expect = 'q'; }
+    else if (!strcmp(name, "activity.startFreeRide")) op = START_FR;
+    else if (!strcmp(name, "activity.stopFreeRide")) op = STOP_FR;
+    else if (!strcmp(name, "control.acquire")) op = ACQUIRE;
+    else if (!strcmp(name, "control.drive")) { op = DRIVE; expect = 's'; }
+    else if (!strcmp(name, "control.stop")) op = STOP;
+    else if (!strcmp(name, "control.release")) op = RELEASE;
+    else if (!strcmp(name, "feedback.honk")) op = HONK;
+    else if (!strcmp(name, "feedback.setLedColor")) op = LED;
+    else if (!strcmp(name, "telemetry.subscribe")) op = SUB;
+    else if (!strcmp(name, "telemetry.unsubscribe")) op = UNSUB;
+
+    if (op == NONE)
+    {
+        if (!isStream)
+            fail("UNKNOWN_COMMAND");
+        return;
+    }
+    if ((expect == 'c' && !isCmd) || (expect == 'q' && !isQuery) || (expect == 's' && !isStream))
+    {
+        fail("INVALID_MESSAGE");
+        return;
+    }
+    if (!isStream && !id)
+        return;
+
+    JsonVariantConst dataV = doc["data"];
+    if (!dataV.is<JsonObjectConst>())
+    {
+        fail("INVALID_MESSAGE");
+        return;
+    }
+    JsonObjectConst data = dataV.as<JsonObjectConst>();
+
+    // Stop is always honoured; everything else waits for the handshake.
+    if (op != HELLO && op != STOP && !helloDone_)
+    {
+        fail("INVALID_STATE");
+        return;
+    }
+
+    switch (op)
+    {
+    case HELLO:
+    {
+        const char *s = nullptr;
+        int32_t major = 0, minor = 0;
+        JsonVariantConst client = data["client"], proto = data["protocol"];
+        if (!client.is<JsonObjectConst>() || !strIn(client["name"], 0, 32, s) || !strIn(client["version"], 0, 16, s) ||
+            !proto.is<JsonObjectConst>() || !intIn(proto["major"], 0, 255, major) || !intIn(proto["minor"], 0, 255, minor))
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        if (major != VERSION_MAJOR)
+        {
+            fail("VERSION_MISMATCH");
+            return;
+        }
+        helloDone_ = true;
+        JsonDocument out;
+        JsonObject d = out["data"].to<JsonObject>();
+        JsonObject p = d["protocol"].to<JsonObject>();
+        p["major"] = VERSION_MAJOR;
+        p["minor"] = VERSION_MINOR;
+        d["firmware"] = api_->firmwareVersion();
+        JsonArray caps = d["capabilities"].to<JsonArray>();
+        caps.add("activity.freeRide");
+        caps.add("control.app");
+        caps.add("telemetry.status");
+        caps.add("telemetry.sensors");
+        caps.add("feedback.honk");
+        caps.add("feedback.led");
+        reply(true, out);
+        return;
+    }
+    case GET_STATE:
+    {
+        const State st = api_->state();
+        JsonDocument out;
+        JsonObject d = out["data"].to<JsonObject>();
+        d["activity"] = activityName(st.activity);
+        d["owner"] = ownerName(st.owner);
+        d["remoteConnected"] = st.remoteConnected;
+        d["robotBatteryPct"] = st.robotBatteryPct;
+        if (st.remoteBatteryPct >= 0)
+            d["remoteBatteryPct"] = st.remoteBatteryPct;
+        else
+            d["remoteBatteryPct"] = nullptr;
+        reply(true, out);
+        return;
+    }
+    case START_FR:
+    case STOP_FR:
+    {
+        Activity now2 = Activity::IDLE;
+        const Err e = op == START_FR ? api_->startFreeRide(now2) : api_->stopFreeRide(now2);
+        if (e != Err::OK)
+        {
+            failErr(e);
+            return;
+        }
+        JsonDocument out;
+        out["data"]["activity"] = activityName(now2);
+        reply(true, out);
+        return;
+    }
+    case ACQUIRE:
+    {
+        AcquireResult r;
+        const Err e = api_->acquireControl(r);
+        if (e != Err::OK)
+        {
+            failErr(e);
+            return;
+        }
+        JsonDocument out;
+        JsonObject d = out["data"].to<JsonObject>();
+        d["sessionId"] = sessionString(r.sessionId);
+        d["leaseMs"] = r.leaseMs;
+        d["sessionIdleMs"] = r.sessionIdleMs;
+        d["previousOwner"] = ownerName(r.previousOwner);
+        reply(true, out);
+        return;
+    }
+    case DRIVE:
+    {
+        const char *sid = nullptr;
+        int32_t seq = 0, x = 0, y = 0;
+        if (!strIn(data["sessionId"], 1, 16, sid) || !intIn(data["seq"], 0, 65535, seq) ||
+            !intIn(data["x"], -1000, 1000, x) || !intIn(data["y"], -1000, 1000, y))
+            return; // an invalid drive frame is dropped: it must never move the robot
+        api_->drive(parseSession(sid), (uint16_t)seq, (int16_t)x, (int16_t)y);
+        return;
+    }
+    case STOP:
+    {
+        api_->stop();
+        JsonDocument out;
+        out["data"].to<JsonObject>();
+        reply(true, out);
+        return;
+    }
+    case RELEASE:
+    {
+        const char *sid = nullptr;
+        if (!strIn(data["sessionId"], 1, 16, sid))
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        Owner owner = Owner::NONE;
+        Activity activity = Activity::IDLE;
+        const Err e = api_->releaseControl(parseSession(sid), owner, activity);
+        if (e != Err::OK)
+        {
+            failErr(e);
+            return;
+        }
+        JsonDocument out;
+        out["data"]["owner"] = ownerName(owner);
+        out["data"]["activity"] = activityName(activity);
+        reply(true, out);
+        return;
+    }
+    case HONK:
+    {
+        int32_t ms = 200;
+        if (!data["durationMs"].isNull() && !intIn(data["durationMs"], 50, 1000, ms))
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        const Err e = api_->honk((uint16_t)ms);
+        if (e != Err::OK)
+        {
+            failErr(e);
+            return;
+        }
+        JsonDocument out;
+        out["data"].to<JsonObject>();
+        reply(true, out);
+        return;
+    }
+    case LED:
+    {
+        int32_t r = 0, g = 0, b = 0;
+        if (!intIn(data["r"], 0, 255, r) || !intIn(data["g"], 0, 255, g) || !intIn(data["b"], 0, 255, b))
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        const Err e = api_->setLedColor((uint8_t)r, (uint8_t)g, (uint8_t)b);
+        if (e != Err::OK)
+        {
+            failErr(e);
+            return;
+        }
+        JsonDocument out;
+        out["data"].to<JsonObject>();
+        reply(true, out);
+        return;
+    }
+    case SUB:
+    {
+        uint8_t mask = 0;
+        if (!parseGroups(data["groups"], mask))
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        if (mask & G_STATUS)
+            subStatus_ = true;
+        if (mask & G_SENSORS)
+            subSensors_ = true;
+        const bool appOwns = api_->state().owner == Owner::APP;
+        uint8_t granted = (mask & G_STATUS) ? G_STATUS : 0, pending = 0;
+        if (mask & G_SENSORS)
+            (appOwns ? granted : pending) |= G_SENSORS;
+        JsonDocument out;
+        JsonObject d = out["data"].to<JsonObject>();
+        addGroups(d["granted"].to<JsonArray>(), granted);
+        addGroups(d["pending"].to<JsonArray>(), pending);
+        reply(true, out);
+        return;
+    }
+    case UNSUB:
+    {
+        uint8_t mask = 0;
+        if (!parseGroups(data["groups"], mask))
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        if (mask & G_STATUS)
+            subStatus_ = false;
+        if (mask & G_SENSORS)
+            subSensors_ = false;
+        JsonDocument out;
+        out["data"].to<JsonObject>();
+        reply(true, out);
+        return;
+    }
+    default:
+        return;
+    }
+}
+
+void Protocol::tick(uint32_t now)
+{
+    if (!api_ || !sink_ || !helloDone_)
+        return;
+    const State st = api_->state();
+
+    if (subStatus_ && (!statusStarted_ || now - lastStatus_ >= STATUS_PERIOD_MS))
+    {
+        statusStarted_ = true;
+        lastStatus_ = now;
+        JsonDocument d;
+        d["v"] = 1;
+        d["type"] = "stream";
+        d["name"] = "telemetry.status";
+        JsonObject x = d["data"].to<JsonObject>();
+        x["seq"] = statusSeq_++;
+        x["uptimeMs"] = now;
+        x["robotBatteryPct"] = st.robotBatteryPct;
+        x["remoteConnected"] = st.remoteConnected;
+        if (st.remoteBatteryPct >= 0)
+            x["remoteBatteryPct"] = st.remoteBatteryPct;
+        else
+            x["remoteBatteryPct"] = nullptr;
+        sink_->sendStream(0, dump(d));
+    }
+
+    // The sensor group only runs while the app owns control, and starts at once when it does.
+    const bool sensorsOn = subSensors_ && st.owner == Owner::APP;
+    if (!sensorsOn)
+    {
+        sensorsWasOn_ = false;
+        return;
+    }
+    if (!sensorsWasOn_ || now - lastSensors_ >= SENSORS_PERIOD_MS)
+    {
+        sensorsWasOn_ = true;
+        lastSensors_ = now;
+        const SensorSample s = api_->sensors();
+        JsonDocument d;
+        d["v"] = 1;
+        d["type"] = "stream";
+        d["name"] = "telemetry.sensors";
+        JsonObject x = d["data"].to<JsonObject>();
+        x["seq"] = sensorsSeq_++;
+        x["uptimeMs"] = now;
+        if (s.distanceMm >= 0)
+            x["distanceMm"] = s.distanceMm;
+        else
+            x["distanceMm"] = nullptr;
+        x["distanceValid"] = s.distanceMm >= 0;
+        x["obstacleFrontLeft"] = s.obstacleFrontLeft;
+        x["obstacleFrontRight"] = s.obstacleFrontRight;
+        if (s.headingDeg >= 0)
+            x["headingDeg"] = s.headingDeg;
+        else
+            x["headingDeg"] = nullptr;
+        x["headingValid"] = s.headingDeg >= 0;
+        x["suddenMotion"] = s.suddenMotion;
+        x["touchActive"] = s.touchActive;
+        sink_->sendStream(1, dump(d));
+    }
+}
+
+void Protocol::notifyActivityChanged(Activity activity)
+{
+    if (!sink_ || !helloDone_)
+        return;
+    JsonDocument d;
+    d["v"] = 1;
+    d["type"] = "event";
+    d["name"] = "device.stateChanged";
+    d["data"]["activity"] = activityName(activity);
+    sink_->sendControl(dump(d));
+}
+
+void Protocol::notifyOwnerChanged(Owner owner, OwnerReason reason, uint16_t sessionId)
+{
+    if (!sink_ || !helloDone_)
+        return;
+    JsonDocument d;
+    d["v"] = 1;
+    d["type"] = "event";
+    d["name"] = "control.ownerChanged";
+    JsonObject x = d["data"].to<JsonObject>();
+    x["owner"] = ownerName(owner);
+    x["reason"] = ownerReasonName(reason);
+    if (owner == Owner::APP && sessionId != 0)
+        x["sessionId"] = sessionString(sessionId);
+    sink_->sendControl(dump(d));
+}
+
+void Protocol::notifyStopped(StopReason reason)
+{
+    if (!sink_ || !helloDone_)
+        return;
+    JsonDocument d;
+    d["v"] = 1;
+    d["type"] = "event";
+    d["name"] = "control.stopped";
+    d["data"]["reason"] = stopReasonName(reason);
+    sink_->sendControl(dump(d));
+}
+
+} // namespace product
