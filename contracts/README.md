@@ -4,7 +4,7 @@ Canonical, versioned contract between the app and the robot (firmware repository
 
 | File | Purpose |
 |---|---|
-| `VERSION` | Contract version. `0.1.0`, reviewed and accepted by the UI developer |
+| `VERSION` | Contract version. `0.2.0` (0.1.0 accepted by the UI developer; the 0.2.0 telemetry fields await review) |
 | `product/FREE_RIDE.md` | Semantics: ownership, drive, telemetry, safety, error handling |
 | `product/messages.json` | Machine-readable message registry (names, types, fields, ranges, errors) |
 | `fixtures/valid.json`, `fixtures/invalid.json` | Frames both sides must accept / reject |

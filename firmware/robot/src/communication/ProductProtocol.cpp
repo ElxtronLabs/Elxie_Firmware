@@ -520,6 +520,10 @@ void Protocol::tick(uint32_t now)
             x["remoteBatteryPct"] = st.remoteBatteryPct;
         else
             x["remoteBatteryPct"] = nullptr;
+        if (st.remoteBatteryAgeMs >= 0)
+            x["remoteBatteryAgeMs"] = st.remoteBatteryAgeMs;
+        else
+            x["remoteBatteryAgeMs"] = nullptr;
         sink_->sendStream(0, dump(d));
     }
 
@@ -555,7 +559,9 @@ void Protocol::tick(uint32_t now)
             x["headingDeg"] = nullptr;
         x["headingValid"] = s.headingDeg >= 0;
         x["suddenMotion"] = s.suddenMotion;
+        x["motionValid"] = s.motionValid;
         x["touchActive"] = s.touchActive;
+        x["sampleAgeMs"] = s.ageMs;
         sink_->sendStream(1, dump(d));
     }
 }

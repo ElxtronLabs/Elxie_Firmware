@@ -1,6 +1,6 @@
 {
   "contract": "elxie-product",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "scope": "Free Ride: handshake, state, activity entry, control ownership and drive, honk, LED, telemetry",
   "limits": {
     "maxAppToRobotFrameBytes": 512
@@ -453,6 +453,12 @@
           "min": 0,
           "max": 100,
           "nullable": true
+        },
+        "remoteBatteryAgeMs": {
+          "type": "int",
+          "min": 0,
+          "max": 4294967295,
+          "nullable": true
         }
       }
     },
@@ -499,6 +505,14 @@
           "type": "bool"
         },
         "touchActive": {
+          "type": "bool"
+        },
+        "sampleAgeMs": {
+          "type": "int",
+          "min": 0,
+          "max": 4294967295
+        },
+        "motionValid": {
           "type": "bool"
         }
       }

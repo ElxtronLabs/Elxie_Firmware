@@ -120,7 +120,9 @@ State RobotApi::state()
     s.robotBatteryPct = battery::percent();
     uint8_t pct = 0;
     uint16_t mv = 0;
-    s.remoteBatteryPct = EspNowManager::getInstance().remoteBattery(pct, mv) ? (int16_t)pct : (int16_t)-1;
+    const bool haveRemote = EspNowManager::getInstance().remoteBattery(pct, mv);
+    s.remoteBatteryPct = haveRemote ? (int16_t)pct : (int16_t)-1;
+    s.remoteBatteryAgeMs = haveRemote ? (int32_t)EspNowManager::getInstance().remoteBatteryAgeMs() : -1;
     return s;
 }
 
@@ -206,5 +208,7 @@ SensorSample RobotApi::sensors()
     out.headingDeg = sensors_->isQmc5883Present() ? (int16_t)((uint32_t)s.heading * 360u / 256u) : (int16_t)-1;
     out.suddenMotion = s.suddenMotion;
     out.touchActive = s.touchActive;
+    out.motionValid = sensors_->isMpu6050Present();
+    out.ageMs = millis() - s.timestamp; // the snapshot is only refreshed while the robot is not in Blocks mode
     return out;
 }

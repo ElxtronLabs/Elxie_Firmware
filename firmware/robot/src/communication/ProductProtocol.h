@@ -25,6 +25,7 @@ struct State
     bool remoteConnected = false;
     uint8_t robotBatteryPct = 0;
     int16_t remoteBatteryPct = -1; // -1: unknown / remote absent
+    int32_t remoteBatteryAgeMs = -1; // age of that report; -1 with no report
 };
 
 struct AcquireResult
@@ -43,6 +44,8 @@ struct SensorSample
     int16_t headingDeg = -1; // -1: no magnetometer
     bool suddenMotion = false;
     bool touchActive = false;
+    bool motionValid = true;   // false: no motion sensor, suddenMotion means nothing
+    uint32_t ageMs = 0;        // how old the readings are when they are sent
 };
 
 // What the robot provides. Every call is made from the main loop.
