@@ -6,9 +6,24 @@
 #include "../communication/EspNowManager.h"
 #include <Arduino.h>
 
+static MotionOwner toMotionOwner(InputSource source)
+{
+    switch (source)
+    {
+    case InputSource::BLE:
+        return MotionOwner::APP;
+    case InputSource::ESP_NOW:
+        return MotionOwner::REMOTE;
+    default:
+        return MotionOwner::NONE;
+    }
+}
+
 void RobotController::begin(MotorController *motors, LedController *leds, DisplayController *display, BuzzerController *buzzer, LocalMenu *menu, GameManager *gameManager)
 {
     pMotors = motors;
+    motorSink.begin(motors);
+    gate.begin(&motorSink, 0); // no app session timeout until the product protocol lands (P2.4)
     pLeds = leds;
     pDisplay = display;
     pBuzzer = buzzer;
@@ -22,7 +37,16 @@ void RobotController::begin(MotorController *motors, LedController *leds, Displa
 
 void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
 {
-    inputWatchdog();
+    // Free Ride lease: a held stick with no new input for a while counts as released, so the
+    // robot can never keep driving on its own (lost radio packet, lost app "stop").
+    if (gate.update(millis()) == StopReason::LEASE_EXPIRED)
+    {
+        Serial.println("[RC] no input while the joystick was held: stopping");
+        rcReqLeft = rcReqRight = 0;
+        if (!rcBackoffUntil)
+            rcWaitRelease = false;
+        currentState.leftMotorSpeed = currentState.rightMotorSpeed = 0;
+    }
 
     // State machine tick
     switch (currentState.mode)
@@ -48,10 +72,7 @@ void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
 
 void RobotController::stopAllMotion()
 {
-    if (pMotors)
-    {
-        pMotors->stop();
-    }
+    gate.stop();
     currentState.leftMotorSpeed = 0;
     currentState.rightMotorSpeed = 0;
 }
@@ -62,6 +83,7 @@ void RobotController::onOwnershipChanged(InputSource previousOwner, InputSource 
     // Blocks mode ends itself (src/blocks/blocks.cpp).
     if (currentState.mode == TopLevelState::BLOCKS)
     {
+        gate.setOwner(toMotionOwner(newOwner), millis(), false); // the block engine drives the motors
         currentState.activeOwner = newOwner;
         if (newOwner == InputSource::BLE && pLocalMenu)
             pLocalMenu->reset();
@@ -78,6 +100,7 @@ void RobotController::onOwnershipChanged(InputSource previousOwner, InputSource 
     if (pGameManager && currentState.mode == TopLevelState::GAME)
         pGameManager->abortGame();
 
+    gate.setOwner(toMotionOwner(newOwner), millis());
     currentState.activeOwner = newOwner;
 
     // If BLE connects at any point, reset/exit local OLED menu
@@ -138,6 +161,8 @@ void RobotController::transitionToState(TopLevelState newState)
         pGameManager->abortGame();
     }
 
+    if (currentState.mode == TopLevelState::RC)
+        stopAllMotion(); // leaving Free Ride never leaves the wheels running
     currentState.mode = newState;
     rcReqLeft = rcReqRight = 0;
     rcCloseCount = 0;
@@ -173,7 +198,7 @@ void RobotController::handleCommand(const RobotCommand &cmd)
     case CommandType::DRIVE_DIRECT:
         if (currentState.mode == TopLevelState::RC && pMotors)
         {
-            rcDrive(cmd.drive.leftSpeed, cmd.drive.rightSpeed);
+            rcRequest(cmd.source, cmd.drive.leftSpeed, cmd.drive.rightSpeed);
         }
         break;
 
@@ -237,13 +262,6 @@ void RobotController::handleCommand(const RobotCommand &cmd)
 
 void RobotController::handleInputEvent(const InputEvent &event)
 {
-    if (event.type == InputEventType::JOYSTICK)
-    { // for the input watchdog
-        lastJoyMs = millis();
-        lastJoySource = event.source;
-        joyHeld = event.data.joystick.x != 0 || event.data.joystick.y != 0;
-    }
-
     // In Blocks mode the joystick and buttons belong to the block program.
     if (currentState.mode == TopLevelState::BLOCKS)
         return;
@@ -279,7 +297,7 @@ void RobotController::handleInputEvent(const InputEvent &event)
             }
             left *= RC_SPEED_SCALE; // Free Ride top speed (remote and app)
             right *= RC_SPEED_SCALE;
-            rcDrive((int16_t)lroundf(left), (int16_t)lroundf(right));
+            rcRequest(event.source, (int16_t)lroundf(left), (int16_t)lroundf(right));
         }
     }
     else if (event.type == InputEventType::ACTION_SELECT)
@@ -315,11 +333,11 @@ void RobotController::handleInputEvent(const InputEvent &event)
 // ------------------------------------------------------------------ Free Ride collision stop
 // Front ultrasonic sensor only. When blocked, the forward part of the drive is removed:
 // reversing and turning on the spot still work, so a child can always back off or turn away.
-void RobotController::rcDrive(int16_t left, int16_t right)
+void RobotController::rcRequest(InputSource source, int16_t left, int16_t right)
 {
     rcReqLeft = left;
     rcReqRight = right;
-    if (!pMotors || rcBackoffUntil)
+    if (rcBackoffUntil)
         return; // during the automatic back-off the joystick is ignored
     if (rcWaitRelease)
     { // after the back-off the robot stands still until the child lets go of the stick
@@ -327,19 +345,18 @@ void RobotController::rcDrive(int16_t left, int16_t right)
             return;
         rcWaitRelease = false;
     }
-    if (rcBlocked)
-    {
-        const int16_t fwd = (left + right) / 2;
-        if (fwd > 0)
-        {
-            left -= fwd;
-            right -= fwd;
-        }
-    }
-    pMotors->driveBSigned(left);
-    pMotors->driveASigned(right);
-    currentState.leftMotorSpeed = left;
-    currentState.rightMotorSpeed = right;
+    // A held stick must keep arriving: the remote sends ~50 times a second, a new app every
+    // 150 ms ("ka" flag). An older app that does not repeat input has no expiry.
+    uint32_t leaseMs = 0;
+    if (source == InputSource::ESP_NOW)
+        leaseMs = INPUT_TIMEOUT_REMOTE_MS;
+    else if (source == InputSource::BLE && BleProtocol::appRepeatsInput())
+        leaseMs = INPUT_TIMEOUT_APP_MS;
+    const MotionSource who = source == InputSource::BLE ? MotionSource::APP : MotionSource::REMOTE;
+    if (!gate.drive(who, left, right, millis(), leaseMs))
+        return;
+    currentState.leftMotorSpeed = gate.leftOut();
+    currentState.rightMotorSpeed = gate.rightOut();
 }
 
 void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
@@ -348,8 +365,7 @@ void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
     { // back-off done: stop and wait for the stick to be let go (then forward is still blocked)
         rcBackoffUntil = 0;
         rcWaitRelease = rcReqLeft != 0 || rcReqRight != 0;
-        pMotors->driveBSigned(0);
-        pMotors->driveASigned(0);
+        gate.drive(MotionSource::SAFETY, 0, 0, millis(), 0);
         currentState.leftMotorSpeed = currentState.rightMotorSpeed = 0;
     }
 
@@ -374,53 +390,19 @@ void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
         return;
 
     rcBlocked = blocked;
+    gate.setForwardBlocked(blocked); // removes / restores the forward part of the standing request
     if (blocked)
         rcNeedRelease = true;
     Serial.printf("[RC] obstacle %s (%d cm)\n", blocked ? "ahead: backing off, forward stopped" : "cleared", d);
     EspNowManager::getInstance().sendFeedback(blocked ? 1 : 0); // remote: short buzz on 1
     if (blocked && pMotors && RC_OBSTACLE_BACKOFF_MS > 0)
     { // new obstacle: back up a little by itself, once
-        pMotors->driveBSigned(-RC_OBSTACLE_BACKOFF_SPEED);
-        pMotors->driveASigned(-RC_OBSTACLE_BACKOFF_SPEED);
+        gate.drive(MotionSource::SAFETY, -RC_OBSTACLE_BACKOFF_SPEED, -RC_OBSTACLE_BACKOFF_SPEED, millis(), 0);
         currentState.leftMotorSpeed = currentState.rightMotorSpeed = -RC_OBSTACLE_BACKOFF_SPEED;
         rcBackoffUntil = millis() + RC_OBSTACLE_BACKOFF_MS;
         if (rcBackoffUntil == 0)
             rcBackoffUntil = 1;
-        return;
     }
-    rcDrive(rcReqLeft, rcReqRight); // apply / lift the stop now
-}
-
-// ------------------------------------------------------------------ input watchdog
-// The remote sends ~50 times a second and the app (new versions, "ka" flag) repeats a held
-// direction every 150 ms. If a held joystick goes quiet (lost radio packet, lost "stop"
-// message from the app), treat it as released, so the robot can never keep driving or
-// spinning on its own. Works in Free Ride and in the games (the release goes to the game).
-void RobotController::inputWatchdog()
-{
-    if (!joyHeld)
-        return;
-    if (currentState.mode != TopLevelState::RC && currentState.mode != TopLevelState::GAME)
-    {
-        joyHeld = false;
-        return;
-    }
-    uint32_t limit = 0;
-    if (lastJoySource == InputSource::ESP_NOW)
-        limit = INPUT_TIMEOUT_REMOTE_MS;
-    else if (lastJoySource == InputSource::BLE && BleProtocol::appRepeatsInput())
-        limit = INPUT_TIMEOUT_APP_MS;
-    if (!limit || millis() - lastJoyMs < limit)
-        return;
-
-    Serial.printf("[RC] no %s input for %lu ms while the joystick was held: stopping\n",
-                  lastJoySource == InputSource::ESP_NOW ? "remote" : "app", (unsigned long)(millis() - lastJoyMs));
-    InputEvent release;
-    release.type = InputEventType::JOYSTICK;
-    release.source = lastJoySource;
-    release.data.joystick.x = 0;
-    release.data.joystick.y = 0;
-    handleInputEvent(release); // clears joyHeld; RC stops, a game gets "stick released"
 }
 
 bool RobotController::motorSerialCommand(const char *line)

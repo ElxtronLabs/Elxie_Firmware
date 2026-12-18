@@ -6,6 +6,8 @@
 #include "RobotCommand.h"
 #include "InputEvent.h"
 #include "../hardware/MotorController.h"
+#include "MotionGate.h"
+#include "MotorSink.h"
 #include "../hardware/LedController.h"
 #include "../hardware/DisplayController.h"
 #include "../hardware/BuzzerController.h"
@@ -37,7 +39,8 @@ public:
 private:
     void transitionToState(TopLevelState newState);
     void stopAllMotion();
-    void rcDrive(int16_t left, int16_t right); // Free Ride: drive with the collision stop applied
+    // Free Ride: ask for wheel speeds from a source, with the collision stop applied
+    void rcRequest(InputSource source, int16_t left, int16_t right);
     void rcObstacleUpdate(const SensorSnapshot &sensors);
 
     MotorController *pMotors = nullptr;
@@ -58,11 +61,10 @@ private:
     bool rcWaitRelease = false;            // after the back-off: stand still until the stick is let go
     bool rcNeedRelease = false;            // after a stop: forward must be let go of before it is allowed again
 
-    // Input watchdog: a held joystick with no new input for a while counts as released
-    void inputWatchdog();
-    unsigned long lastJoyMs = 0;
-    InputSource lastJoySource = InputSource::NONE;
-    bool joyHeld = false;
+    // The one path to the wheels for manual driving (see MotionGate.h)
+    MotorSink motorSink;
+    MotionGate gate;
+
 };
 
 #endif // ROBOT_CONTROLLER_H
