@@ -15,6 +15,7 @@ public:
     void update(bool bleConnected, bool espNowConnected);
 
     InputSource getActiveOwner() const { return activeOwner; }
+    InputSource getMovementOwner() const { return movementOwner; }
     bool isInputAllowed(InputSource source) const;
 
     void processCommand(const RobotCommand &cmd);
@@ -25,6 +26,9 @@ private:
 
     RobotController *robotController = nullptr;
     InputSource activeOwner = InputSource::NONE;
+    InputSource movementOwner = InputSource::NONE;
+    bool bleConnected = false;
+    bool espNowConnected = false;
 };
 
 #endif // CONTROLLER_MANAGER_H

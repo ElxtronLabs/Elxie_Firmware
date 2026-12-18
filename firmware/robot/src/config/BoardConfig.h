@@ -67,8 +67,8 @@ constexpr int DEFAULT_SPEED = 180;
 
 // Input watchdogs: if the joystick was held and no new input arrives for this long, the robot
 // treats it as "stick released" and stops (lost radio packet, lost app "stop" message).
-#define INPUT_TIMEOUT_REMOTE_MS 300 // the remote sends ~50 times a second
-#define INPUT_TIMEOUT_APP_MS 600    // only with an app that repeats held input ("ka" flag)
+#define INPUT_TIMEOUT_REMOTE_MS 200 // protocol starting target; remote sends ~50 times a second
+#define INPUT_TIMEOUT_APP_MS 300    // protocol starting target; only app repeats held input ("ka" flag)
 
 // ========================================
 // SONAR (HC-SR04) PINS

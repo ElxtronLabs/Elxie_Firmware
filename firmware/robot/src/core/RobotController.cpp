@@ -22,8 +22,6 @@ void RobotController::begin(MotorController *motors, LedController *leds, Displa
 
 void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
 {
-    inputWatchdog();
-
     // State machine tick
     switch (currentState.mode)
     {
@@ -46,6 +44,11 @@ void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
     }
 }
 
+void RobotController::safetyUpdate()
+{
+    inputWatchdog();
+}
+
 void RobotController::stopAllMotion()
 {
     if (pMotors)
@@ -56,51 +59,29 @@ void RobotController::stopAllMotion()
     currentState.rightMotorSpeed = 0;
 }
 
-void RobotController::onOwnershipChanged(InputSource previousOwner, InputSource newOwner)
+void RobotController::onOwnershipChanged(InputSource, InputSource newOwner)
 {
-    // A block program keeps running when the app or the remote comes or goes;
+    // A block program keeps running when the app or remote comes or goes;
     // Blocks mode ends itself (src/blocks/blocks.cpp).
     if (currentState.mode == TopLevelState::BLOCKS)
     {
         currentState.activeOwner = newOwner;
-        if (newOwner == InputSource::BLE && pLocalMenu)
-            pLocalMenu->reset();
         return;
     }
 
-    // 1. Invalidate previous joystick state & stop motion immediately for safety
-    stopAllMotion();
-
-    if (pLeds)
-        pLeds->clearStripBuffer();
-    if (pBuzzer)
-        pBuzzer->stop();
-    if (pGameManager && currentState.mode == TopLevelState::GAME)
-        pGameManager->abortGame();
-
+    // Link changes update who may navigate, but must not capture or cancel the
+    // current activity. Movement-owner changes independently stop manual output.
     currentState.activeOwner = newOwner;
+}
 
-    // If BLE connects at any point, reset/exit local OLED menu
-    if (newOwner == InputSource::BLE && pLocalMenu)
-    {
-        pLocalMenu->reset();
-    }
-
-    // 2. Establish top-level mode based on new owner
-    if (newOwner == InputSource::NONE)
-    {
-        transitionToState(TopLevelState::IDLE);
-    }
-    else if (newOwner == InputSource::BLE)
-    {
-        // BLE connection does NOT automatically start RC or GAME; stays ready until explicitly commanded
-        transitionToState(TopLevelState::IDLE);
-    }
-    else if (newOwner == InputSource::ESP_NOW)
-    {
-        // ESP-NOW connection goes to IDLE so the menu takes over
-        transitionToState(TopLevelState::IDLE);
-    }
+void RobotController::onMovementOwnerChanged(InputSource, InputSource)
+{
+    // Changing who may drive must not cancel a mission or change its navigation owner.
+    // Stop the current manual output and wait for the new movement owner to send input.
+    if (currentState.mode == TopLevelState::RC)
+        stopAllMotion();
+    joyHeld = false;
+    lastJoySource = InputSource::NONE;
 }
 
 void RobotController::enterBlocks()
@@ -164,6 +145,8 @@ void RobotController::handleCommand(const RobotCommand &cmd)
     {
     case CommandType::STOP_MOTORS:
         stopAllMotion();
+        joyHeld = false;
+        lastJoySource = InputSource::NONE;
         if (currentState.mode == TopLevelState::RC)
         {
             // Stay in RC, just zero speed
@@ -173,6 +156,9 @@ void RobotController::handleCommand(const RobotCommand &cmd)
     case CommandType::DRIVE_DIRECT:
         if (currentState.mode == TopLevelState::RC && pMotors)
         {
+            lastJoyMs = millis();
+            lastJoySource = cmd.source;
+            joyHeld = cmd.drive.leftSpeed != 0 || cmd.drive.rightSpeed != 0;
             rcDrive(cmd.drive.leftSpeed, cmd.drive.rightSpeed);
         }
         break;
@@ -192,10 +178,7 @@ void RobotController::handleCommand(const RobotCommand &cmd)
         break;
 
     case CommandType::START_RC:
-        if (currentState.activeOwner == cmd.source)
-        {
-            transitionToState(TopLevelState::RC);
-        }
+        transitionToState(TopLevelState::RC);
         break;
 
     case CommandType::EXIT_RC:
@@ -207,7 +190,7 @@ void RobotController::handleCommand(const RobotCommand &cmd)
         break;
 
     case CommandType::START_GAME:
-        if (currentState.activeOwner == cmd.source)
+        if (cmd.source == InputSource::BLE)
         {
             transitionToState(TopLevelState::GAME);
             currentState.currentGame = cmd.game.gameId;

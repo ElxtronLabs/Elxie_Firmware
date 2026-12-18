@@ -89,6 +89,9 @@ void setup()
 
 void loop()
 {
+    // Run the input safety watchdog before communication, UI, and game work each loop.
+    robotController.safetyUpdate();
+
     // 1. Update HAL services (in Blocks mode the block engine reads the sensors itself)
     const bool blocksMode = blocks::active();
     if (!blocksMode)
@@ -239,7 +242,7 @@ void loop()
     InputEvent espNowEvent;
     if (espNowManager.getLatestInputEvent(espNowEvent))
     {
-        if (controllerManager.getActiveOwner() == InputSource::ESP_NOW && !blocksMode && !pairingMode)
+        if (!bleConnected && controllerManager.getActiveOwner() == InputSource::ESP_NOW && !blocksMode && !pairingMode)
         {
             localMenu.handleInput(espNowEvent);
         }
