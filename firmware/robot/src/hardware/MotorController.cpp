@@ -116,8 +116,10 @@ void MotorController::apply()
         l += c;
         r -= c;
         // never flip a wheel's direction because of the correction
-        if ((l > 0) != (reqLeft > 0)) l = 0;
-        if ((r > 0) != (reqRight > 0)) r = 0;
+        if ((l > 0) != (reqLeft > 0))
+            l = 0;
+        if ((r > 0) != (reqRight > 0))
+            r = 0;
     }
     outLeft = (int16_t)constrain(trimmed(l, true), -255, 255);
     outRight = (int16_t)constrain(trimmed(r, false), -255, 255);
@@ -320,6 +322,7 @@ void MotorController::dirTest(const char *which)
         Serial.printf("DIRTEST %s wheel now (1 s)... if it rolls BACKWARD, set %s to %d in config/BoardConfig.h (now %d)\n",
                       left ? "LEFT" : "RIGHT", left ? "MOTOR_B_INVERT" : "MOTOR_A_INVERT",
                       left ? !MOTOR_B_INVERT : !MOTOR_A_INVERT, left ? MOTOR_B_INVERT : MOTOR_A_INVERT);
+        enable(); // the motor driver sleeps (STBY low) after stop()
         writeWheel(left, 140);
         delay(1000);
         writeWheel(left, 0);
@@ -342,7 +345,11 @@ void MotorController::yawTest()
     int n = 0;
     for (int i = 0; i < 150; i++)
     {
-        if (readGyroZ(v)) { sum += v; n++; }
+        if (readGyroZ(v))
+        {
+            sum += v;
+            n++;
+        }
         delay(4);
     }
     const float bias = n ? sum / n : 0;
@@ -358,7 +365,8 @@ void MotorController::yawTest()
             float dt = (now - last) / 1e6f;
             last = now;
             float r = (v - bias) * IMU_YAW_SIGN;
-            if (fabsf(r) > 0.3f) angle += r * dt;
+            if (fabsf(r) > 0.3f)
+                angle += r * dt;
         }
         if (millis() - lastPrint > 500)
         {
@@ -400,7 +408,8 @@ void MotorController::driveTest()
                 float dt = (now - last) / 1e6f;
                 last = now;
                 float r = (v - gyroBias) * IMU_YAW_SIGN;
-                if (fabsf(r) > 0.3f) angle += r * dt;
+                if (fabsf(r) > 0.3f)
+                    angle += r * dt;
             }
             delay(5);
         }

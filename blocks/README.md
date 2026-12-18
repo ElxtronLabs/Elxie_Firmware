@@ -26,13 +26,27 @@ Kids snap blocks together in the app; the app compiles them to compact bytecode,
 
 ## Quick start
 
+For the automated baseline checks (Node.js 20.19+, npm, g++ and Python 3), run from this directory:
+
+```bash
+npm ci
+npm test
+python3 tools/gen_opcodes.py --check
+node ../tools/sync-blocks-editor.mjs --check
+```
+
+The compiler tests load the vendored Blockly files with pinned test-only jsdom support. After changing the spec, run `python3 tools/gen_opcodes.py` to update the Blocks outputs and integrated robot header, then `node ../tools/sync-blocks-editor.mjs` to update the sibling UI's shared assets. Pass `--ui-dir /path/to/elxie-ui` for a different checkout location. The UI's HTML, CSS, app logic and Bluetooth bridge are preserved. Review both repositories' diffs.
+
+`docs/ARCHITECTURE.md` includes a proposed React/Vite/pnpm structure; the existing studio uses browser JavaScript and the companion is an independent Next.js repository.
+
 ```bash
 # 1. Run the VM tests (needs g++ and python3)
 tests/run_tests.sh
 tests/host_compile/check.sh
 
-# 2. Build and flash the firmware (ESP-IDF v5.3+)
-cd firmware && idf.py set-target esp32s3 && idf.py build flash monitor
+# 2. Build the legacy standalone firmware only (ESP-IDF v5.3+)
+# This is not the pilot robot's Home firmware; do not flash it on pilot robots.
+cd firmware && idf.py set-target esp32s3 && idf.py build
 
 # 3. Talk to the robot from your PC (pip install pyserial bleak)
 python tools/elxie_cli.py --port /dev/ttyACM0 info

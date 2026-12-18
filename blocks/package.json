@@ -1,0 +1,15 @@
+{
+  "name": "elxie-blocks-tests",
+  "private": true,
+  "engines": {
+    "node": ">=20.19.0"
+  },
+  "scripts": {
+    "test": "bash tests/run_tests.sh && node tests/studio/test_assembler.js && node tests/studio/test_compiler.js && bash tests/host_compile/check.sh",
+    "generate": "python3 tools/gen_opcodes.py",
+    "check:generated": "python3 tools/gen_opcodes.py --check"
+  },
+  "devDependencies": {
+    "jsdom": "29.1.1"
+  }
+}

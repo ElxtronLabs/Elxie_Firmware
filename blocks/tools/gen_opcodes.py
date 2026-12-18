@@ -7,9 +7,13 @@ Writes:
   firmware/components/elx_vm/include/opcodes_gen.h          (C++ for the robot VM)
   packages/protocol/src/opcodes.gen.ts   (TypeScript for the app compiler)
   apps/studio/js/spec.gen.js             (Elxie Blocks editor)
+  ../firmware/robot/src/blocks/vm/opcodes_gen.h (integrated robot, when present)
+Use --check to report stale outputs without writing. Sync the independent UI
+separately with ../tools/sync-blocks-editor.mjs.
 Run it after every change to spec/opcodes.json and commit the outputs.
 """
 import json
+import argparse
 import os
 import re
 
@@ -164,6 +168,29 @@ def gen_studio_js():
 
 
 if __name__ == "__main__":
-    write("firmware/components/elx_vm/include/opcodes_gen.h", gen_c())
-    write("packages/protocol/src/opcodes.gen.ts", gen_ts())
-    write("apps/studio/js/spec.gen.js", gen_studio_js())
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Check generated files without writing")
+    args = parser.parse_args()
+    outputs = {
+        "firmware/components/elx_vm/include/opcodes_gen.h": gen_c(),
+        "packages/protocol/src/opcodes.gen.ts": gen_ts(),
+        "apps/studio/js/spec.gen.js": gen_studio_js(),
+    }
+    robot_vm = "../firmware/robot/src/blocks/vm"
+    if os.path.isdir(os.path.join(ROOT, robot_vm)):
+        outputs[f"{robot_vm}/opcodes_gen.h"] = gen_c()
+    stale = []
+    for rel, content in outputs.items():
+        path = os.path.join(ROOT, rel)
+        with open(path, encoding="utf-8") if os.path.isfile(path) else open(os.devnull) as existing:
+            same = existing.read() == content
+        if same:
+            continue
+        if args.check:
+            stale.append(rel)
+            print("stale", rel)
+        else:
+            write(rel, content)
+    if args.check:
+        print(f"{len(stale)} stale generated file(s).")
+        raise SystemExit(1 if stale else 0)

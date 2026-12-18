@@ -24,3 +24,17 @@ node_modules/
 dist/
 *.elxb
 __pycache__/
+
+# Local configuration, credentials and scratch output
+.env*
+!.env.example
+secrets.json
+*.key
+*.pem
+id_rsa
+id_ed25519
+*.tmp
+*.log
+*.swp
+*.swo
+*~
