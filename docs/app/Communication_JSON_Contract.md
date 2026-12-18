@@ -1,5 +1,13 @@
 # Elxie Communication JSON Contract
 
+> **Legacy contract, being replaced.** The product contract is [`contracts/`](../../contracts/README.md) (Free Ride: handshake, state, control, drive, honk, LED, telemetry). It is versioned, has shared fixtures, and is the one the app and robot are built against.
+>
+> - **Removed from the robot (P1, merged):** `game_start`, `game_abort`, `task_start`, `run_seq`; the `game_started`, `task_started`, `game_feedback`, `task_result`, `game_over`, `game_result` and `game_aborted` replies; `capabilities.games` in `device_info`; `obstacle.rearLeft`, `obstacle.rearRight` and `pit` in telemetry (the sensors moved into the card slot). Sections 11–19 below describe games that no longer exist. No game messages between robot and app are planned before Mission 3, and new ones will use the product envelope.
+> - **To be replaced by `contracts/` (P2.4):** the handshake, `move`/`stop`/`input` drive messages, `command` LED and honk, telemetry and `state`. They still work on a robot until P2.4 is merged.
+> - **Still legacy until P3:** `pair_remote`, `cancel_pair_remote`, `unpair_remote`, `device_info_request` and the `device_info` reply.
+>
+> Everything else below is kept as a historical reference and must not override `contracts/`.
+
 **Version:** 1.0\
 **Status:** Implementation contract for Phase 5\
 **Scope:** ESP32-S3 ↔ Mobile/Web over BLE and ESP32-S3 ↔ Physical Remote

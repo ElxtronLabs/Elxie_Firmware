@@ -11,6 +11,14 @@ Status: **reviewed and accepted by the UI developer (2026-12-18)**. Implements `
 - This envelope **replaces** the legacy `input`, `move`, `stop`, `command`, `hello`, `ping`, `telemetry`, `state` and `response` messages. `pair_remote`, `cancel_pair_remote`, `unpair_remote` and `device_info_request` stay legacy until P3.
 - Command acceptance is not completion. Motion is never retried or replayed after an uncertain outcome; the app queries `device.getState`.
 
+Robot behaviour for framing (implemented in P2.2 and P2.3; these follow from the rules above, they add no message):
+
+- A frame is **exactly one JSON object**. Anything after its closing brace except whitespace (a second object, stray bytes) makes the frame invalid, and it is dropped.
+- The robot answers a `cmd` or `query` only if it has a readable `id` of 1–64 characters. Invalid `stream` frames, frames with no usable `id`, and non-JSON get no reply. `res` and `event` frames from the app are ignored. *(The 64-character limit is not in 0.1.0; to be added in a later patch version once the UI developer agrees.)*
+- Receive: up to 6 complete frames wait for the main loop; a seventh is dropped and counted. The robot reads them in order and never reads a frame it received cut off.
+- Send: whole frames, never interleaved. Responses and events are kept in order (6 waiting at most). Telemetry keeps only the latest frame per group, so an unsent older sample is replaced and never queued up. A robot frame is at most 512 bytes including the closing newline.
+- Notifications are at most 150 bytes, and fewer when the negotiated MTU is smaller (MTU − 3). They go out one at a time, about 15 ms apart.
+
 ## 2. Handshake
 
 `device.hello` carries the client's protocol `major.minor`. The robot answers with its own, its firmware version and its capabilities. A different **major** returns `VERSION_MISMATCH`, and the connection then serves nothing but `device.hello`. Capabilities describe what the firmware supports, not what is unlocked. All other operations except `control.stop` are rejected with `INVALID_STATE` until a successful hello; stop is always honoured. `device.getState` returns activity, owner, remote link and battery percentages.
@@ -71,7 +79,7 @@ When the app acquires control, pending groups start. When it loses or releases c
 
 ## 9. Robot behaviour required by this contract
 
-1. All motion for Free Ride goes through one motion gate with a lease and a safe stop. Blocks programs are **outside this gate in P2** (known gap, see §11).
+1. All motion for Free Ride goes through one motion gate with a lease and a safe stop. Blocks programs are **outside this gate in P2** (known gap, see §12).
 2. BLE no longer outranks the remote by default; ownership is the table in §4.
 3. An obstacle in front removes forward motion for any owner (existing behaviour).
 4. Loss of the remote while the remote owns, or of the app while it owns, stops motion.
@@ -80,7 +88,20 @@ When the app acquires control, pending groups start. When it loses or releases c
 
 After the initial robot and profile setup, every connection sequence is: hello → state snapshot → **sync** → ready (PROTOCOLS §3, §9). On each connect the robot's records that the app has not yet confirmed (missions and their progress) are made available to the app, which pulls and acknowledges them. The robot stays authoritative and marks a record synced only on the app's confirmation of cloud persistence, not on receipt, so unconfirmed records are offered again on the next connect. Sync traffic is bounded and must never delay `control.stop`, drive frames or the lease. Free Ride works whether or not the sync has finished. The `sync` messages are not part of 0.1: they are defined with profiles and persistent mission storage (P3), when the robot has records to sync.
 
-## 11. Decisions, known gaps and open questions
+## 11. Implementation status
+
+| Step | What | Where | State |
+|---|---|---|---|
+| P1 | Obsolete games, game BLE messages, card-slot sensor reads removed; Games menu kept as a placeholder | `main` | merged |
+| P2.0 | This contract | `main` | merged |
+| P2.1 | Motion gate: owner, lease, session and sequence rules, forward-block limit; Free Ride drives through it | branch `feature/p2-motion-gate` | host-tested, not merged |
+| P2.2 | Bounded BLE receive queue, non-blocking paced transmit | branch `feature/p2-transport` | host-tested, not merged |
+| P2.3 | Protocol engine for every message in `messages.json` | branch `feature/p2-router` | host-tested, not connected to the robot |
+| P2.4 | Real robot `Api`, remote-priority change, app control with confirmation, session timeout on, legacy handlers removed | not started | |
+
+Until P2.4 the robot still speaks the legacy BLE messages and none of this contract is live on a robot. Nothing in P2.1–P2.3 has been run on hardware.
+
+## 12. Decisions, known gaps and open questions
 
 Decided by the firmware developer on 2026-12-18; to be recorded in `PROTOCOLS.md` §7 and `ARCHITECTURE.md` §5 once reviewed:
 
@@ -94,6 +115,9 @@ Decided by the firmware developer on 2026-12-18; to be recorded in `PROTOCOLS.md
 Known gaps:
 
 - Blocks programs bypass the motion gate in P2 (the Blocks maintainer owns `blocks/motors.cpp`).
+- The USB diagnostics (`rcdebug`, `yawtest`, `drivetest`, `dirtest`) still drive the motors directly. They run only over USB with the robot idle.
+- A full receive queue drops the newest frame, so a stop frame sent in a flood could be lost; the lease and the session timeout are the backstop.
+- Until the MTU is reported the transmit chunk stays at the old fixed 150 bytes; it shrinks once the MTU is known. Check on a real phone that the MTU callback fires.
 - No authentication or authorization yet (P3). `device.getState` and control are open to any BLE client.
 - Lease, session timeout, rates and the 512-byte limit are unmeasured targets. Stop latency and braking distance must be measured on hardware.
 - Connect-time sync is a requirement only (§10).

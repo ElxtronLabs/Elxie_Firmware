@@ -23,7 +23,7 @@ elxie-firmware/
 └── docs/               # Hardware, firmware, Blocks and communication documentation
 ```
 
-This is the intended extraction layout. The existing firmware implementation is the starting baseline, not the completed new architecture. The canonical `contracts/` directory will be introduced during development.
+This is the intended extraction layout. The existing firmware implementation is the starting baseline, not the completed new architecture. Canonical contracts live in `contracts/` (Free Ride product contract 0.1.0; see `contracts/README.md`).
 
 ## Getting started
 
@@ -37,6 +37,16 @@ pio run -d firmware/robot
 
 # Build remote firmware
 pio run -d firmware/remote
+```
+
+Host tests need no robot (g++ with sanitizers; `pio run -d firmware/robot` once first, it installs ArduinoJson for the protocol test):
+
+```bash
+bash firmware/robot/test_host/cards/run.sh      # card reader and Card Coding
+bash firmware/robot/test_host/motion/run.sh     # motion gate
+bash firmware/robot/test_host/transport/run.sh  # BLE framing queues
+bash firmware/robot/test_host/protocol/run.sh   # product protocol engine, driven by the contract fixtures
+node contracts/tools/check-fixtures.mjs         # contract fixtures against the registry
 ```
 
 Before uploading, confirm the board, environment and serial port. Keep the robot stationary with wheels clear of the floor during initial bench testing.
@@ -58,7 +68,8 @@ The inherited factory `.bat` utilities are Windows-specific; their Ubuntu equiva
 | Factory setup and calibration | `tools/factory/README.md` |
 | Hardware wiring | `docs/hardware/PINOUT.md` |
 | Blocks platform | `blocks/README.md`, `docs/blocks/BLOCKS_README.md` |
-| Legacy BLE contract | `docs/app/Communication_JSON_Contract.md` |
+| Product BLE contract (current) | `contracts/README.md`, `contracts/product/FREE_RIDE.md` |
+| Legacy BLE contract (being replaced) | `docs/app/Communication_JSON_Contract.md` |
 | Existing documentation index | `docs/README.md` |
 
 Preserve these references during extraction. Legacy documentation may describe the previous monorepo layout and must not override approved requirements or architecture.
