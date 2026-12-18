@@ -185,21 +185,10 @@ void SensorManager::update()
 
     snapshot.cornerC1 = readMuxChannel(MUX_CH_C1);
     snapshot.cornerC2 = readMuxChannel(MUX_CH_C2);
-    snapshot.cornerC3 = readMuxChannel(MUX_CH_C3);
-    snapshot.cornerC4 = readMuxChannel(MUX_CH_C4);
 
     snapshot.obstacleFrontLeft = (snapshot.cornerC1 < IR_OBSTACLE_THRESHOLD);
     snapshot.obstacleFrontRight = (snapshot.cornerC2 < IR_OBSTACLE_THRESHOLD);
-    // C3, C4 (ch 11, 14) and the four bottom sensors now sit in the code-card slot
-    // (src/blocks/card_reader): they no longer see obstacles or the floor.
-    snapshot.obstacleRearLeft = false;
-    snapshot.obstacleRearRight = false;
-
-    snapshot.bottomB1 = readMuxChannel(BOTTOM_CH[0]);
-    snapshot.bottomB2 = readMuxChannel(BOTTOM_CH[1]);
-    snapshot.bottomB3 = readMuxChannel(BOTTOM_CH[2]);
-    snapshot.bottomB4 = readMuxChannel(BOTTOM_CH[3]);
-    snapshot.pitDetected = false; // bottom sensors moved into the card slot
+    // Mux channels 8, 10-14 sit in the code-card slot (src/blocks/card_reader): not read here.
 
     snapshot.frontDistanceCm = readSonarCm();
     snapshot.heading = readQmc5883HeadingByte();

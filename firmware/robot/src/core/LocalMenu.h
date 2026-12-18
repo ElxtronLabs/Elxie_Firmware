@@ -11,10 +11,8 @@ enum class MenuScreen : uint8_t
 {
     MAIN_MENU = 0,
     GAME_SELECT,
-    LEVEL_SELECT,
     FREE_RIDE_ACTIVE,
-    GAME_ACTIVE,
-    GAME_RESULT
+    GAME_ACTIVE
 };
 
 class LocalMenu
@@ -43,8 +41,6 @@ private:
 
     MenuScreen currentScreen = MenuScreen::MAIN_MENU;
     uint8_t selectedIndex = 0;
-    uint8_t selectedGameIdx = 0;
-    uint8_t selectedLevel = 1;
     unsigned long lastBtn2ClickMs = 0;
     bool menuVisible = false;          // icon menu shown (else the eyes)
     unsigned long lastInputMs = 0;

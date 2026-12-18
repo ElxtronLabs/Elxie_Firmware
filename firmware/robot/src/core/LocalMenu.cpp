@@ -15,22 +15,8 @@ static const uint8_t MAIN_MENU_ICONS[] = {homeicon::GAMES, homeicon::FREE_RIDE, 
                                           homeicon::CARD_CODING};
 static const uint8_t MAIN_MENU_COUNT = 4;
 
-static const char *GAME_NAMES[] = {
-    "Colour Quest",
-    "Echo Memory",
-    "Reflex Dash",
-    "Driving Pro",
-    "Inverted Drive"};
-static const uint8_t GAME_ICONS[] = {homeicon::COLOUR_QUEST, homeicon::ECHO_MEMORY, homeicon::REFLEX_DASH,
-                                     homeicon::DRIVING_PRO, homeicon::INVERTED_DRIVE};
-static const GameId GAME_IDS[] = {
-    GameId::COLOR_QUEST,
-    GameId::ECHO_MEMORY,
-    GameId::REFLEX_DASH,
-    GameId::DRIVING_PRO,
-    GameId::INVERTED_DRIVE};
-static const uint8_t GAME_COUNT = 5;
-static const uint8_t LEVEL_COUNT = 6;
+// No games yet: the Games list shows one non-selectable placeholder until new games are added.
+static const uint8_t GAME_COUNT = 1;
 
 static const unsigned long HOME_MENU_TIMEOUT_MS = 15000; // back to the eyes after this without input
 static const uint8_t EYES_NEUTRAL = 0;                   // = elx::enums::face::NEUTRAL
@@ -46,14 +32,11 @@ void LocalMenu::reset()
 {
     currentScreen = MenuScreen::MAIN_MENU;
     selectedIndex = 0;
-    selectedGameIdx = 0;
-    selectedLevel = 1;
 }
 
 bool LocalMenu::inMenuScreens() const
 {
-    return currentScreen == MenuScreen::MAIN_MENU || currentScreen == MenuScreen::GAME_SELECT ||
-           currentScreen == MenuScreen::LEVEL_SELECT;
+    return currentScreen == MenuScreen::MAIN_MENU || currentScreen == MenuScreen::GAME_SELECT;
 }
 
 void LocalMenu::wake()
@@ -107,7 +90,7 @@ void LocalMenu::update(bool batteryLow, bool remoteConnected, bool appConnected,
     { // a game / Free Ride just ended: come back to its menu
         const bool fromGame = currentScreen != MenuScreen::FREE_RIDE_ACTIVE;
         currentScreen = fromGame ? MenuScreen::GAME_SELECT : MenuScreen::MAIN_MENU;
-        selectedIndex = fromGame ? selectedGameIdx : 0;
+        selectedIndex = 0;
         menuVisible = remoteConnected;
         lastInputMs = now;
         dirty = true;
@@ -147,15 +130,8 @@ void LocalMenu::drawCarousel()
                       MAIN_MENU_COUNT);
         break;
     case MenuScreen::GAME_SELECT:
-        face.carousel("Games", GAME_ICONS[selectedIndex], GAME_NAMES[selectedIndex], selectedIndex, GAME_COUNT);
+        face.carousel("Games", homeicon::GAMES, "Coming soon", selectedIndex, GAME_COUNT);
         break;
-    case MenuScreen::LEVEL_SELECT:
-    {
-        char num[4];
-        snprintf(num, sizeof num, "%u", (unsigned)(selectedIndex + 1));
-        face.carousel(GAME_NAMES[selectedGameIdx], homeicon::LEVEL, num, selectedIndex, LEVEL_COUNT);
-        break;
-    }
     default:
         break;
     }
@@ -263,9 +239,7 @@ void LocalMenu::handleInput(const InputEvent &event)
     if (event.type == InputEventType::JOYSTICK && inMenuScreens())
     {
         const int16_t x = event.data.joystick.x;
-        const uint8_t count = currentScreen == MenuScreen::MAIN_MENU     ? MAIN_MENU_COUNT
-                              : currentScreen == MenuScreen::GAME_SELECT ? GAME_COUNT
-                                                                         : LEVEL_COUNT;
+        const uint8_t count = currentScreen == MenuScreen::MAIN_MENU ? MAIN_MENU_COUNT : GAME_COUNT;
         if (!navLatched && (x > 80 || x < -80))
         {
             navLatched = true;
@@ -312,25 +286,7 @@ void LocalMenu::selectCurrentItem()
         break;
 
     case MenuScreen::GAME_SELECT:
-        selectedGameIdx = selectedIndex;
-        currentScreen = MenuScreen::LEVEL_SELECT;
-        selectedIndex = 0;
-        selectedLevel = 1;
-        break;
-
-    case MenuScreen::LEVEL_SELECT:
-        selectedLevel = selectedIndex + 1;
-        currentScreen = MenuScreen::GAME_ACTIVE;
-        if (pRobotController)
-        {
-            RobotCommand cmd;
-            cmd.type = CommandType::START_GAME;
-            cmd.source = InputSource::ESP_NOW;
-            cmd.game.gameId = GAME_IDS[selectedGameIdx];
-            cmd.game.level = selectedLevel;
-            pRobotController->handleCommand(cmd);
-        }
-        break;
+        break; // placeholder only: nothing to start yet
 
     default:
         break;
@@ -357,11 +313,6 @@ void LocalMenu::goBack()
             cmd.source = InputSource::ESP_NOW;
             pRobotController->handleCommand(cmd);
         }
-        break;
-
-    case MenuScreen::LEVEL_SELECT:
-        currentScreen = MenuScreen::GAME_SELECT;
-        selectedIndex = selectedGameIdx;
         break;
 
     case MenuScreen::GAME_ACTIVE:

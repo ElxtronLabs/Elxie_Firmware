@@ -13,12 +13,7 @@ enum class TopLevelState : uint8_t
 
 enum class GameId : uint8_t
 {
-    NONE = 0,
-    COLOR_QUEST,
-    ECHO_MEMORY,
-    REFLEX_DASH,
-    DRIVING_PRO,
-    INVERTED_DRIVE
+    NONE = 0 // new games are added here
 };
 
 enum class InputSource : uint8_t
@@ -37,7 +32,6 @@ enum class InputEventType : uint8_t
     ACTION_SELECT,
     BACK,
     MENU_NAVIGATE,
-    RUN_SEQ,
     PET,
     HONK
 };

@@ -7,23 +7,6 @@
 #include "EspNowManager.h"
 #include <string.h>
 
-GameId BleProtocol::parseGameId(const char *idStr)
-{
-    if (!idStr)
-        return GameId::NONE;
-    if (strcmp(idStr, "color_quest") == 0)
-        return GameId::COLOR_QUEST;
-    if (strcmp(idStr, "echo_memory") == 0)
-        return GameId::ECHO_MEMORY;
-    if (strcmp(idStr, "reflex_dash") == 0)
-        return GameId::REFLEX_DASH;
-    if (strcmp(idStr, "driving_pro") == 0)
-        return GameId::DRIVING_PRO;
-    if (strcmp(idStr, "inverted_drive") == 0)
-        return GameId::INVERTED_DRIVE;
-    return GameId::NONE;
-}
-
 static bool g_appRepeats = false;
 bool BleProtocol::appRepeatsInput() { return g_appRepeats; }
 void BleProtocol::resetAppRepeats() { g_appRepeats = false; }
@@ -86,30 +69,6 @@ bool BleProtocol::parseIncomingLine(const String &line, RobotCommand &cmdOut, In
     if (type && strcmp(type, "command") == 0 && command)
     {
 
-        if (strcmp(command, "game_start") == 0)
-        {
-            cmdOut.type = CommandType::START_GAME;
-            const char *idStr = rawDocOut["id"] | "";
-            snprintf(cmdOut.game.reqId, sizeof(cmdOut.game.reqId), "%s", idStr);
-            JsonObject payload = rawDocOut["payload"];
-            if (!payload.isNull())
-            {
-                const char *gIdStr = payload["gameId"] | "";
-                cmdOut.game.gameId = parseGameId(gIdStr);
-                cmdOut.game.level = payload["level"] | 1;
-            }
-            return true;
-        }
-        if (strcmp(command, "run_seq") == 0)
-        {
-            eventOut.type = InputEventType::RUN_SEQ;
-            return true;
-        }
-        if (strcmp(command, "game_abort") == 0)
-        {
-            cmdOut.type = CommandType::ABORT_GAME;
-            return true;
-        }
         if (strcmp(command, "led_set") == 0)
         {
             cmdOut.type = CommandType::SET_LED_COLOR;
@@ -237,13 +196,6 @@ String BleProtocol::serializeDeviceInfo(const char *msgId, const char *macAddres
     caps["led"] = true;
     caps["sensors"] = mpuPresent;
 
-    JsonArray games = caps["games"].to<JsonArray>();
-    games.add("color_quest");
-    games.add("echo_memory");
-    games.add("reflex_dash");
-    games.add("driving_pro");
-    games.add("inverted_drive");
-
     String out;
     serializeJson(doc, out);
     return out;
@@ -308,14 +260,9 @@ String BleProtocol::serializeTelemetry(const SensorSnapshot &snapshot, InputSour
     JsonObject obs = doc["obstacle"].to<JsonObject>();
     obs["frontLeft"] = snapshot.obstacleFrontLeft;
     obs["frontRight"] = snapshot.obstacleFrontRight;
-    obs["rearLeft"] = snapshot.obstacleRearLeft;
-    obs["rearRight"] = snapshot.obstacleRearRight;
 
     JsonObject motion = doc["motion"].to<JsonObject>();
     motion["sudden"] = snapshot.suddenMotion;
-
-    JsonObject pit = doc["pit"].to<JsonObject>();
-    pit["detected"] = snapshot.pitDetected;
 
     // robot: % and volts of the 2-cell pack; remote: % and volts of its cell, only while
     // the paired remote is reporting (left out otherwise).
@@ -352,161 +299,6 @@ String BleProtocol::serializeTelemetry(const SensorSnapshot &snapshot, InputSour
     String out;
     serializeJson(doc, out);
     return out;
-}
-
-String BleProtocol::serializeGameStarted(const char *msgId, const char *gameIdStr, uint8_t level)
-{
-    JsonDocument doc;
-    doc["v"] = 1;
-    doc["type"] = "response";
-    doc["response"] = "game_started";
-    if (msgId && strlen(msgId) > 0)
-        doc["id"] = msgId;
-
-    JsonObject payload = doc["payload"].to<JsonObject>();
-    payload["gameId"] = gameIdStr ? gameIdStr : "color_quest";
-    payload["level"] = level;
-    payload["status"] = "running";
-
-    String out;
-    serializeJson(doc, out);
-    return out;
-}
-
-String BleProtocol::serializeTaskStarted(const char *msgId, const char *gameIdStr, uint8_t level, uint8_t taskId, uint32_t durationMs)
-{
-    JsonDocument doc;
-    doc["v"] = 1;
-    doc["type"] = "response";
-    doc["response"] = "task_started";
-    doc["id"] = (msgId && strlen(msgId) > 0) ? msgId : "task-001";
-
-    JsonObject payload = doc["payload"].to<JsonObject>();
-    payload["gameId"] = gameIdStr ? gameIdStr : "driving_pro";
-    payload["level"] = level;
-    payload["taskId"] = taskId;
-    payload["durationMs"] = durationMs;
-
-    String out;
-    serializeJson(doc, out);
-    return out;
-}
-
-String BleProtocol::serializeGameFeedback(const char *gameIdStr, uint8_t level, uint8_t taskId, bool correct, uint8_t correctCount)
-{
-    JsonDocument doc;
-    doc["v"] = 1;
-    doc["type"] = "response";
-    doc["response"] = "game_feedback";
-    doc["gameId"] = gameIdStr ? gameIdStr : "color_quest";
-    doc["level"] = level;
-    doc["taskId"] = taskId;
-    doc["correct"] = correct;
-    doc["correctCount"] = correctCount;
-
-    String out;
-    serializeJson(doc, out);
-    return out;
-}
-
-String BleProtocol::serializeTaskFeedback(const char *gameIdStr, uint8_t level, uint8_t taskId, bool correct, uint8_t correctCount)
-{
-    return serializeGameFeedback(gameIdStr, level, taskId, correct, correctCount);
-}
-
-String BleProtocol::serializeTaskResult(const char *gameIdStr, uint8_t level, uint8_t taskId, const char *statusStr, uint8_t score, uint8_t stars)
-{
-    JsonDocument doc;
-    doc["v"] = 1;
-    doc["type"] = "response";
-    doc["response"] = "task_result";
-    doc["gameId"] = gameIdStr ? gameIdStr : "driving_pro";
-    doc["level"] = level;
-    doc["taskId"] = taskId;
-
-    JsonObject payload = doc["payload"].to<JsonObject>();
-    payload["status"] = statusStr ? statusStr : "passed";
-    payload["score"] = score;
-    payload["stars"] = stars;
-
-    String out;
-    serializeJson(doc, out);
-    return out;
-}
-
-String BleProtocol::serializeGameOver(const char *gameIdStr, uint8_t level, const char *reasonStr, uint8_t tasksCompleted, uint8_t tasksTotal, uint8_t score, uint8_t stars)
-{
-    JsonDocument doc;
-    doc["v"] = 1;
-    doc["type"] = "response";
-    doc["response"] = "game_over";
-    doc["gameId"] = gameIdStr ? gameIdStr : "driving_pro";
-    doc["level"] = level;
-    doc["reason"] = reasonStr ? reasonStr : "task_failed";
-
-    JsonObject payload = doc["payload"].to<JsonObject>();
-    payload["tasksCompleted"] = tasksCompleted;
-    payload["tasksTotal"] = tasksTotal;
-    payload["score"] = score;
-    payload["stars"] = stars;
-
-    String out;
-    serializeJson(doc, out);
-    return out;
-}
-
-String BleProtocol::serializeGameResult(const char *gameIdStr, uint8_t level, uint8_t score, uint8_t stars, uint8_t tasksCompleted, uint8_t tasksTotal)
-{
-    JsonDocument doc;
-    doc["v"] = 1;
-    doc["type"] = "response";
-    doc["response"] = "game_result";
-    doc["gameId"] = gameIdStr ? gameIdStr : "color_quest";
-    doc["level"] = level;
-    doc["score"] = score;
-    doc["stars"] = stars;
-    doc["tasksCompleted"] = tasksCompleted;
-    doc["tasksTotal"] = tasksTotal;
-
-    String out;
-    serializeJson(doc, out);
-    return out;
-}
-
-String BleProtocol::serializeGameAborted(const char *msgId)
-{
-    JsonDocument doc;
-    doc["v"] = 1;
-    doc["type"] = "response";
-    doc["response"] = "game_aborted";
-    if (msgId && strlen(msgId) > 0)
-        doc["id"] = msgId;
-
-    JsonObject payload = doc["payload"].to<JsonObject>();
-    payload["status"] = "aborted";
-
-    String out;
-    serializeJson(doc, out);
-    return out;
-}
-
-const char *BleProtocol::gameIdToString(GameId id)
-{
-    switch (id)
-    {
-    case GameId::COLOR_QUEST:
-        return "color_quest";
-    case GameId::ECHO_MEMORY:
-        return "echo_memory";
-    case GameId::REFLEX_DASH:
-        return "reflex_dash";
-    case GameId::DRIVING_PRO:
-        return "driving_pro";
-    case GameId::INVERTED_DRIVE:
-        return "inverted_drive";
-    default:
-        return "unknown";
-    }
 }
 
 String BleProtocol::serializeResponse(const char *command, bool success, const char *message)
