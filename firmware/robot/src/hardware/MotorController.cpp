@@ -120,9 +120,7 @@ void MotorController::apply()
     {
         outLeft = outRight = 0;
     }
-    enable();
-    writeWheel(true, outLeft);
-    writeWheel(false, outRight);
+    motor_output::request(outLeft, outRight);
 }
 
 void MotorController::driveASigned(int spd)
@@ -208,13 +206,13 @@ void MotorController::update()
 void MotorController::driveMotorA(int speed, bool forward)
 {
     speed = constrain(speed, 0, 255);
-    motor_output::writeWheel(false, forward ? speed : -speed);
+    motor_output::requestWheel(false, forward ? speed : -speed);
 }
 
 void MotorController::driveMotorB(int speed, bool forward)
 {
     speed = constrain(speed, 0, 255);
-    motor_output::writeWheel(true, forward ? speed : -speed);
+    motor_output::requestWheel(true, forward ? speed : -speed);
 }
 
 void MotorController::stop()

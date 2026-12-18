@@ -4,6 +4,7 @@
 #include <math.h>
 
 #include "motors.h"
+#include "../hardware/MotorOutput.h"
 #include "remote_link.h"
 #include "sensor_hub.h"
 #include "blocks_config.h"
@@ -97,7 +98,7 @@ void Motion::stop() {
 void Motion::emergencyStop() {
   stop();
   outL_ = outR_ = 0;
-  motors::brake();
+  motor_output::latchFault();
 }
 
 void Motion::update(uint32_t dtMs) {

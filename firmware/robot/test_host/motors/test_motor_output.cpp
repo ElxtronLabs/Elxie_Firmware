@@ -21,11 +21,19 @@ int main() {
   assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0);
   assert(digital[PIN_STBY] == LOW);
 
-  motor_output::writeWheel(true, 140);
+  motor_output::enable();
+  assert(digital[PIN_STBY] == HIGH);
+
+  motor_output::requestWheel(true, 140);
   assert(digital[PIN_BIN1] == LOW && digital[PIN_BIN2] == HIGH);  // left motor is inverted
   assert(pwm[PIN_PWMB] == 140);
 
-  motor_output::writeWheel(false, -300);
+  motor_output::requestWheel(true, -140);
+  assert(digital[PIN_BIN1] == HIGH && digital[PIN_BIN2] == LOW);  // inverted reverse
+
+  motor_output::requestWheel(false, 140);
+  assert(digital[PIN_AIN1] == HIGH && digital[PIN_AIN2] == LOW);  // right motor is not inverted
+  motor_output::requestWheel(false, -300);
   assert(digital[PIN_AIN1] == LOW && digital[PIN_AIN2] == HIGH);
   assert(pwm[PIN_PWMA] == 255);  // bounded output
 
@@ -37,4 +45,13 @@ int main() {
   assert(digital[PIN_STBY] == HIGH);
   assert(digital[PIN_AIN1] == HIGH && digital[PIN_AIN2] == HIGH && pwm[PIN_PWMA] == 255);
   assert(digital[PIN_BIN1] == HIGH && digital[PIN_BIN2] == HIGH && pwm[PIN_PWMB] == 255);
+
+  motor_output::latchFault();
+  assert(motor_output::faulted());
+  assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0 && digital[PIN_STBY] == LOW);
+  motor_output::request(200, -200);
+  motor_output::requestWheel(true, 100);
+  motor_output::enable();
+  motor_output::brake();
+  assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0 && digital[PIN_STBY] == LOW);
 }
