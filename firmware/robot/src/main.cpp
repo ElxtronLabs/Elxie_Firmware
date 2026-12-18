@@ -74,7 +74,7 @@ void setup()
 
     // Elxie Blocks engine (needs the HAL above; adds its BLE service in bleManager.begin)
     blocks::begin(ledController, displayController, robotController);
-    // Gyro straight-line hold for Free Ride, app driving and games (MPU set up by now)
+    // Gyro straight-line hold for Free Ride and app driving (MPU set up by now)
     motorController.beginGyro(sensorManager.isMpu6050Present());
 
     // Initialize Communication Modules
@@ -181,56 +181,15 @@ void loop()
         }
         else
         {
-            const char *command = rawDoc["command"];
-            if (command && strcmp(command, "task_start") == 0)
+            if (bleCmd.type != CommandType::NONE)
             {
-                const char *msgId = rawDoc["id"] | "task-001";
-                uint8_t taskId = rawDoc["payload"]["taskId"] | 1;
-                Serial.printf("[Event] Process BLE task_start: task %d (id: %s)\n", taskId, msgId);
-                gameManager.startTask(taskId, msgId);
-            }
-            else if (command && strcmp(command, "run_seq") == 0)
-            {
-                Serial.println("[Event] Process BLE run_seq command");
-                gameManager.runSequence();
-            }
-            else if (bleCmd.type == CommandType::START_GAME)
-            {
-                const char *msgId = bleCmd.game.reqId[0] != '\0' ? bleCmd.game.reqId : (rawDoc["id"] | "game-001");
-                snprintf(bleCmd.game.reqId, sizeof(bleCmd.game.reqId), "%s", msgId);
-                const char *gIdStr = rawDoc["payload"]["gameId"] | "color_quest";
-                uint8_t lvl = rawDoc["payload"]["level"] | 1;
-
-                if (strcmp(gIdStr, "reflex_dash") != 0 && strcmp(gIdStr, "echo_memory") != 0 && strcmp(gIdStr, "driving_pro") != 0)
-                {
-                    String resp = BleProtocol::serializeGameStarted(msgId, gIdStr, lvl);
-                    bleManager.sendTx(resp);
-                }
-
-                Serial.printf("[Event] Process BLE START_GAME: %s level %d (id: %s)\n", gIdStr, lvl, msgId);
+                Serial.printf("[Event] Process BLE Command Type: %d\n", (int)bleCmd.type);
                 controllerManager.processCommand(bleCmd);
             }
-            else if (bleCmd.type == CommandType::ABORT_GAME)
+            if (bleEvent.type != InputEventType::NONE)
             {
-                const char *msgId = rawDoc["id"] | "abort-001";
-                String resp = BleProtocol::serializeGameAborted(msgId);
-                bleManager.sendTx(resp);
-
-                Serial.println("[Event] Process BLE ABORT_GAME");
-                controllerManager.processCommand(bleCmd);
-            }
-            else
-            {
-                if (bleCmd.type != CommandType::NONE)
-                {
-                    Serial.printf("[Event] Process BLE Command Type: %d\n", (int)bleCmd.type);
-                    controllerManager.processCommand(bleCmd);
-                }
-                if (bleEvent.type != InputEventType::NONE)
-                {
-                    Serial.printf("[Event] Process BLE Input Event Type: %d\n", (int)bleEvent.type);
-                    controllerManager.processInputEvent(bleEvent);
-                }
+                Serial.printf("[Event] Process BLE Input Event Type: %d\n", (int)bleEvent.type);
+                controllerManager.processInputEvent(bleEvent);
             }
         }
     }

@@ -23,7 +23,7 @@
 #define PIN_BIN2 48
 
 // Wheel direction. Motor A = RIGHT wheel, motor B = LEFT wheel.
-// Set to 1 if that wheel turns backwards when driven forward. Used by the games,
+// Set to 1 if that wheel turns backwards when driven forward. Used by
 // RC, the pet moves (MotorController) and Elxie Blocks (src/blocks/motors.cpp).
 // Oct 2026 robots: the left motor is wired reversed (Forward made the robot spin left).
 #define MOTOR_A_INVERT 0
@@ -42,7 +42,7 @@ constexpr int DEFAULT_SPEED = 180;
 #define RC_OBSTACLE_BACKOFF_MS 600
 #define RC_OBSTACLE_BACKOFF_SPEED 150 // 0..255
 
-// Straight-line hold (gyro), used by Free Ride, app driving and the games (MotorController).
+// Straight-line hold (gyro), used by Free Ride and app driving (MotorController).
 // While both wheels are asked for the same speed, the gyro keeps the heading: no more slow
 // drift to one side. Elxie Blocks has its own heading hold (HEADING_HOLD_KP in blocks_config.h).
 // Both depend on IMU_YAW_SIGN in src/blocks/blocks_config.h: check it with "yawtest" over USB.
@@ -100,11 +100,7 @@ constexpr int DEFAULT_SPEED = 180;
 
 #define MUX_CH_C1 9
 #define MUX_CH_C2 15
-#define MUX_CH_C3 11
-#define MUX_CH_C4 14
-
-constexpr uint8_t CORNER_CH[4] = {MUX_CH_C1, MUX_CH_C2, MUX_CH_C3, MUX_CH_C4};
-constexpr uint8_t BOTTOM_CH[4] = {10, 8, 12, 13}; // FL, FR, RL, RR
+// Mux channels 8, 10-14 belong to the code-card slot (blocks/card_reader).
 
 #define IR_OBSTACLE_THRESHOLD 4000
 
