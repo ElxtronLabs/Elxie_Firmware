@@ -81,7 +81,7 @@ Three devices share one I2C bus on GPIO 8 (SDA) and GPIO 9 (SCL) at 400 kHz.
 
 | Device | Address | Fallback the firmware also tries | Purpose |
 | --- | --- | --- | --- |
-| SSD1306 OLED, 128x64 | 0x3C | - | Face, menu, game screens |
+| SSD1306 OLED, 128x64 | 0x3C | - | Face, menu, Free Ride screen |
 | MPU6050 | 0x68 | 0x69 (AD0 pulled high) | Tilt, lift, shake, turn rate |
 | QMC5883P compass | 0x2C | 0x0D (QMC5883L), 0x1E (HMC5883L) | Heading, magnet detection |
 

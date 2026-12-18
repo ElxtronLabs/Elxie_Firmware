@@ -8,6 +8,6 @@ Canonical, versioned contract between the app and the robot (firmware repository
 | `product/FREE_RIDE.md` | Semantics: ownership, drive, telemetry, safety, error handling |
 | `product/messages.json` | Machine-readable message registry (names, types, fields, ranges, errors) |
 | `fixtures/valid.json`, `fixtures/invalid.json` | Frames both sides must accept / reject |
-| `tools/check-fixtures.mjs` | `node contracts/tools/check-fixtures.mjs` checks the fixtures against the registry (no dependencies) |
+| `tools/check-fixtures.mjs` | `node contracts/tools/check-fixtures.mjs` checks the fixtures against the registry (no dependencies). `--emitted frames.json` checks frames the robot produced; the protocol host test uses it |
 
 Scope today: Free Ride. Other operations are added with their features (PROTOCOLS.md §6 lists the later ones).
