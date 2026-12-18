@@ -105,7 +105,7 @@ P2.4 behaviour worth knowing: app drive uses the lease `MOTION_APP_LEASE_MS` (30
 
 ## 12. Decisions, known gaps and open questions
 
-Decided by the firmware developer on 2026-12-18; to be recorded in `PROTOCOLS.md` §7 and `ARCHITECTURE.md` §5 once reviewed:
+Decided by the firmware developer on 2026-12-18; recorded in `PROTOCOLS.md` §7 and `ARCHITECTURE.md` §5 (workspace `docs/`, not in a Git repository):
 
 - **A-1.** Approved text: the remote takes over app driving when it connects, and app drive is eligible only while the remote is disconnected. This contract: the **app may take control from a connected remote after explicit parent confirmation**, and a remote connecting later does not take it back.
 - **A-2.** `PROTOCOLS.md` §7: the local menu is disabled and the remote cannot navigate while the app is connected. This contract: **nothing changes** except while the app owns control; the connected app only syncs and the remote navigates and plays as usual.
