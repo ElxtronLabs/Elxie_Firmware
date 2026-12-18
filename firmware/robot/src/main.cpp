@@ -230,7 +230,7 @@ void loop()
                 controllerManager.getActiveOwner(),
                 bleConnected,
                 espNowConnected);
-            bleManager.sendTx(telemetryLine);
+            bleManager.sendStream(0, telemetryLine);
         }
     }
 }

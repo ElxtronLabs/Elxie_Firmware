@@ -5,6 +5,9 @@
 #define NUS_CHAR_RX_UUID "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
 #define NUS_CHAR_TX_UUID "6E400003-B5A3-F393-E0A9-E50E24DCCA9E"
 
+static const uint8_t TX_CHUNK_MAX = 150;      // the size the app has always been sent
+static const uint32_t TX_CHUNK_GAP_MS = 15;   // pause between notifications, as before
+
 void BleManager::begin(const char *deviceName)
 {
     BLEDevice::init(deviceName);
@@ -44,8 +47,11 @@ void BleManager::onConnect(BLEServer *server)
 {
     deviceConnected = true;
     clientReady = false;
-    rxLineBuffer = "";
-    havePendingLine = false;
+    mtu = 0;
+    portENTER_CRITICAL(&rxMux);
+    rx.reset();
+    portEXIT_CRITICAL(&rxMux);
+    txResetRequested = true;
     Serial.println("BLE Client connected.");
 }
 
@@ -53,8 +59,10 @@ void BleManager::onDisconnect(BLEServer *server)
 {
     deviceConnected = false;
     clientReady = false;
-    rxLineBuffer = "";
-    havePendingLine = false;
+    portENTER_CRITICAL(&rxMux);
+    rx.reset(); // an incomplete frame never survives a disconnect
+    portEXIT_CRITICAL(&rxMux);
+    txResetRequested = true;
     Serial.println("BLE Client disconnected.");
     blocks::onBleDisconnect();
     BLEDevice::startAdvertising();
@@ -62,75 +70,82 @@ void BleManager::onDisconnect(BLEServer *server)
 
 void BleManager::onMtuChanged(BLEServer *server, esp_ble_gatts_cb_param_t *param)
 {
+    mtu = param->mtu.mtu;
     blocks::onBleMtu(param->mtu.mtu);
+}
+
+// A notification carries at most MTU-3 bytes. Until the MTU is reported the old fixed size is
+// used (it has always worked with the app); a smaller reported MTU shrinks it.
+uint8_t BleManager::txChunkBytes() const
+{
+    const uint16_t m = mtu;
+    if (m == 0)
+        return TX_CHUNK_MAX;
+    const int usable = (int)m - 3;
+    if (usable < 20)
+        return 20;
+    return usable > TX_CHUNK_MAX ? TX_CHUNK_MAX : (uint8_t)usable;
 }
 
 void BleManager::onWrite(BLECharacteristic *characteristic)
 {
-    String value = String(characteristic->getValue().c_str());
-    if (value.length() == 0)
+    // BLE task: only split the bytes into frames; parsing and logging happen in the loop.
+    const size_t len = characteristic->getLength();
+    const uint8_t *data = characteristic->getData();
+    if (len == 0 || data == nullptr)
         return;
-
-    for (size_t i = 0; i < value.length(); i++)
-    {
-        char ch = value[i];
-        if (ch == '\n' || ch == '\r')
-        {
-            if (rxLineBuffer.length() == 0)
-                continue;
-
-            pendingLine = rxLineBuffer;
-            havePendingLine = true;
-            Serial.print("[BLE RX Line]: ");
-            Serial.println(pendingLine);
-            rxLineBuffer = "";
-        }
-        else
-        {
-            if (rxLineBuffer.length() < 512)
-                rxLineBuffer += ch;
-        }
-    }
+    portENTER_CRITICAL(&rxMux);
+    rx.feed(data, len);
+    portEXIT_CRITICAL(&rxMux);
 }
 
 void BleManager::update()
 {
-    // Periodic tasks / health checks can be added here if needed
+    if (txResetRequested)
+    {
+        txResetRequested = false;
+        tx.reset();
+    }
+    if (!deviceConnected || pTxCharacteristic == nullptr)
+        return;
+    const uint32_t now = millis();
+    if (now - lastTxMs < TX_CHUNK_GAP_MS)
+        return;
+    uint8_t chunk[TX_CHUNK_MAX];
+    const size_t n = tx.nextChunk(chunk, txChunkBytes());
+    if (n == 0)
+        return;
+    pTxCharacteristic->setValue(chunk, n);
+    pTxCharacteristic->notify();
+    lastTxMs = now;
 }
 
 bool BleManager::getPendingCommand(RobotCommand &cmdOut, InputEvent &eventOut, JsonDocument &rawDocOut)
 {
-    if (!havePendingLine)
+    char line[RxFrameAssembler::MAX_FRAME + 1];
+    size_t len = 0;
+    portENTER_CRITICAL(&rxMux);
+    const bool have = rx.pop(line, sizeof line, len);
+    portEXIT_CRITICAL(&rxMux);
+    if (!have)
         return false;
 
-    String lineToProcess = pendingLine;
-    havePendingLine = false;
-
-    return BleProtocol::parseIncomingLine(lineToProcess, cmdOut, eventOut, rawDocOut);
+    Serial.print("[BLE RX Line]: ");
+    Serial.println(line);
+    return BleProtocol::parseIncomingLine(String(line), cmdOut, eventOut, rawDocOut);
 }
 
 void BleManager::sendTx(const String &data)
 {
-    if (!deviceConnected || pTxCharacteristic == nullptr)
+    if (!deviceConnected)
         return;
+    if (!tx.pushControl(data.c_str(), data.length()))
+        Serial.println("[BLE TX] queue full or frame too large: frame dropped");
+}
 
-    String payload = data;
-    if (!payload.endsWith("\n"))
-    {
-        payload += "\n";
-    }
-
-    const size_t CHUNK_SIZE = 150;
-    const uint32_t CHUNK_DELAY_MS = 15;
-
-    for (size_t offset = 0; offset < payload.length(); offset += CHUNK_SIZE)
-    {
-        size_t length = min(CHUNK_SIZE, payload.length() - offset);
-        pTxCharacteristic->setValue((uint8_t *)(payload.c_str() + offset), length);
-        pTxCharacteristic->notify();
-        delay(CHUNK_DELAY_MS);
-    }
-
-    Serial.print("[BLE TX Sent]: ");
-    Serial.print(payload);
+void BleManager::sendStream(uint8_t key, const String &data)
+{
+    if (!deviceConnected)
+        return;
+    tx.pushStream(key, data.c_str(), data.length()); // a busy or oversized sample is simply skipped
 }
