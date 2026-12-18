@@ -1,41 +1,23 @@
 #include "ControllerManager.h"
 #include "RobotController.h"
+#include "InputOwnerPolicy.h"
 #include <Arduino.h>
 
 void ControllerManager::begin(RobotController *controller)
 {
     robotController = controller;
     activeOwner = InputSource::NONE;
-    prevBleConnected = false;
-    prevEspNowConnected = false;
 }
 
 void ControllerManager::update(bool bleConnected, bool espNowConnected)
 {
-    InputSource targetOwner = InputSource::NONE;
+    const InputSource targetOwner = connectedInputOwner(activeOwner, bleConnected, espNowConnected);
 
-    // Strict priority resolution:
-    // 1. BLE Mobile (if connected)
-    // 2. ESP-NOW Remote (if connected and BLE is absent)
-    // 3. None / IDLE (neither connected)
-    if (bleConnected)
-    {
-        targetOwner = InputSource::BLE;
-    }
-    else if (espNowConnected)
-    {
-        targetOwner = InputSource::ESP_NOW;
-    }
-    else
-    {
-        targetOwner = InputSource::NONE;
-    }
-
-    if (targetOwner != activeOwner || bleConnected != prevBleConnected || espNowConnected != prevEspNowConnected)
+    // A newly connected peer cannot displace the current owner or interrupt its
+    // activity. Notify the controller only when ownership actually changes.
+    if (targetOwner != activeOwner)
     {
         transitionOwner(targetOwner);
-        prevBleConnected = bleConnected;
-        prevEspNowConnected = espNowConnected;
     }
 }
 

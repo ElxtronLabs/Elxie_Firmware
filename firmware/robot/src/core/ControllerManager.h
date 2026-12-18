@@ -25,8 +25,6 @@ private:
 
     RobotController *robotController = nullptr;
     InputSource activeOwner = InputSource::NONE;
-    bool prevBleConnected = false;
-    bool prevEspNowConnected = false;
 };
 
 #endif // CONTROLLER_MANAGER_H
