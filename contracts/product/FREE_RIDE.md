@@ -1,6 +1,6 @@
 # Free Ride contract — 0.2.0
 
-Status: 0.1.0 was **reviewed and accepted by the UI developer (2026-12-18)**. 0.2.0 adds only telemetry freshness and validity fields (§7, below) and **awaits the UI developer's review**. Implements `docs/PROTOCOLS.md` §3–§8 for Free Ride. Field lists, ranges and error sets are in `messages.json`; this file gives the behaviour. Timings are starting targets, **not validated safety limits** (ARCHITECTURE §5).
+Status: 0.1.0 was **reviewed and accepted by the UI developer (2026-12-18)**. 0.2.0 adds only telemetry freshness and validity fields (§7, below); the firmware developer verified them in the app on a robot (2026-12-19). Implements `docs/PROTOCOLS.md` §3–§8 for Free Ride. Field lists, ranges and error sets are in `messages.json`; this file gives the behaviour. Timings are starting targets, **not validated safety limits** (ARCHITECTURE §5).
 
 ## 1. Transport and framing
 
@@ -99,10 +99,10 @@ After the initial robot and profile setup, every connection sequence is: hello �
 | P2.1 | Motion gate: owner, lease, session and sequence rules, forward-block limit; Free Ride drives through it | branch `feature/p2-motion-gate` | host-tested, not merged |
 | P2.2 | Bounded BLE receive queue, non-blocking paced transmit | branch `feature/p2-transport` | host-tested, not merged |
 | P2.3 | Protocol engine for every message in `messages.json` | branch `feature/p2-router` | host-tested, not connected to the robot |
-| P2.5 | Telemetry freshness and validity fields (contract 0.2.0), no fixed-rate broadcast left | branch `feature/p2-integration` | host-tested; **0.2.0 not yet reviewed by the UI developer**; not run on hardware |
-| P2.4 | Real robot `Api` (`RobotApi`), remote stays owner and the app takes control only on request, session timeout on, head touch stops, legacy handlers removed | branch `feature/p2-integration` | builds; ownership and rules host-tested; **not run on hardware** |
+| P2.5 | Telemetry freshness and validity fields (contract 0.2.0), no fixed-rate broadcast left | branch `feature/p2-integration` | host-tested; telemetry shown in the app on a robot (2026-12-19) |
+| P2.4 | Real robot `Api` (`RobotApi`), remote stays owner and the app takes control only on request, session timeout on, head touch stops, legacy handlers removed | `main` | builds; ownership and rules host-tested; connect, Free Ride drive, remote connecting while the app owns control and head-touch stop verified on a robot by the firmware developer (2026-12-19) |
 
-Once P2.4 is merged the robot speaks this contract instead of the legacy Free Ride messages. Nothing in P2.1–P2.4 has been run on hardware; the wiring in `RobotController` and `RobotApi` is covered by the build only, the ownership and allow/deny rules by `test_host/control`.
+Once P2.4 is merged the robot speaks this contract instead of the legacy Free Ride messages. Hardware verification so far is the list above; stop latency, braking distance, lease expiry timing, session timeout and MTU behaviour are not measured. The wiring in `RobotController` and `RobotApi` is covered by the build only, the ownership and allow/deny rules by `test_host/control`.
 
 P2.4 behaviour worth knowing: app drive uses the lease `MOTION_APP_LEASE_MS` (300 ms) and `MOTION_SESSION_IDLE_MS` (10 s) from `BoardConfig.h`; head touch during Free Ride stops motion (`control.stopped` `stop`); a Free Ride the app started survives the remote connecting or leaving, one the remote started ends when the remote is lost; the remote's menu cannot end a Free Ride the app started; starting Blocks or pairing ends app control (`ownerChanged` `released`); the remote screen shows "Free Ride" while any client runs it. `SAFETY_RESTRICTED` is never returned yet (no restriction state exists). No dead zone is applied to app x/y beyond the existing mixing.
 
