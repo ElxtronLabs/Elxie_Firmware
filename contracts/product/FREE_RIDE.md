@@ -96,11 +96,11 @@ After the initial robot and profile setup, every connection sequence is: hello â
 |---|---|---|---|
 | P1 | Obsolete games, game BLE messages, card-slot sensor reads removed; Games menu kept as a placeholder | `main` | merged |
 | P2.0 | This contract | `main` | merged |
-| P2.1 | Motion gate: owner, lease, session and sequence rules, forward-block limit; Free Ride drives through it | branch `feature/p2-motion-gate` | host-tested, not merged |
-| P2.2 | Bounded BLE receive queue, non-blocking paced transmit | branch `feature/p2-transport` | host-tested, not merged |
-| P2.3 | Protocol engine for every message in `messages.json` | branch `feature/p2-router` | host-tested, not connected to the robot |
-| P2.5 | Telemetry freshness and validity fields (contract 0.2.0), no fixed-rate broadcast left | branch `feature/p2-integration` | host-tested; telemetry shown in the app on a robot (2026-12-19) |
-| P2.4 | Real robot `Api` (`RobotApi`), remote stays owner and the app takes control only on request, session timeout on, head touch stops, legacy handlers removed | `main` | builds; ownership and rules host-tested; connect, Free Ride drive, remote connecting while the app owns control and head-touch stop verified on a robot by the firmware developer (2026-12-19) |
+| P2.1 | Motion gate: owner, lease, session and sequence rules, forward-block limit; Free Ride drives through it | `main` | merged; host-tested |
+| P2.2 | Bounded BLE receive queue, non-blocking paced transmit | `main` | merged; host-tested |
+| P2.3 | Protocol engine for every message in `messages.json` | `main` | merged; host-tested |
+| P2.4 | Real robot `Api` (`RobotApi`), remote stays owner and the app takes control only on request, session timeout on, head touch stops, legacy handlers removed | `main` | merged; ownership and rules host-tested; connect, Free Ride drive, remote connecting while the app owns control and head-touch stop verified on a robot by the firmware developer (2026-12-19) |
+| P2.5 | Telemetry freshness and validity fields (contract 0.2.0), no fixed-rate broadcast left | `main` | merged; host-tested; telemetry shown in the app on a robot (2026-12-19) |
 
 Once P2.4 is merged the robot speaks this contract instead of the legacy Free Ride messages. Hardware verification so far is the list above; stop latency, braking distance, lease expiry timing, session timeout and MTU behaviour are not measured. The wiring in `RobotController` and `RobotApi` is covered by the build only, the ownership and allow/deny rules by `test_host/control`.
 
