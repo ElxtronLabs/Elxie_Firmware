@@ -12,6 +12,7 @@ bool runSlot(uint8_t slot, elx::LoadError* err = nullptr);
 // Run a program image held in RAM (Card Coding). `img` must stay alive while it runs.
 // launchHold: the touch press that started it is not an emergency stop until released.
 bool stoppedBySafety();  // the last runImage program was ended by an e-stop / lift stop
+bool safetyRecoveryPending();  // motors remain locked until level and an explicit fresh run
 bool runImage(const uint8_t* img, size_t len, bool launchHold, elx::LoadError* err = nullptr);
 void stopProgram();
 bool running();

@@ -16,6 +16,7 @@
 #include "remote_link.h"
 #include "sound.h"
 #include "storage.h"
+#include "../hardware/MotorOutput.h"
 
 namespace app {
 
@@ -50,11 +51,13 @@ static bool g_lastA = true, g_lastB = true;
 static uint32_t g_lastInputMs = 0;
 static bool g_leaveRequest = false;
 static uint32_t g_liftMs = 0;
+static uint32_t g_recoveryUprightMs = 0;
 static bool g_safetyStop = false;  // the last program was ended by an e-stop or the lift stop    // lift / tilt while driving, for the safety stop
 
 elx::VM& vm() { return g_vm; }
 bool running() { return g_vm.running(); }
 bool stoppedBySafety() { return g_safetyStop; }
+bool safetyRecoveryPending() { return motor_output::faulted(); }
 uint8_t runningSlot() { return g_vm.running() ? g_runningSlot : 0xFF; }
 uint8_t autorunSlot() { return g_settings.autorun; }
 
@@ -84,6 +87,19 @@ bool takeLeaveRequest() {
   return r;
 }
 
+static bool uprightForRecovery(const SensorState& s) {
+  return s.imuOk && fabsf(s.pitch) <= LIFT_STOP_DEG && fabsf(s.roll) <= LIFT_STOP_DEG && s.accelZ >= -0.3f;
+}
+
+static bool prepareExplicitRun() {
+  if (!motor_output::faulted()) return true;
+  const SensorState& s = sensors.state();
+  if (g_recoveryUprightMs < LIFT_STOP_MS || !uprightForRecovery(s)) return false;
+  motor_output::clearFault();
+  g_recoveryUprightMs = 0;
+  return true;
+}
+
 bool runSlot(uint8_t slot, elx::LoadError* err) {
   static uint8_t buf[elx::LIMIT_MAX_PROGRAM_BYTES];
   if (g_magCalEnd) return false;  // busy calibrating
@@ -93,6 +109,7 @@ bool runSlot(uint8_t slot, elx::LoadError* err) {
   elx::LoadError le = g_vm.load(buf, n, RobotHost::syscallSupported, RobotHost::eventSupported);
   if (err) *err = le;
   if (le != elx::LoadError::OK) return false;
+  if (!prepareExplicitRun()) return false;
   g_runningSlot = slot;
   lights.off();
   g_vm.start();
@@ -105,6 +122,7 @@ bool runImage(const uint8_t* img, size_t len, bool launchHold, elx::LoadError* e
   elx::LoadError le = g_vm.load(img, len, RobotHost::syscallSupported, RobotHost::eventSupported);
   if (err) *err = le;
   if (le != elx::LoadError::OK) return false;
+  if (!prepareExplicitRun()) return false;
   g_runningSlot = 0xFF;  // not one of the 8 saved slots
   g_launchHold = launchHold;
   g_safetyStop = false;
@@ -174,6 +192,12 @@ void tick(uint32_t dtMs) {
   const uint32_t now = millis();
   const SensorState& s = sensors.state();
 
+  if (motor_output::faulted() && uprightForRecovery(s)) {
+    g_recoveryUprightMs = min<uint32_t>(LIFT_STOP_MS, g_recoveryUprightMs + dtMs);
+  } else {
+    g_recoveryUprightMs = 0;
+  }
+
   // ---- Compass self-calibration: the robot spins in place, then saves.
   if (g_magCalEnd) {
     bool abort = (remote.button(REMOTE_BTN_A) && remote.button(REMOTE_BTN_B)) || s.touch[0];
@@ -229,6 +253,7 @@ void tick(uint32_t dtMs) {
   if (g_liftMs >= LIFT_STOP_MS) {
     g_liftMs = 0;
     stopProgram();
+    motion.emergencyStop();  // hold the output gate until level and an explicit new run
     g_safetyStop = true;
     face.message("Put me down", "program stopped");
     sound.playEffect(sfx::ERROR);
@@ -308,7 +333,8 @@ void tick(uint32_t dtMs) {
     g_launchHold = touch;
     sound.playEffect(sfx::BEEP);
     if (!runSlot(g_slots[g_sel])) {
-      face.message("Can't run", "update it in the app");
+      if (safetyRecoveryPending()) face.message("Put me down", "then start again");
+      else face.message("Can't run", "update it in the app");
       sound.playEffect(sfx::ERROR);
       g_menuAt = now + 2000;
     }

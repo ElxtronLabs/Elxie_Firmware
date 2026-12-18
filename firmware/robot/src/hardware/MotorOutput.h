@@ -11,5 +11,6 @@ void stop();
 void brake();
 void latchFault();
 bool faulted();
+void clearFault();  // only after recovery is verified and a fresh run is requested
 
 }  // namespace motor_output

@@ -115,7 +115,8 @@ static void run() {
   elx::LoadError err = elx::LoadError::OK;
   if (n == 0 || !app::runImage(g_image, n, true, &err)) {
     Serial.printf("[Cards] program did not load (%u bytes, error %d)\n", (unsigned)n, (int)err);
-    face.message("Oops", "can't run that");
+    if (app::safetyRecoveryPending()) face.message("Put me down", "then touch to run");
+    else face.message("Oops", "can't run that");
     sound.playEffect(sfx::ERROR);
     later(1500);
     return;

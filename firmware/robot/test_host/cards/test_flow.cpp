@@ -26,6 +26,7 @@ SensorHub sensors;
 RemoteLink remote;
 static bool running=false; static int runs=0; static size_t lastLen=0;
 namespace app { bool running(){return ::running;} void stopProgram(){::running=false;} bool stoppedBySafety(){return false;}
+ bool safetyRecoveryPending(){return false;}
  bool runImage(const uint8_t*, size_t n, bool, elx::LoadError*){ ::running=true; runs++; lastLen=n; return true;} }
 namespace cards { const char* name(uint8_t){return "";} }
 void touch(bool on){ const_cast<SensorState&>(sensors.state()).touch[0]=on; }

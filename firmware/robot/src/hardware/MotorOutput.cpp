@@ -94,4 +94,9 @@ void latchFault() {
 
 bool faulted() { return g_faulted; }
 
+void clearFault() {
+  stop();
+  g_faulted = false;
+}
+
 }  // namespace motor_output

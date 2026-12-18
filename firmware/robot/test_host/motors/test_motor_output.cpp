@@ -18,8 +18,19 @@ void analogWrite(uint8_t pin, int value) { pwm[pin] = value; }
 int main() {
   motor_output::begin();
   assert(modes[PIN_STBY] == OUTPUT);
+  assert(modes[PIN_AIN1] == OUTPUT && modes[PIN_AIN2] == OUTPUT);
+  assert(modes[PIN_BIN1] == OUTPUT && modes[PIN_BIN2] == OUTPUT);
+  assert(modes[PIN_PWMA] == OUTPUT && modes[PIN_PWMB] == OUTPUT);
   assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0);
   assert(digital[PIN_STBY] == LOW);
+
+  motor_output::request(160, -120);
+  assert(pwm[PIN_PWMB] == 160 && pwm[PIN_PWMA] == 120);
+  assert(digital[PIN_BIN1] == LOW && digital[PIN_BIN2] == HIGH);  // MOTOR_B_INVERT retained
+  assert(digital[PIN_AIN1] == LOW && digital[PIN_AIN2] == HIGH);
+  assert(digital[PIN_STBY] == HIGH);
+  motor_output::stop();
+  assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0 && digital[PIN_STBY] == LOW);
 
   motor_output::enable();
   assert(digital[PIN_STBY] == HIGH);
@@ -54,4 +65,13 @@ int main() {
   motor_output::enable();
   motor_output::brake();
   assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0 && digital[PIN_STBY] == LOW);
+  motor_output::stop();
+  motor_output::begin();
+  assert(motor_output::faulted());
+  assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0 && digital[PIN_STBY] == LOW);
+  motor_output::clearFault();
+  assert(!motor_output::faulted());
+  assert(pwm[PIN_PWMA] == 0 && pwm[PIN_PWMB] == 0 && digital[PIN_STBY] == LOW);  // no auto-resume
+  motor_output::request(100, 90);  // fresh command after explicit clear
+  assert(pwm[PIN_PWMB] == 100 && pwm[PIN_PWMA] == 90 && digital[PIN_STBY] == HIGH);
 }
