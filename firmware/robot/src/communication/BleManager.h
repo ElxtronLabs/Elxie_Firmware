@@ -9,9 +9,6 @@
 #include <WString.h>
 
 #include "../config/BoardConfig.h"
-#include "../core/RobotCommand.h"
-#include "../core/InputEvent.h"
-#include "BleProtocol.h"
 #include "FrameQueue.h"
 
 class BleManager : public BLEServerCallbacks, public BLECharacteristicCallbacks
@@ -21,11 +18,11 @@ public:
     void update();
 
     bool isConnected() const { return deviceConnected; }
-    bool isClientReady() const { return clientReady; }
-    void setClientReady(bool ready) { clientReady = ready; }
+    // Counts connections, so the loop notices a reconnect it never saw as "disconnected".
+    uint32_t connectionCount() const { return connections; }
 
-    // Next complete frame received from the app, parsed (false: none waiting)
-    bool getPendingCommand(RobotCommand &cmdOut, InputEvent &eventOut, JsonDocument &rawDocOut);
+    // Next complete frame received from the app, as a NUL-terminated string (false: none waiting)
+    bool popFrame(char *out, size_t cap, size_t &len);
     // Queue a frame for the app; never blocks. The chunks go out from update(), paced.
     void sendTx(const String &data);                     // responses and events: kept in order
     void sendStream(uint8_t key, const String &data);    // telemetry: only the latest per key is kept
@@ -45,7 +42,7 @@ private:
     BLECharacteristic *pTxCharacteristic = nullptr;
 
     bool deviceConnected = false;
-    bool clientReady = false;
+    volatile uint32_t connections = 0;
 
     // Receive runs on the BLE task, everything else on the loop: rx is guarded by a spinlock.
     // tx is touched by the loop only (the BLE task just asks for a reset).

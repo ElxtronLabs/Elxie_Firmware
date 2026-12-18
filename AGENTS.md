@@ -16,6 +16,7 @@ pio run -d firmware/remote
 bash firmware/robot/test_host/cards/run.sh
 bash firmware/robot/test_host/motion/run.sh
 bash firmware/robot/test_host/transport/run.sh
+bash firmware/robot/test_host/control/run.sh
 bash firmware/robot/test_host/protocol/run.sh   # needs ArduinoJson: run `pio run -d firmware/robot` once first
 node contracts/tools/check-fixtures.mjs
 (cd blocks && npm test)

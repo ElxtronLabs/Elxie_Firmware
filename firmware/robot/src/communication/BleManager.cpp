@@ -46,7 +46,7 @@ void BleManager::begin(const char *deviceName)
 void BleManager::onConnect(BLEServer *server)
 {
     deviceConnected = true;
-    clientReady = false;
+    connections = connections + 1;
     mtu = 0;
     portENTER_CRITICAL(&rxMux);
     rx.reset();
@@ -58,7 +58,6 @@ void BleManager::onConnect(BLEServer *server)
 void BleManager::onDisconnect(BLEServer *server)
 {
     deviceConnected = false;
-    clientReady = false;
     portENTER_CRITICAL(&rxMux);
     rx.reset(); // an incomplete frame never survives a disconnect
     portEXIT_CRITICAL(&rxMux);
@@ -120,19 +119,12 @@ void BleManager::update()
     lastTxMs = now;
 }
 
-bool BleManager::getPendingCommand(RobotCommand &cmdOut, InputEvent &eventOut, JsonDocument &rawDocOut)
+bool BleManager::popFrame(char *out, size_t cap, size_t &len)
 {
-    char line[RxFrameAssembler::MAX_FRAME + 1];
-    size_t len = 0;
     portENTER_CRITICAL(&rxMux);
-    const bool have = rx.pop(line, sizeof line, len);
+    const bool have = rx.pop(out, cap, len);
     portEXIT_CRITICAL(&rxMux);
-    if (!have)
-        return false;
-
-    Serial.print("[BLE RX Line]: ");
-    Serial.println(line);
-    return BleProtocol::parseIncomingLine(String(line), cmdOut, eventOut, rawDocOut);
+    return have;
 }
 
 void BleManager::sendTx(const String &data)

@@ -5,66 +5,50 @@
 void ControllerManager::begin(RobotController *controller)
 {
     robotController = controller;
-    activeOwner = InputSource::NONE;
-    prevBleConnected = false;
-    prevEspNowConnected = false;
+    state = OwnerState();
 }
 
 void ControllerManager::update(bool bleConnected, bool espNowConnected)
 {
-    InputSource targetOwner = InputSource::NONE;
-
-    // Strict priority resolution:
-    // 1. BLE Mobile (if connected)
-    // 2. ESP-NOW Remote (if connected and BLE is absent)
-    // 3. None / IDLE (neither connected)
-    if (bleConnected)
-    {
-        targetOwner = InputSource::BLE;
-    }
-    else if (espNowConnected)
-    {
-        targetOwner = InputSource::ESP_NOW;
-    }
-    else
-    {
-        targetOwner = InputSource::NONE;
-    }
-
-    if (targetOwner != activeOwner || bleConnected != prevBleConnected || espNowConnected != prevEspNowConnected)
-    {
-        transitionOwner(targetOwner);
-        prevBleConnected = bleConnected;
-        prevEspNowConnected = espNowConnected;
-    }
+    const InputSource previous = state.owner();
+    if (state.update(bleConnected, espNowConnected))
+        changed(previous);
 }
 
-void ControllerManager::transitionOwner(InputSource newOwner)
+void ControllerManager::grantApp()
 {
-    InputSource oldOwner = activeOwner;
-    activeOwner = newOwner;
+    const InputSource previous = state.owner();
+    if (state.grantApp())
+        changed(previous);
+}
 
-    Serial.printf("[ControllerManager] Ownership transition: %d -> %d\n", (int)oldOwner, (int)newOwner);
+void ControllerManager::revokeApp()
+{
+    const InputSource previous = state.owner();
+    if (state.revokeApp())
+        changed(previous);
+}
 
+void ControllerManager::changed(InputSource previous)
+{
+    Serial.printf("[ControllerManager] Ownership transition: %d -> %d\n", (int)previous, (int)state.owner());
     if (robotController)
-    {
-        robotController->onOwnershipChanged(oldOwner, newOwner);
-    }
+        robotController->onOwnershipChanged(previous, state.owner());
 }
 
 bool ControllerManager::isInputAllowed(InputSource source) const
 {
-    if (activeOwner == InputSource::NONE)
+    if (state.owner() == InputSource::NONE)
         return false;
 
-    return source == activeOwner;
+    return source == state.owner();
 }
 
 void ControllerManager::processCommand(const RobotCommand &cmd)
 {
     if (!isInputAllowed(cmd.source))
     {
-        Serial.printf("[ControllerManager] Command rejected from source %d (active owner: %d)\n", (int)cmd.source, (int)activeOwner);
+        Serial.printf("[ControllerManager] Command rejected from source %d (active owner: %d)\n", (int)cmd.source, (int)state.owner());
         return;
     }
 

@@ -63,7 +63,7 @@ void LocalMenu::setFaceOwner(bool on)
     dirty = true;
 }
 
-void LocalMenu::update(bool batteryLow, bool remoteConnected, bool appConnected, bool pairing, bool blush)
+void LocalMenu::update(bool batteryLow, bool remoteConnected, bool pairing, bool blush)
 {
     const TopLevelState mode = pRobotController ? pRobotController->getState().mode : TopLevelState::IDLE;
     if (pairing)
@@ -79,8 +79,11 @@ void LocalMenu::update(bool batteryLow, bool remoteConnected, bool appConnected,
     if (mode == TopLevelState::RC || mode == TopLevelState::GAME)
     {
         setFaceOwner(false); // the game code draws its own screens
-        if (mode == TopLevelState::RC && currentScreen == MenuScreen::FREE_RIDE_ACTIVE && remoteConnected)
+        if (mode == TopLevelState::RC)
+        { // Free Ride started by the app too: the remote shows this screen, it does not navigate
+            currentScreen = MenuScreen::FREE_RIDE_ACTIVE;
             drawFreeRideScreen(batteryLow);
+        }
         return;
     }
 
@@ -95,7 +98,7 @@ void LocalMenu::update(bool batteryLow, bool remoteConnected, bool appConnected,
         lastInputMs = now;
         dirty = true;
     }
-    if (menuVisible && (blush || !remoteConnected || appConnected || now - lastInputMs > HOME_MENU_TIMEOUT_MS))
+    if (menuVisible && (blush || !remoteConnected || now - lastInputMs > HOME_MENU_TIMEOUT_MS))
     {
         menuVisible = false;
         reset();

@@ -1,10 +1,15 @@
 #include "RobotController.h"
-#include "../communication/BleProtocol.h"
 #include <math.h>
 #include <string.h>
 #include "LocalMenu.h"
 #include "../communication/EspNowManager.h"
 #include <Arduino.h>
+
+static product::Owner toProductOwner(InputSource source)
+{
+    return source == InputSource::BLE ? product::Owner::APP
+                                      : source == InputSource::ESP_NOW ? product::Owner::REMOTE : product::Owner::NONE;
+}
 
 static MotionOwner toMotionOwner(InputSource source)
 {
@@ -23,7 +28,7 @@ void RobotController::begin(MotorController *motors, LedController *leds, Displa
 {
     pMotors = motors;
     motorSink.begin(motors);
-    gate.begin(&motorSink, 0); // no app session timeout until the product protocol lands (P2.4)
+    gate.begin(&motorSink, MOTION_SESSION_IDLE_MS);
     pLeds = leds;
     pDisplay = display;
     pBuzzer = buzzer;
@@ -39,14 +44,31 @@ void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
 {
     // Free Ride lease: a held stick with no new input for a while counts as released, so the
     // robot can never keep driving on its own (lost radio packet, lost app "stop").
-    if (gate.update(millis()) == StopReason::LEASE_EXPIRED)
+    const StopReason expired = gate.update(millis());
+    if (expired == StopReason::LEASE_EXPIRED || expired == StopReason::SESSION_EXPIRED)
     {
-        Serial.println("[RC] no input while the joystick was held: stopping");
+        Serial.println(expired == StopReason::LEASE_EXPIRED ? "[RC] no input while the joystick was held: stopping"
+                                                           : "[RC] app session idle: control goes back");
+        stopEvent = expired;
         rcReqLeft = rcReqRight = 0;
         if (!rcBackoffUntil)
             rcWaitRelease = false;
         currentState.leftMotorSpeed = currentState.rightMotorSpeed = 0;
     }
+
+    // Head touch during Free Ride stops the robot (ARCHITECTURE: touch cancels movement).
+    if (currentState.mode == TopLevelState::RC)
+    {
+        if (sensors.touchActive && !touchWas && (gate.requested() || gate.moving()))
+        {
+            Serial.println("[RC] head touch: stopping");
+            stopMotion();
+            stopEvent = StopReason::STOP;
+        }
+        touchWas = sensors.touchActive;
+    }
+    else
+        touchWas = false;
 
     // State machine tick
     switch (currentState.mode)
@@ -77,6 +99,56 @@ void RobotController::stopAllMotion()
     currentState.rightMotorSpeed = 0;
 }
 
+void RobotController::stopMotion()
+{
+    stopAllMotion();
+    rcReqLeft = rcReqRight = 0;
+    if (!rcBackoffUntil)
+        rcWaitRelease = false;
+}
+
+bool RobotController::appStartFreeRide()
+{
+    if (currentState.mode == TopLevelState::RC)
+        return true;
+    if (currentState.mode != TopLevelState::IDLE)
+        return false;
+    transitionToState(TopLevelState::RC);
+    rcStarter = product::Starter::APP;
+    return true; // motors stay stopped; motion needs an owner and a drive frame
+}
+
+void RobotController::appDrive(uint16_t sessionId, uint16_t seq, int16_t x, int16_t y)
+{
+    if (currentState.mode != TopLevelState::RC || gate.owner() != MotionOwner::APP)
+        return;
+    if (!gate.acceptAppFrame(sessionId, seq, millis()))
+        return;
+    int16_t left, right;
+    mixDrive(x * 0.255f, y * 0.255f, left, right);
+    rcRequest(InputSource::BLE, left, right);
+}
+
+void RobotController::mixDrive(float x, float y, int16_t &left, int16_t &right)
+{
+    // Turning gets gentler as speed goes up (full spin on the spot), and instead of
+    // clipping at 255 both wheels are scaled together so the turn keeps its shape.
+    const float speedFrac = min(fabsf(y), 200.0f) / 200.0f;
+    const float k = 1.0f - (1.0f - RC_TURN_AT_SPEED) * speedFrac;
+    float l = y + k * x;
+    float r = y - k * x;
+    const float m = max(fabsf(l), fabsf(r));
+    if (m > 255.0f)
+    {
+        l *= 255.0f / m;
+        r *= 255.0f / m;
+    }
+    l *= RC_SPEED_SCALE; // Free Ride top speed (remote and app)
+    r *= RC_SPEED_SCALE;
+    left = (int16_t)lroundf(l);
+    right = (int16_t)lroundf(r);
+}
+
 void RobotController::onOwnershipChanged(InputSource previousOwner, InputSource newOwner)
 {
     // A block program keeps running when the app or the remote comes or goes;
@@ -85,13 +157,11 @@ void RobotController::onOwnershipChanged(InputSource previousOwner, InputSource 
     {
         gate.setOwner(toMotionOwner(newOwner), millis(), false); // the block engine drives the motors
         currentState.activeOwner = newOwner;
-        if (newOwner == InputSource::BLE && pLocalMenu)
-            pLocalMenu->reset();
         return;
     }
 
-    // 1. Invalidate previous joystick state & stop motion immediately for safety
-    stopAllMotion();
+    // Invalidate previous joystick state & stop motion immediately for safety
+    stopMotion();
 
     if (pLeds)
         pLeds->clearStripBuffer();
@@ -103,27 +173,10 @@ void RobotController::onOwnershipChanged(InputSource previousOwner, InputSource 
     gate.setOwner(toMotionOwner(newOwner), millis());
     currentState.activeOwner = newOwner;
 
-    // If BLE connects at any point, reset/exit local OLED menu
-    if (newOwner == InputSource::BLE && pLocalMenu)
-    {
-        pLocalMenu->reset();
-    }
-
-    // 2. Establish top-level mode based on new owner
-    if (newOwner == InputSource::NONE)
-    {
+    // Connecting or disconnecting a link never starts or ends an activity by itself. Losing the
+    // control of a Free Ride ends it, except that a Free Ride the app started outlives the remote.
+    if (product::endsFreeRideOnOwnerChange(toProductOwner(previousOwner), toProductOwner(newOwner), rcStarter))
         transitionToState(TopLevelState::IDLE);
-    }
-    else if (newOwner == InputSource::BLE)
-    {
-        // BLE connection does NOT automatically start RC or GAME; stays ready until explicitly commanded
-        transitionToState(TopLevelState::IDLE);
-    }
-    else if (newOwner == InputSource::ESP_NOW)
-    {
-        // ESP-NOW connection goes to IDLE so the menu takes over
-        transitionToState(TopLevelState::IDLE);
-    }
 }
 
 void RobotController::enterBlocks()
@@ -164,6 +217,7 @@ void RobotController::transitionToState(TopLevelState newState)
     if (currentState.mode == TopLevelState::RC)
         stopAllMotion(); // leaving Free Ride never leaves the wheels running
     currentState.mode = newState;
+    rcStarter = product::Starter::NONE;
     rcReqLeft = rcReqRight = 0;
     rcCloseCount = 0;
     rcClearCount = 0;
@@ -219,12 +273,18 @@ void RobotController::handleCommand(const RobotCommand &cmd)
     case CommandType::START_RC:
         if (currentState.activeOwner == cmd.source)
         {
+            const bool wasRc = currentState.mode == TopLevelState::RC;
             transitionToState(TopLevelState::RC);
+            if (!wasRc)
+                rcStarter = cmd.source == InputSource::BLE ? product::Starter::APP : product::Starter::REMOTE;
         }
         break;
 
     case CommandType::EXIT_RC:
-        if (currentState.mode == TopLevelState::RC)
+        // Only the client that started Free Ride can stop it (a Free Ride the app started is not
+        // ended from the remote's menu).
+        if (currentState.mode == TopLevelState::RC &&
+            !(cmd.source == InputSource::ESP_NOW && rcStarter == product::Starter::APP))
         {
             stopAllMotion();
             transitionToState(TopLevelState::IDLE);
@@ -272,32 +332,13 @@ void RobotController::handleInputEvent(const InputEvent &event)
         return;
     }
 
-    if (event.source == InputSource::BLE && currentState.mode == TopLevelState::IDLE)
-    {
-        transitionToState(TopLevelState::RC);
-    }
-
     if (currentState.mode == TopLevelState::RC && pMotors)
     {
         if (event.type == InputEventType::JOYSTICK)
         {
-            // Turning gets gentler as speed goes up (full spin on the spot), and instead of
-            // clipping at 255 both wheels are scaled together so the turn keeps its shape.
-            const float y = event.data.joystick.y;
-            const float x = event.data.joystick.x;
-            const float speedFrac = min(fabsf(y), 200.0f) / 200.0f;
-            const float k = 1.0f - (1.0f - RC_TURN_AT_SPEED) * speedFrac;
-            float left = y + k * x;
-            float right = y - k * x;
-            const float m = max(fabsf(left), fabsf(right));
-            if (m > 255.0f)
-            {
-                left *= 255.0f / m;
-                right *= 255.0f / m;
-            }
-            left *= RC_SPEED_SCALE; // Free Ride top speed (remote and app)
-            right *= RC_SPEED_SCALE;
-            rcRequest(event.source, (int16_t)lroundf(left), (int16_t)lroundf(right));
+            int16_t left, right;
+            mixDrive(event.data.joystick.x, event.data.joystick.y, left, right);
+            rcRequest(event.source, left, right);
         }
     }
     else if (event.type == InputEventType::ACTION_SELECT)
@@ -345,13 +386,8 @@ void RobotController::rcRequest(InputSource source, int16_t left, int16_t right)
             return;
         rcWaitRelease = false;
     }
-    // A held stick must keep arriving: the remote sends ~50 times a second, a new app every
-    // 150 ms ("ka" flag). An older app that does not repeat input has no expiry.
-    uint32_t leaseMs = 0;
-    if (source == InputSource::ESP_NOW)
-        leaseMs = INPUT_TIMEOUT_REMOTE_MS;
-    else if (source == InputSource::BLE && BleProtocol::appRepeatsInput())
-        leaseMs = INPUT_TIMEOUT_APP_MS;
+    // A held stick must keep arriving: the remote sends ~50 times a second, the app every 50-100 ms.
+    const uint32_t leaseMs = source == InputSource::ESP_NOW ? INPUT_TIMEOUT_REMOTE_MS : MOTION_APP_LEASE_MS;
     const MotionSource who = source == InputSource::BLE ? MotionSource::APP : MotionSource::REMOTE;
     if (!gate.drive(who, left, right, millis(), leaseMs))
         return;

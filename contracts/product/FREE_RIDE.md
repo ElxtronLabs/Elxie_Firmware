@@ -97,9 +97,11 @@ After the initial robot and profile setup, every connection sequence is: hello �
 | P2.1 | Motion gate: owner, lease, session and sequence rules, forward-block limit; Free Ride drives through it | branch `feature/p2-motion-gate` | host-tested, not merged |
 | P2.2 | Bounded BLE receive queue, non-blocking paced transmit | branch `feature/p2-transport` | host-tested, not merged |
 | P2.3 | Protocol engine for every message in `messages.json` | branch `feature/p2-router` | host-tested, not connected to the robot |
-| P2.4 | Real robot `Api`, remote-priority change, app control with confirmation, session timeout on, legacy handlers removed | not started | |
+| P2.4 | Real robot `Api` (`RobotApi`), remote stays owner and the app takes control only on request, session timeout on, head touch stops, legacy handlers removed | branch `feature/p2-integration` | builds; ownership and rules host-tested; **not run on hardware** |
 
-Until P2.4 the robot still speaks the legacy BLE messages and none of this contract is live on a robot. Nothing in P2.1–P2.3 has been run on hardware.
+Once P2.4 is merged the robot speaks this contract instead of the legacy Free Ride messages. Nothing in P2.1–P2.4 has been run on hardware; the wiring in `RobotController` and `RobotApi` is covered by the build only, the ownership and allow/deny rules by `test_host/control`.
+
+P2.4 behaviour worth knowing: app drive uses the lease `MOTION_APP_LEASE_MS` (300 ms) and `MOTION_SESSION_IDLE_MS` (10 s) from `BoardConfig.h`; head touch during Free Ride stops motion (`control.stopped` `stop`); a Free Ride the app started survives the remote connecting or leaving, one the remote started ends when the remote is lost; the remote's menu cannot end a Free Ride the app started; starting Blocks or pairing ends app control (`ownerChanged` `released`); the remote screen shows "Free Ride" while any client runs it. `SAFETY_RESTRICTED` is never returned yet (no restriction state exists). No dead zone is applied to app x/y beyond the existing mixing.
 
 ## 12. Decisions, known gaps and open questions
 
