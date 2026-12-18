@@ -68,7 +68,10 @@ constexpr int DEFAULT_SPEED = 180;
 // Input watchdogs: if the joystick was held and no new input arrives for this long, the robot
 // treats it as "stick released" and stops (lost radio packet, lost app "stop" message).
 #define INPUT_TIMEOUT_REMOTE_MS 300 // the remote sends ~50 times a second
-#define INPUT_TIMEOUT_APP_MS 600    // only with an app that repeats held input ("ka" flag)
+
+// App control (contracts/product/FREE_RIDE.md §4, §5). The app repeats drive frames every 50-100 ms.
+#define MOTION_APP_LEASE_MS 300      // no valid drive frame for this long = stick released, motors stop
+#define MOTION_SESSION_IDLE_MS 10000 // app owns control but sends nothing for this long: control goes back
 
 // ========================================
 // SONAR (HC-SR04) PINS

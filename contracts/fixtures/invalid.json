@@ -353,5 +353,69 @@
   {
     "note": "oversized frame",
     "raw": "@OVERSIZE"
+  },
+  {
+    "note": "sensor telemetry without freshness",
+    "frame": {
+      "v": 1,
+      "type": "stream",
+      "name": "telemetry.sensors",
+      "data": {
+        "seq": 806,
+        "uptimeMs": 152700,
+        "distanceMm": 300,
+        "distanceValid": true,
+        "obstacleFrontLeft": false,
+        "obstacleFrontRight": false,
+        "headingDeg": 10,
+        "headingValid": true,
+        "suddenMotion": false,
+        "motionValid": false,
+        "touchActive": false
+      }
+    }
+  },
+  {
+    "note": "sensor telemetry negative age",
+    "frame": {
+      "v": 1,
+      "type": "stream",
+      "name": "telemetry.sensors",
+      "data": {
+        "seq": 806,
+        "uptimeMs": 152700,
+        "distanceMm": 300,
+        "distanceValid": true,
+        "obstacleFrontLeft": false,
+        "obstacleFrontRight": false,
+        "headingDeg": 10,
+        "headingValid": true,
+        "suddenMotion": false,
+        "motionValid": false,
+        "touchActive": false,
+        "sampleAgeMs": -5
+      }
+    }
+  },
+  {
+    "note": "sensor telemetry without motion validity",
+    "frame": {
+      "v": 1,
+      "type": "stream",
+      "name": "telemetry.sensors",
+      "data": {
+        "seq": 806,
+        "uptimeMs": 152700,
+        "distanceMm": 300,
+        "distanceValid": true,
+        "obstacleFrontLeft": false,
+        "obstacleFrontRight": false,
+        "headingDeg": 10,
+        "headingValid": true,
+        "suddenMotion": false,
+        "touchActive": false,
+        "sampleAgeMs": 950
+      }
+    }
   }
 ]

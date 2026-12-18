@@ -20,6 +20,8 @@
 
 #include "communication/BleProtocol.h"
 #include "communication/BleManager.h"
+#include "communication/ProductProtocol.h"
+#include "communication/RobotApi.h"
 #include "communication/EspNowProtocol.h"
 #include "communication/EspNowManager.h"
 
@@ -43,6 +45,53 @@ static GameManager gameManager;
 // Communication Instances
 static BleManager bleManager;
 static EspNowManager &espNowManager = EspNowManager::getInstance();
+
+// Product protocol (contracts/product/): the engine, the robot behind it, and the BLE link it sends on
+static BleFrameSink bleSink(bleManager);
+static RobotApi robotApi;
+static product::Protocol productProtocol;
+
+// The messages that stay in the legacy format until P3 (pairing, device info). True if handled.
+static bool handleLegacyFrame(const char *frame, bool bleConnected, bool espNowConnected)
+{
+    JsonDocument filter;
+    filter["type"] = true;
+    filter["id"] = true;
+    JsonDocument doc;
+    if (deserializeJson(doc, frame, DeserializationOption::Filter(filter)))
+        return false;
+    const char *type = doc["type"] | "";
+    const char *msgId = doc["id"] | "";
+    if (strcmp(type, "pair_remote") == 0)
+    {
+        pairing::start();
+        bleManager.sendTx(String("{\"v\":1,\"type\":\"pair_remote_ack\",\"id\":\"") + msgId +
+                          "\",\"payload\":{\"started\":true,\"seconds\":30}}");
+        return true;
+    }
+    if (strcmp(type, "cancel_pair_remote") == 0)
+    {
+        pairing::cancel();
+        return true;
+    }
+    if (strcmp(type, "unpair_remote") == 0)
+    {
+        pairing::forget();
+        return true;
+    }
+    if (strcmp(type, "device_info_request") == 0)
+    {
+        String macAddress = BLEDevice::getAddress().toString().c_str();
+        macAddress.toUpperCase();
+        macAddress.replace(":", "");
+        bleManager.sendTx(BleProtocol::serializeDeviceInfo(
+            msgId, macAddress.c_str(), DEVICE_NAME, FIRMWARE_VERSION, bleConnected, espNowConnected,
+            sensorManager.isOledPresent(), sensorManager.isMpu6050Present(), pairing::remoteMacString().c_str(),
+            espNowManager.hasStoredRemote()));
+        return true;
+    }
+    return false;
+}
 
 void setup()
 {
@@ -71,6 +120,8 @@ void setup()
     petMode.begin(&ledController, &buzzerController);
     robotController.begin(&motorController, &ledController, &displayController, &buzzerController, &localMenu, &gameManager);
     controllerManager.begin(&robotController);
+    robotApi.begin(robotController, controllerManager, sensorManager, ledController, buzzerController, productProtocol);
+    productProtocol.begin(&robotApi, &bleSink);
 
     // Elxie Blocks engine (needs the HAL above; adds its BLE service in bleManager.begin)
     blocks::begin(ledController, displayController, robotController);
@@ -102,12 +153,19 @@ void loop()
     pairing::update();
     const bool pairingMode = pairing::active();
 
-    // 3. Centralized Controller Ownership arbitration
+    // 3. Controller ownership: the remote by default; the app only after it explicitly takes control
     bool bleConnected = bleManager.isConnected();
-    if (!bleConnected)
-        BleProtocol::resetAppRepeats();
     bool espNowConnected = espNowManager.isConnected();
     controllerManager.update(bleConnected, espNowConnected);
+    static bool wasBleConnected = false;
+    static uint32_t lastBleConnection = 0;
+    if (bleConnected != wasBleConnected || bleManager.connectionCount() != lastBleConnection)
+    { // a new or ended app connection starts from a clean protocol state (new hello needed)
+        wasBleConnected = bleConnected;
+        lastBleConnection = bleManager.connectionCount();
+        productProtocol.onDisconnect();
+        robotApi.onAppDisconnected();
+    }
 
     // 4. Petting at home (hold the touch pad), then the home screen: idle eyes (blushing
     //    while petted), or the icon menu once the remote is used; Free Ride screen
@@ -115,83 +173,16 @@ void loop()
     petMode.update(atHome, atHome && sensorManager.getSnapshot().touchActive);
     if (!blocksMode)
     {
-        localMenu.update(batteryManager.isLow(), espNowConnected, bleConnected, pairingMode, petMode.blushing());
+        localMenu.update(batteryManager.isLow(), espNowConnected, pairingMode, petMode.blushing());
     }
 
-    // 5. Process incoming BLE messages
-    RobotCommand bleCmd;
-    InputEvent bleEvent;
-    JsonDocument rawDoc;
-    if (bleManager.getPendingCommand(bleCmd, bleEvent, rawDoc))
+    // 5. Process incoming BLE frames (at most the 6 the receive queue can hold)
+    char frame[RxFrameAssembler::MAX_FRAME + 1];
+    size_t frameLen = 0;
+    for (uint8_t n = 0; n < 6 && bleManager.popFrame(frame, sizeof frame, frameLen); n++)
     {
-        const char *type = rawDoc["type"];
-        if (type && strcmp(type, "pair_remote") == 0)
-        {
-            const char *msgId = rawDoc["id"] | "";
-            pairing::start();
-            bleManager.sendTx(String("{\"v\":1,\"type\":\"pair_remote_ack\",\"id\":\"") + msgId +
-                              "\",\"payload\":{\"started\":true,\"seconds\":30}}");
-        }
-        else if (type && strcmp(type, "cancel_pair_remote") == 0)
-        {
-            pairing::cancel();
-        }
-        else if (type && strcmp(type, "unpair_remote") == 0)
-        {
-            pairing::forget();
-        }
-        else if (type && strcmp(type, "hello") == 0)
-        {
-            const char *msgId = rawDoc["id"] | "hello-001";
-            uint8_t protoVer = rawDoc["payload"]["protocolVersion"] | rawDoc["v"] | 1;
-            bool accepted = (protoVer == 1);
-            String ackMsg = BleProtocol::serializeHelloAck(msgId, accepted, 1);
-            Serial.printf("[Event] Handshake 'hello' received (id: %s). Sending ack (accepted=%s)\n", msgId, accepted ? "true" : "false");
-            bleManager.sendTx(ackMsg);
-            if (accepted)
-            {
-                bleManager.setClientReady(true);
-            }
-        }
-        else if (type && strcmp(type, "device_info_request") == 0)
-        {
-            const char *msgId = rawDoc["id"] | "";
-            String macAddress = BLEDevice::getAddress().toString().c_str();
-            macAddress.toUpperCase();
-            macAddress.replace(":", "");
-            String devInfoMsg = BleProtocol::serializeDeviceInfo(
-                msgId,
-                macAddress.c_str(),
-                DEVICE_NAME,
-                FIRMWARE_VERSION,
-                bleConnected,
-                espNowConnected,
-                sensorManager.isOledPresent(),
-                sensorManager.isMpu6050Present(),
-                pairing::remoteMacString().c_str(),
-                espNowManager.hasStoredRemote());
-            Serial.printf("[Event] 'device_info_request' received (id: %s). Sending device_info response.\n", msgId);
-            bleManager.sendTx(devInfoMsg);
-        }
-        else if (type && strcmp(type, "ping") == 0)
-        {
-            const char *msgId = rawDoc["id"] | "";
-            String pongMsg = BleProtocol::serializePong(msgId);
-            bleManager.sendTx(pongMsg);
-        }
-        else
-        {
-            if (bleCmd.type != CommandType::NONE)
-            {
-                Serial.printf("[Event] Process BLE Command Type: %d\n", (int)bleCmd.type);
-                controllerManager.processCommand(bleCmd);
-            }
-            if (bleEvent.type != InputEventType::NONE)
-            {
-                Serial.printf("[Event] Process BLE Input Event Type: %d\n", (int)bleEvent.type);
-                controllerManager.processInputEvent(bleEvent);
-            }
-        }
+        if (!handleLegacyFrame(frame, bleConnected, espNowConnected))
+            productProtocol.onFrame(frame, millis());
     }
 
     // 6. Process incoming ESP-NOW messages
@@ -216,21 +207,7 @@ void loop()
     // 7b. Elxie Blocks: Blocks BLE service, and the block engine while in Blocks mode
     blocks::loop();
 
-    // 8. Send live telemetry to mobile if BLE is connected and robot is in RC or GAME mode
-    static unsigned long lastTelemetryMs = 0;
-    unsigned long now = millis();
-    if (now - lastTelemetryMs >= 200)
-    {
-        lastTelemetryMs = now;
-        TopLevelState currentMode = robotController.getState().mode;
-        if (bleConnected)
-        {
-            String telemetryLine = BleProtocol::serializeTelemetry(
-                sensorManager.getSnapshot(),
-                controllerManager.getActiveOwner(),
-                bleConnected,
-                espNowConnected);
-            bleManager.sendStream(0, telemetryLine);
-        }
-    }
+    // 8. Tell the app what changed on the robot, then telemetry (status always, sensors while the app owns control)
+    robotApi.loop(pairingMode);
+    productProtocol.tick(millis());
 }

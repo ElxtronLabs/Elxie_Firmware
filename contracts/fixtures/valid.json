@@ -471,7 +471,8 @@
         "uptimeMs": 152300,
         "robotBatteryPct": 76,
         "remoteConnected": true,
-        "remoteBatteryPct": 55
+        "remoteBatteryPct": 55,
+        "remoteBatteryAgeMs": 1200
       }
     }
   },
@@ -491,7 +492,9 @@
         "headingDeg": 90,
         "headingValid": true,
         "suddenMotion": false,
-        "touchActive": false
+        "touchActive": false,
+        "sampleAgeMs": 12,
+        "motionValid": true
       }
     }
   },
@@ -511,7 +514,47 @@
         "headingDeg": null,
         "headingValid": false,
         "suddenMotion": false,
-        "touchActive": false
+        "touchActive": false,
+        "sampleAgeMs": 12,
+        "motionValid": true
+      }
+    }
+  },
+  {
+    "note": "status telemetry, no remote battery report",
+    "frame": {
+      "v": 1,
+      "type": "stream",
+      "name": "telemetry.status",
+      "data": {
+        "seq": 13,
+        "uptimeMs": 153300,
+        "robotBatteryPct": 76,
+        "remoteConnected": false,
+        "remoteBatteryPct": null,
+        "remoteBatteryAgeMs": null
+      }
+    }
+  },
+  {
+    "note": "sensor telemetry, old sample and no motion sensor",
+    "frame": {
+      "v": 1,
+      "type": "stream",
+      "name": "telemetry.sensors",
+      "data": {
+        "seq": 806,
+        "uptimeMs": 152700,
+        "distanceMm": 300,
+        "distanceValid": true,
+        "obstacleFrontLeft": false,
+        "obstacleFrontRight": false,
+        "headingDeg": 10,
+        "headingValid": true,
+        "suddenMotion": false,
+        "motionValid": false,
+        "touchActive": false,
+        "sampleAgeMs": 950
       }
     }
   }

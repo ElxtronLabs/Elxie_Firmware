@@ -42,6 +42,7 @@ public:
     bool remoteAllowed() const;  // false: never paired and REMOTE_REQUIRE_PAIRING
     // Paired remote's battery (its "ELXS" status packet, every 2 s). False if none in 10 s.
     bool remoteBattery(uint8_t &pct, uint16_t &mv) const;
+    uint32_t remoteBatteryAgeMs() const { return remoteBattMs ? millis() - remoteBattMs : 0; } // of that report
     // Paired remote's firmware and stick settings (its "ELXI" packet, at start and every 10 s).
     // False if none received since this robot started (an older remote sends none).
     bool remoteInfo(char fw[17], uint8_t &stickRotated, int &centreX, int &centreY) const;

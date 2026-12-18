@@ -254,18 +254,27 @@ static void telemetry_status_always_sensors_only_for_the_owner()
     JsonDocument s = Rig::parse(t.rec.stream[0].second);
     CHECK(!strcmp(s["name"] | "", "telemetry.status") && s["data"]["robotBatteryPct"] == 76 && s["data"]["remoteBatteryPct"].isNull());
     CHECK(s["data"]["seq"] == 0 && s["data"]["uptimeMs"] == t.now);
+    CHECK(s["data"]["remoteBatteryAgeMs"].isNull()); // no report: no age
     t.tick(999);  CHECK(t.rec.stream.size() == 1);                 // 1 Hz
     t.tick(1);    CHECK(t.rec.stream.size() == 2);
     CHECK(Rig::parse(t.rec.stream[1].second)["data"]["seq"] == 1);
+    t.api.st.remoteBatteryPct = 55; t.api.st.remoteBatteryAgeMs = 1800;
+    t.tick(1000);
+    s = Rig::parse(t.rec.stream.back().second);
+    CHECK(s["data"]["remoteBatteryPct"] == 55 && s["data"]["remoteBatteryAgeMs"] == 1800);
+    t.api.st.remoteBatteryPct = -1; t.api.st.remoteBatteryAgeMs = -1;
+    t.rec.stream.erase(t.rec.stream.end() - 1);
 
     // the app takes control: the sensor group starts at once, at its own rate
     t.api.st.owner = Owner::APP;
     t.api.sample = SensorSample{245, false, true, 90, false, true};
+    t.api.sample.ageMs = 37;
     t.tick(10);
     CHECK(t.rec.stream.size() == 3 && t.rec.stream[2].first == 1);
     JsonDocument q = Rig::parse(t.rec.stream[2].second);
     CHECK(q["data"]["distanceMm"] == 245 && q["data"]["distanceValid"] == true && q["data"]["obstacleFrontRight"] == true);
     CHECK(q["data"]["headingDeg"] == 90 && q["data"]["headingValid"] == true && q["data"]["touchActive"] == true);
+    CHECK(q["data"]["sampleAgeMs"] == 37 && q["data"]["motionValid"] == true); // freshness and validity are reported
     t.tick(199);  CHECK(t.rec.stream.size() == 3);
     t.tick(1);    CHECK(t.rec.stream.size() == 4);
 
@@ -274,6 +283,14 @@ static void telemetry_status_always_sensors_only_for_the_owner()
     t.tick(200);
     q = Rig::parse(t.rec.stream.back().second);
     CHECK(q["data"]["distanceMm"].isNull() && q["data"]["distanceValid"] == false && q["data"]["headingDeg"].isNull() && q["data"]["headingValid"] == false);
+
+    // no motion sensor: suddenMotion is flagged as not valid; a stale sample says how old it is
+    t.api.sample.motionValid = false;
+    t.api.sample.ageMs = 5000;
+    t.tick(200);
+    q = Rig::parse(t.rec.stream.back().second);
+    CHECK(q["data"]["motionValid"] == false && q["data"]["sampleAgeMs"] == 5000);
+    t.api.sample = SensorSample{};
 
     // the app lets go: sensors stop, and start at once again when it takes control back
     t.api.st.owner = Owner::REMOTE;

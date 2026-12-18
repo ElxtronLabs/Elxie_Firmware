@@ -1,6 +1,6 @@
-# Free Ride contract — 0.1.0
+# Free Ride contract — 0.2.0
 
-Status: **reviewed and accepted by the UI developer (2026-12-18)**. Implements `docs/PROTOCOLS.md` §3–§8 for Free Ride. Field lists, ranges and error sets are in `messages.json`; this file gives the behaviour. Timings are starting targets, **not validated safety limits** (ARCHITECTURE §5).
+Status: 0.1.0 was **reviewed and accepted by the UI developer (2026-12-18)**. 0.2.0 adds only telemetry freshness and validity fields (§7, below); the firmware developer verified them in the app on a robot (2026-12-19). Implements `docs/PROTOCOLS.md` §3–§8 for Free Ride. Field lists, ranges and error sets are in `messages.json`; this file gives the behaviour. Timings are starting targets, **not validated safety limits** (ARCHITECTURE §5).
 
 ## 1. Transport and framing
 
@@ -73,6 +73,8 @@ Groups are subscribed with `telemetry.subscribe` and dropped on disconnect. The 
 
 When the app acquires control, pending groups start. When it loses or releases control, `sensors` stops at once and becomes pending again. Every stream frame carries `seq` (0..65535, wraps) and the robot `uptimeMs`. Missing readings are `null` with a validity flag: `distanceValid` false means no echo, not zero. `headingValid` is false when the magnetometer is absent. Stale telemetry is dropped, never queued. Battery is percent only (volts are not in this contract).
 
+Freshness and validity (0.2.0, additive): `telemetry.status` carries `remoteBatteryAgeMs`, the age of the remote's last battery report (null when there is none, and `remoteBatteryPct` is then null too; a report older than 10 s is dropped). `telemetry.sensors` carries `sampleAgeMs`, how old the readings are when sent (about one loop pass normally; a large value means the sensors are not being read, and the app must treat the values as stale) and `motionValid` (false: no motion sensor, so `suddenMotion` means nothing). Both sensor fields are always present. Telemetry is sent only on the group's own period and only while subscribed; nothing is sent on a fixed timer to every client. The remaining validity limits are in the known gaps: the heading is only reported valid when the magnetometer is present, not when a single read fails.
+
 ## 8. Events
 
 `device.stateChanged` (activity), `control.ownerChanged` (`owner`, `reason`, `sessionId` when the app owns), `control.stopped` (`reason`). Events report the actual state, not what the app asked for.
@@ -97,13 +99,16 @@ After the initial robot and profile setup, every connection sequence is: hello �
 | P2.1 | Motion gate: owner, lease, session and sequence rules, forward-block limit; Free Ride drives through it | branch `feature/p2-motion-gate` | host-tested, not merged |
 | P2.2 | Bounded BLE receive queue, non-blocking paced transmit | branch `feature/p2-transport` | host-tested, not merged |
 | P2.3 | Protocol engine for every message in `messages.json` | branch `feature/p2-router` | host-tested, not connected to the robot |
-| P2.4 | Real robot `Api`, remote-priority change, app control with confirmation, session timeout on, legacy handlers removed | not started | |
+| P2.5 | Telemetry freshness and validity fields (contract 0.2.0), no fixed-rate broadcast left | branch `feature/p2-integration` | host-tested; telemetry shown in the app on a robot (2026-12-19) |
+| P2.4 | Real robot `Api` (`RobotApi`), remote stays owner and the app takes control only on request, session timeout on, head touch stops, legacy handlers removed | `main` | builds; ownership and rules host-tested; connect, Free Ride drive, remote connecting while the app owns control and head-touch stop verified on a robot by the firmware developer (2026-12-19) |
 
-Until P2.4 the robot still speaks the legacy BLE messages and none of this contract is live on a robot. Nothing in P2.1–P2.3 has been run on hardware.
+Once P2.4 is merged the robot speaks this contract instead of the legacy Free Ride messages. Hardware verification so far is the list above; stop latency, braking distance, lease expiry timing, session timeout and MTU behaviour are not measured. The wiring in `RobotController` and `RobotApi` is covered by the build only, the ownership and allow/deny rules by `test_host/control`.
+
+P2.4 behaviour worth knowing: app drive uses the lease `MOTION_APP_LEASE_MS` (300 ms) and `MOTION_SESSION_IDLE_MS` (10 s) from `BoardConfig.h`; head touch during Free Ride stops motion (`control.stopped` `stop`); a Free Ride the app started survives the remote connecting or leaving, one the remote started ends when the remote is lost; the remote's menu cannot end a Free Ride the app started; starting Blocks or pairing ends app control (`ownerChanged` `released`); the remote screen shows "Free Ride" while any client runs it. `SAFETY_RESTRICTED` is never returned yet (no restriction state exists). No dead zone is applied to app x/y beyond the existing mixing.
 
 ## 12. Decisions, known gaps and open questions
 
-Decided by the firmware developer on 2026-12-18; to be recorded in `PROTOCOLS.md` §7 and `ARCHITECTURE.md` §5 once reviewed:
+Decided by the firmware developer on 2026-12-18; recorded in `PROTOCOLS.md` §7 and `ARCHITECTURE.md` §5 (workspace `docs/`, not in a Git repository):
 
 - **A-1.** Approved text: the remote takes over app driving when it connects, and app drive is eligible only while the remote is disconnected. This contract: the **app may take control from a connected remote after explicit parent confirmation**, and a remote connecting later does not take it back.
 - **A-2.** `PROTOCOLS.md` §7: the local menu is disabled and the remote cannot navigate while the app is connected. This contract: **nothing changes** except while the app owns control; the connected app only syncs and the remote navigates and plays as usual.
