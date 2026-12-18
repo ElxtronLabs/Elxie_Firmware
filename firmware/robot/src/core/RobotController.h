@@ -25,6 +25,8 @@ public:
     void onMovementOwnerChanged(InputSource previousOwner, InputSource newOwner);
     void handleCommand(const RobotCommand &cmd);
     void handleInputEvent(const InputEvent &event);
+    bool hasHeldManualInput(InputSource source) const;
+    bool startFreeRide();
 
     const RobotState &getState() const { return currentState; }
 
@@ -39,6 +41,7 @@ public:
 private:
     void transitionToState(TopLevelState newState);
     void stopAllMotion();
+    void stopManualMotion();
     void rcDrive(int16_t left, int16_t right); // Free Ride: drive with the collision stop applied
     void rcObstacleUpdate(const SensorSnapshot &sensors);
 
@@ -62,6 +65,7 @@ private:
 
     // Input watchdog: a held joystick with no new input for a while counts as released
     void inputWatchdog();
+    void releaseGameInput();
     unsigned long lastJoyMs = 0;
     InputSource lastJoySource = InputSource::NONE;
     bool joyHeld = false;

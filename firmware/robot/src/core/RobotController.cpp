@@ -1,5 +1,4 @@
 #include "RobotController.h"
-#include "../communication/BleProtocol.h"
 #include <math.h>
 #include <string.h>
 #include "LocalMenu.h"
@@ -59,6 +58,16 @@ void RobotController::stopAllMotion()
     currentState.rightMotorSpeed = 0;
 }
 
+void RobotController::stopManualMotion()
+{
+    rcReqLeft = rcReqRight = 0;
+    rcBackoffUntil = 0;
+    rcWaitRelease = false;
+    joyHeld = false;
+    lastJoySource = InputSource::NONE;
+    stopAllMotion();
+}
+
 void RobotController::onOwnershipChanged(InputSource, InputSource newOwner)
 {
     // A block program keeps running when the app or remote comes or goes;
@@ -66,6 +75,8 @@ void RobotController::onOwnershipChanged(InputSource, InputSource newOwner)
     if (currentState.mode == TopLevelState::BLOCKS)
     {
         currentState.activeOwner = newOwner;
+        if (newOwner == InputSource::BLE && pLocalMenu)
+            pLocalMenu->reset();
         return;
     }
 
@@ -79,9 +90,27 @@ void RobotController::onMovementOwnerChanged(InputSource, InputSource)
     // Changing who may drive must not cancel a mission or change its navigation owner.
     // Stop the current manual output and wait for the new movement owner to send input.
     if (currentState.mode == TopLevelState::RC)
-        stopAllMotion();
+        stopManualMotion();
+    else if (currentState.mode == TopLevelState::GAME && joyHeld)
+        releaseGameInput();
     joyHeld = false;
     lastJoySource = InputSource::NONE;
+}
+
+bool RobotController::hasHeldManualInput(InputSource source) const
+{
+    return joyHeld && lastJoySource == source &&
+           (currentState.mode == TopLevelState::RC || currentState.mode == TopLevelState::GAME);
+}
+
+bool RobotController::startFreeRide()
+{
+    if (currentState.mode == TopLevelState::IDLE)
+    {
+        stopManualMotion();
+        transitionToState(TopLevelState::RC);
+    }
+    return currentState.mode == TopLevelState::RC;
 }
 
 void RobotController::enterBlocks()
@@ -118,8 +147,12 @@ void RobotController::transitionToState(TopLevelState newState)
     {
         pGameManager->abortGame();
     }
+    if (currentState.mode == TopLevelState::RC)
+        stopManualMotion();
 
     currentState.mode = newState;
+    joyHeld = false;
+    lastJoySource = InputSource::NONE;
     rcReqLeft = rcReqRight = 0;
     rcCloseCount = 0;
     rcClearCount = 0;
@@ -144,19 +177,20 @@ void RobotController::handleCommand(const RobotCommand &cmd)
     switch (cmd.type)
     {
     case CommandType::STOP_MOTORS:
-        stopAllMotion();
-        joyHeld = false;
-        lastJoySource = InputSource::NONE;
         if (currentState.mode == TopLevelState::RC)
+            stopManualMotion();
+        else
         {
-            // Stay in RC, just zero speed
+            stopAllMotion();
+            joyHeld = false;
+            lastJoySource = InputSource::NONE;
         }
         break;
 
     case CommandType::DRIVE_DIRECT:
         if (currentState.mode == TopLevelState::RC && pMotors)
         {
-            lastJoyMs = millis();
+            lastJoyMs = cmd.hasReceivedAt ? cmd.receivedAtMs : millis();
             lastJoySource = cmd.source;
             joyHeld = cmd.drive.leftSpeed != 0 || cmd.drive.rightSpeed != 0;
             rcDrive(cmd.drive.leftSpeed, cmd.drive.rightSpeed);
@@ -190,7 +224,10 @@ void RobotController::handleCommand(const RobotCommand &cmd)
         break;
 
     case CommandType::START_GAME:
-        if (cmd.source == InputSource::BLE)
+        // BLE commands are screened by ControllerManager. The remote-only
+        // local menu can start a game directly.
+        if (currentState.mode != TopLevelState::BLOCKS &&
+            (cmd.source == InputSource::BLE || cmd.source == currentState.activeOwner))
         {
             transitionToState(TopLevelState::GAME);
             currentState.currentGame = cmd.game.gameId;
@@ -220,26 +257,25 @@ void RobotController::handleCommand(const RobotCommand &cmd)
 
 void RobotController::handleInputEvent(const InputEvent &event)
 {
-    if (event.type == InputEventType::JOYSTICK)
-    { // for the input watchdog
-        lastJoyMs = millis();
-        lastJoySource = event.source;
-        joyHeld = event.data.joystick.x != 0 || event.data.joystick.y != 0;
-    }
-
     // In Blocks mode the joystick and buttons belong to the block program.
     if (currentState.mode == TopLevelState::BLOCKS)
         return;
+
+    if (event.source == InputSource::BLE && currentState.mode == TopLevelState::IDLE &&
+        event.type == InputEventType::JOYSTICK && (event.data.joystick.x || event.data.joystick.y))
+        transitionToState(TopLevelState::RC);
+
+    if (event.type == InputEventType::JOYSTICK)
+    { // for the input watchdog
+        lastJoyMs = event.hasReceivedAt ? event.receivedAtMs : millis();
+        lastJoySource = event.source;
+        joyHeld = event.data.joystick.x != 0 || event.data.joystick.y != 0;
+    }
 
     if (currentState.mode == TopLevelState::GAME && pGameManager)
     {
         pGameManager->handleInput(event);
         return;
-    }
-
-    if (event.source == InputSource::BLE && currentState.mode == TopLevelState::IDLE)
-    {
-        transitionToState(TopLevelState::RC);
     }
 
     if (currentState.mode == TopLevelState::RC && pMotors)
@@ -300,16 +336,18 @@ void RobotController::handleInputEvent(const InputEvent &event)
 // reversing and turning on the spot still work, so a child can always back off or turn away.
 void RobotController::rcDrive(int16_t left, int16_t right)
 {
+    if (left == 0 && right == 0)
+    {
+        stopManualMotion();
+        return;
+    }
+
     rcReqLeft = left;
     rcReqRight = right;
     if (!pMotors || rcBackoffUntil)
         return; // during the automatic back-off the joystick is ignored
     if (rcWaitRelease)
-    { // after the back-off the robot stands still until the child lets go of the stick
-        if (left != 0 || right != 0)
-            return;
-        rcWaitRelease = false;
-    }
+        return; // A neutral input clears the wait through stopManualMotion().
     if (rcBlocked)
     {
         const int16_t fwd = (left + right) / 2;
@@ -361,7 +399,7 @@ void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
         rcNeedRelease = true;
     Serial.printf("[RC] obstacle %s (%d cm)\n", blocked ? "ahead: backing off, forward stopped" : "cleared", d);
     EspNowManager::getInstance().sendFeedback(blocked ? 1 : 0); // remote: short buzz on 1
-    if (blocked && pMotors && RC_OBSTACLE_BACKOFF_MS > 0)
+    if (blocked && pMotors && joyHeld && (rcReqLeft + rcReqRight) > 0 && RC_OBSTACLE_BACKOFF_MS > 0)
     { // new obstacle: back up a little by itself, once
         pMotors->driveBSigned(-RC_OBSTACLE_BACKOFF_SPEED);
         pMotors->driveASigned(-RC_OBSTACLE_BACKOFF_SPEED);
@@ -375,10 +413,7 @@ void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
 }
 
 // ------------------------------------------------------------------ input watchdog
-// The remote sends ~50 times a second and the app (new versions, "ka" flag) repeats a held
-// direction every 150 ms. If a held joystick goes quiet (lost radio packet, lost "stop"
-// message from the app), treat it as released, so the robot can never keep driving or
-// spinning on its own. Works in Free Ride and in the games (the release goes to the game).
+// A held control expires even if its sender never transmits a release.
 void RobotController::inputWatchdog()
 {
     if (!joyHeld)
@@ -391,19 +426,28 @@ void RobotController::inputWatchdog()
     uint32_t limit = 0;
     if (lastJoySource == InputSource::ESP_NOW)
         limit = INPUT_TIMEOUT_REMOTE_MS;
-    else if (lastJoySource == InputSource::BLE && BleProtocol::appRepeatsInput())
+    else if (lastJoySource == InputSource::BLE)
         limit = INPUT_TIMEOUT_APP_MS;
     if (!limit || millis() - lastJoyMs < limit)
         return;
 
-    Serial.printf("[RC] no %s input for %lu ms while the joystick was held: stopping\n",
-                  lastJoySource == InputSource::ESP_NOW ? "remote" : "app", (unsigned long)(millis() - lastJoyMs));
+    if (currentState.mode == TopLevelState::RC)
+    {
+        stopManualMotion();
+        return;
+    }
+
+    releaseGameInput();
+}
+
+void RobotController::releaseGameInput()
+{
     InputEvent release;
     release.type = InputEventType::JOYSTICK;
     release.source = lastJoySource;
     release.data.joystick.x = 0;
     release.data.joystick.y = 0;
-    handleInputEvent(release); // clears joyHeld; RC stops, a game gets "stick released"
+    handleInputEvent(release);
 }
 
 bool RobotController::motorSerialCommand(const char *line)

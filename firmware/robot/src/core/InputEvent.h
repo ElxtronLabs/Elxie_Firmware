@@ -8,6 +8,8 @@ struct InputEvent
 {
     InputEventType type = InputEventType::NONE;
     InputSource source = InputSource::NONE;
+    uint32_t receivedAtMs = 0; // local transport receipt time; not serialized
+    bool hasReceivedAt = false;
 
     union {
         struct

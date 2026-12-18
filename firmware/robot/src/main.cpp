@@ -128,7 +128,42 @@ void loop()
     if (bleManager.getPendingCommand(bleCmd, bleEvent, rawDoc))
     {
         const char *type = rawDoc["type"];
-        if (type && strcmp(type, "pair_remote") == 0)
+        const char *name = rawDoc["name"];
+        if (type && strcmp(type, "cmd") == 0 && name && strcmp(name, "activity.startFreeRide") == 0)
+        {
+            const char *id = rawDoc["id"];
+            if (id && id[0] && strlen(id) < 64)
+            {
+                const char *error = nullptr;
+                if (!rawDoc["v"].is<int>() || rawDoc["v"].as<int>() != 1)
+                    error = "VERSION_MISMATCH";
+                else if (!rawDoc["data"].is<JsonObjectConst>() || rawDoc["data"].size() != 0)
+                    error = "INVALID_MESSAGE";
+                else if (!bleManager.isConnected() || !bleManager.isClientReady())
+                    error = "UNAUTHORIZED";
+                else if (!controllerManager.isFreshInput(bleCmd.source, bleCmd.receivedAtMs, bleCmd.hasReceivedAt))
+                    error = "INVALID_STATE";
+                else if (pairingMode || blocksMode || !robotController.startFreeRide())
+                    error = "BUSY";
+
+                JsonDocument response;
+                response["v"] = 1;
+                response["type"] = "res";
+                response["id"] = id;
+                response["ok"] = error == nullptr;
+                if (error)
+                {
+                    response["error"]["code"] = error;
+                    response["error"]["retryable"] = false;
+                }
+                else
+                    response["data"]["state"] = "RC";
+                String line;
+                serializeJson(response, line);
+                bleManager.sendTx(line);
+            }
+        }
+        else if (type && strcmp(type, "pair_remote") == 0)
         {
             const char *msgId = rawDoc["id"] | "";
             pairing::start();
@@ -187,44 +222,79 @@ void loop()
             const char *command = rawDoc["command"];
             if (command && strcmp(command, "task_start") == 0)
             {
-                const char *msgId = rawDoc["id"] | "task-001";
-                uint8_t taskId = rawDoc["payload"]["taskId"] | 1;
-                Serial.printf("[Event] Process BLE task_start: task %d (id: %s)\n", taskId, msgId);
-                gameManager.startTask(taskId, msgId);
+                if (!controllerManager.isFreshInput(bleCmd.source, bleCmd.receivedAtMs, bleCmd.hasReceivedAt))
+                {
+                    Serial.println("[Event] Reject stale BLE task_start");
+                }
+                else
+                {
+                    const char *msgId = rawDoc["id"] | "task-001";
+                    uint8_t taskId = rawDoc["payload"]["taskId"] | 1;
+                    Serial.printf("[Event] Process BLE task_start: task %d (id: %s)\n", taskId, msgId);
+                    gameManager.startTask(taskId, msgId);
+                }
             }
             else if (command && strcmp(command, "run_seq") == 0)
             {
-                Serial.println("[Event] Process BLE run_seq command");
-                gameManager.runSequence();
+                if (!controllerManager.isFreshInput(bleEvent.source, bleEvent.receivedAtMs, bleEvent.hasReceivedAt))
+                {
+                    Serial.println("[Event] Reject stale BLE run_seq");
+                }
+                else
+                {
+                    Serial.println("[Event] Process BLE run_seq command");
+                    gameManager.runSequence();
+                }
             }
             else if (bleCmd.type == CommandType::START_GAME)
             {
-                const char *msgId = bleCmd.game.reqId[0] != '\0' ? bleCmd.game.reqId : (rawDoc["id"] | "game-001");
-                snprintf(bleCmd.game.reqId, sizeof(bleCmd.game.reqId), "%s", msgId);
-                const char *gIdStr = rawDoc["payload"]["gameId"] | "color_quest";
-                uint8_t lvl = rawDoc["payload"]["level"] | 1;
-
-                if (strcmp(gIdStr, "reflex_dash") != 0 && strcmp(gIdStr, "echo_memory") != 0 && strcmp(gIdStr, "driving_pro") != 0)
+                if (!controllerManager.isFreshInput(bleCmd.source, bleCmd.receivedAtMs, bleCmd.hasReceivedAt))
                 {
-                    String resp = BleProtocol::serializeGameStarted(msgId, gIdStr, lvl);
-                    bleManager.sendTx(resp);
+                    Serial.println("[Event] Reject stale BLE START_GAME");
                 }
+                else
+                {
+                    const char *msgId = bleCmd.game.reqId[0] != '\0' ? bleCmd.game.reqId : (rawDoc["id"] | "game-001");
+                    snprintf(bleCmd.game.reqId, sizeof(bleCmd.game.reqId), "%s", msgId);
+                    const char *gIdStr = rawDoc["payload"]["gameId"] | "color_quest";
+                    uint8_t lvl = rawDoc["payload"]["level"] | 1;
 
-                Serial.printf("[Event] Process BLE START_GAME: %s level %d (id: %s)\n", gIdStr, lvl, msgId);
-                controllerManager.processCommand(bleCmd);
+                    if (strcmp(gIdStr, "reflex_dash") != 0 && strcmp(gIdStr, "echo_memory") != 0 && strcmp(gIdStr, "driving_pro") != 0)
+                    {
+                        String resp = BleProtocol::serializeGameStarted(msgId, gIdStr, lvl);
+                        bleManager.sendTx(resp);
+                    }
+
+                    Serial.printf("[Event] Process BLE START_GAME: %s level %d (id: %s)\n", gIdStr, lvl, msgId);
+                    controllerManager.processCommand(bleCmd);
+                }
             }
             else if (bleCmd.type == CommandType::ABORT_GAME)
             {
-                const char *msgId = rawDoc["id"] | "abort-001";
-                String resp = BleProtocol::serializeGameAborted(msgId);
-                bleManager.sendTx(resp);
+                if (!controllerManager.isFreshInput(bleCmd.source, bleCmd.receivedAtMs, bleCmd.hasReceivedAt))
+                {
+                    Serial.println("[Event] Reject stale BLE ABORT_GAME");
+                }
+                else
+                {
+                    const char *msgId = rawDoc["id"] | "abort-001";
+                    String resp = BleProtocol::serializeGameAborted(msgId);
+                    bleManager.sendTx(resp);
 
-                Serial.println("[Event] Process BLE ABORT_GAME");
-                controllerManager.processCommand(bleCmd);
+                    Serial.println("[Event] Process BLE ABORT_GAME");
+                    controllerManager.processCommand(bleCmd);
+                }
             }
             else
             {
-                if (bleCmd.type != CommandType::NONE)
+                // The legacy parser also emits STOP_MOTORS for joystick
+                // messages. A blocked app joystick must not interrupt the
+                // remote. Standalone stop commands still go through normally.
+                const bool blockedAppJoystickStop = !blocksMode &&
+                    bleEvent.type == InputEventType::JOYSTICK &&
+                    bleCmd.type == CommandType::STOP_MOTORS &&
+                    controllerManager.getMovementOwner() == InputSource::ESP_NOW;
+                if (bleCmd.type != CommandType::NONE && !blockedAppJoystickStop)
                 {
                     Serial.printf("[Event] Process BLE Command Type: %d\n", (int)bleCmd.type);
                     controllerManager.processCommand(bleCmd);
@@ -242,7 +312,9 @@ void loop()
     InputEvent espNowEvent;
     if (espNowManager.getLatestInputEvent(espNowEvent))
     {
-        if (!bleConnected && controllerManager.getActiveOwner() == InputSource::ESP_NOW && !blocksMode && !pairingMode)
+        if (!bleConnected && controllerManager.getActiveOwner() == InputSource::ESP_NOW &&
+            !blocksMode && !pairingMode &&
+            controllerManager.isFreshInput(espNowEvent.source, espNowEvent.receivedAtMs, espNowEvent.hasReceivedAt))
         {
             localMenu.handleInput(espNowEvent);
         }
@@ -271,6 +343,7 @@ void loop()
         {
             String telemetryLine = BleProtocol::serializeTelemetry(
                 sensorManager.getSnapshot(),
+                currentMode,
                 controllerManager.getActiveOwner(),
                 bleConnected,
                 espNowConnected);

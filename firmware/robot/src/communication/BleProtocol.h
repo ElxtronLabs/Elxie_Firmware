@@ -22,7 +22,7 @@ public:
     static String serializeState(const char *stateStr, const char *ownerStr, bool bleConnected, bool remoteConnected);
     static String serializeHelloAck(const char *msgId, bool accepted, uint8_t protocolVersion = 1);
     static String serializePong(const char *msgId);
-    static String serializeTelemetry(const SensorSnapshot &snapshot, InputSource activeOwner, bool bleConnected, bool remoteConnected);
+    static String serializeTelemetry(const SensorSnapshot &snapshot, TopLevelState mode, InputSource activeOwner, bool bleConnected, bool remoteConnected);
     static String serializeGameStarted(const char *msgId, const char *gameIdStr, uint8_t level);
     static String serializeTaskStarted(const char *msgId, const char *gameIdStr, uint8_t level, uint8_t taskId, uint32_t durationMs);
     static String serializeGameFeedback(const char *gameIdStr, uint8_t level, uint8_t taskId, bool correct, uint8_t correctCount);

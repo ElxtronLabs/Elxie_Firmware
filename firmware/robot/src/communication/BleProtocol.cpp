@@ -294,11 +294,18 @@ String BleProtocol::serializePong(const char *msgId)
     return out;
 }
 
-String BleProtocol::serializeTelemetry(const SensorSnapshot &snapshot, InputSource activeOwner, bool bleConnected, bool remoteConnected)
+String BleProtocol::serializeTelemetry(const SensorSnapshot &snapshot, TopLevelState mode, InputSource activeOwner, bool bleConnected, bool remoteConnected)
 {
     JsonDocument doc;
     doc["v"] = 1;
     doc["type"] = "telemetry";
+    switch (mode)
+    {
+    case TopLevelState::IDLE: doc["state"] = "IDLE"; break;
+    case TopLevelState::RC: doc["state"] = "RC"; break;
+    case TopLevelState::GAME: doc["state"] = "GAME"; break;
+    case TopLevelState::BLOCKS: doc["state"] = "BLOCKS"; break;
+    }
     doc["timestamp"] = snapshot.timestamp > 0 ? snapshot.timestamp : millis();
     doc["direction"] = snapshot.heading;
 

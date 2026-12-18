@@ -1,5 +1,6 @@
 #include "BleManager.h"
 #include "../blocks/blocks.h"
+#include <cstring>
 
 #define NUS_SERVICE_UUID "6E400001-B5A3-F393-E0A9-E50E24DCCA9E"
 #define NUS_CHAR_RX_UUID "6E400002-B5A3-F393-E0A9-E50E24DCCA9E"
@@ -44,8 +45,10 @@ void BleManager::onConnect(BLEServer *server)
 {
     deviceConnected = true;
     clientReady = false;
-    rxLineBuffer = "";
-    havePendingLine = false;
+    portENTER_CRITICAL(&rxMux);
+    rxLineLength = pendingLineLength = 0;
+    discardRxLine = false;
+    portEXIT_CRITICAL(&rxMux);
     Serial.println("BLE Client connected.");
 }
 
@@ -53,8 +56,10 @@ void BleManager::onDisconnect(BLEServer *server)
 {
     deviceConnected = false;
     clientReady = false;
-    rxLineBuffer = "";
-    havePendingLine = false;
+    portENTER_CRITICAL(&rxMux);
+    rxLineLength = pendingLineLength = 0;
+    discardRxLine = false;
+    portEXIT_CRITICAL(&rxMux);
     Serial.println("BLE Client disconnected.");
     blocks::onBleDisconnect();
     BLEDevice::startAdvertising();
@@ -67,30 +72,36 @@ void BleManager::onMtuChanged(BLEServer *server, esp_ble_gatts_cb_param_t *param
 
 void BleManager::onWrite(BLECharacteristic *characteristic)
 {
-    String value = String(characteristic->getValue().c_str());
-    if (value.length() == 0)
-        return;
-
+    const auto value = characteristic->getValue();
+    const uint32_t now = millis();
+    portENTER_CRITICAL(&rxMux);
     for (size_t i = 0; i < value.length(); i++)
     {
         char ch = value[i];
         if (ch == '\n' || ch == '\r')
         {
-            if (rxLineBuffer.length() == 0)
-                continue;
-
-            pendingLine = rxLineBuffer;
-            havePendingLine = true;
-            Serial.print("[BLE RX Line]: ");
-            Serial.println(pendingLine);
-            rxLineBuffer = "";
+            if (!discardRxLine && rxLineLength > 0)
+            {
+                memcpy(pendingLine, rxLineBuffer, rxLineLength);
+                pendingLineLength = rxLineLength;
+                pendingLineReceivedAtMs = rxLineStartedAtMs;
+            }
+            rxLineLength = 0;
+            discardRxLine = false;
         }
-        else
+        else if (!discardRxLine)
         {
-            if (rxLineBuffer.length() < 512)
-                rxLineBuffer += ch;
+            if (rxLineLength == kMaxRxLine || ch == '\0')
+                discardRxLine = true;
+            else
+            {
+                if (rxLineLength == 0)
+                    rxLineStartedAtMs = now;
+                rxLineBuffer[rxLineLength++] = ch;
+            }
         }
     }
+    portEXIT_CRITICAL(&rxMux);
 }
 
 void BleManager::update()
@@ -100,13 +111,29 @@ void BleManager::update()
 
 bool BleManager::getPendingCommand(RobotCommand &cmdOut, InputEvent &eventOut, JsonDocument &rawDocOut)
 {
-    if (!havePendingLine)
+    char lineToProcess[kMaxRxLine + 1];
+    portENTER_CRITICAL(&rxMux);
+    const size_t length = pendingLineLength;
+    if (length == 0)
+    {
+        portEXIT_CRITICAL(&rxMux);
         return false;
+    }
+    memcpy(lineToProcess, pendingLine, length);
+    const uint32_t receivedAtMs = pendingLineReceivedAtMs;
+    pendingLineLength = 0;
+    portEXIT_CRITICAL(&rxMux);
+    lineToProcess[length] = '\0';
 
-    String lineToProcess = pendingLine;
-    havePendingLine = false;
-
-    return BleProtocol::parseIncomingLine(lineToProcess, cmdOut, eventOut, rawDocOut);
+    const bool parsed = BleProtocol::parseIncomingLine(lineToProcess, cmdOut, eventOut, rawDocOut);
+    if (parsed)
+    {
+        cmdOut.receivedAtMs = receivedAtMs;
+        cmdOut.hasReceivedAt = true;
+        eventOut.receivedAtMs = receivedAtMs;
+        eventOut.hasReceivedAt = true;
+    }
+    return parsed;
 }
 
 void BleManager::sendTx(const String &data)

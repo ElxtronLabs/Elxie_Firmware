@@ -93,10 +93,17 @@ void LocalMenu::update(bool batteryLow, bool remoteConnected, bool appConnected,
         faceOwned = false; // the block engine owns the face (and gives it back when it leaves)
         return;
     }
+    if (appConnected && (menuVisible || currentScreen != MenuScreen::MAIN_MENU))
+    {
+        menuVisible = false;
+        navLatched = false;
+        lastBtn2ClickMs = 0;
+        reset();
+    }
     if (mode == TopLevelState::RC || mode == TopLevelState::GAME)
     {
         setFaceOwner(false); // the game code draws its own screens
-        if (mode == TopLevelState::RC && currentScreen == MenuScreen::FREE_RIDE_ACTIVE && remoteConnected)
+        if (mode == TopLevelState::RC && currentScreen == MenuScreen::FREE_RIDE_ACTIVE && remoteConnected && !appConnected)
             drawFreeRideScreen(batteryLow);
         return;
     }

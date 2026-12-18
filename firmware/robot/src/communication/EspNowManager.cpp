@@ -134,6 +134,7 @@ void EspNowManager::onDataRecv(const uint8_t *mac_addr, const uint8_t *data, int
         portENTER_CRITICAL(&mgr.dataMux);
         memcpy(&mgr.latestLegacyCmd, data, sizeof(LegacyRemoteCommandPacket));
         mgr.lastRxMs = millis();
+        mgr.latestLegacyCmdReceivedAtMs = mgr.lastRxMs;
         mgr.haveNewCmd = true;
         portEXIT_CRITICAL(&mgr.dataMux);
     }
@@ -352,13 +353,15 @@ bool EspNowManager::isConnected() const
     return (millis() - lastRxMs) < 500;
 }
 
-bool EspNowManager::getLatestLegacyCommand(LegacyRemoteCommandPacket &packetOut)
+bool EspNowManager::getLatestLegacyCommand(LegacyRemoteCommandPacket &packetOut, uint32_t *receivedAtMsOut)
 {
     if (!haveNewCmd)
         return false;
 
     portENTER_CRITICAL(&dataMux);
     packetOut = latestLegacyCmd;
+    if (receivedAtMsOut)
+        *receivedAtMsOut = latestLegacyCmdReceivedAtMs;
     haveNewCmd = false;
     portEXIT_CRITICAL(&dataMux);
 
@@ -380,10 +383,13 @@ bool EspNowManager::peekLegacyCommand(LegacyRemoteCommandPacket &packetOut)
 bool EspNowManager::getLatestInputEvent(InputEvent &eventOut)
 {
     LegacyRemoteCommandPacket packet;
-    if (!getLatestLegacyCommand(packet))
+    uint32_t receivedAtMs = 0;
+    if (!getLatestLegacyCommand(packet, &receivedAtMs))
         return false;
 
     eventOut = EspNowProtocol::normalizeLegacyInput(packet);
+    eventOut.receivedAtMs = receivedAtMs;
+    eventOut.hasReceivedAt = true;
     return true;
 }
 

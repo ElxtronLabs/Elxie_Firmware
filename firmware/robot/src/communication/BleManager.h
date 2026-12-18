@@ -42,9 +42,15 @@ private:
     bool deviceConnected = false;
     bool clientReady = false;
 
-    String rxLineBuffer;
-    String pendingLine;
-    volatile bool havePendingLine = false;
+    static constexpr size_t kMaxRxLine = 512;
+    portMUX_TYPE rxMux = portMUX_INITIALIZER_UNLOCKED;
+    char rxLineBuffer[kMaxRxLine + 1] = {};
+    char pendingLine[kMaxRxLine + 1] = {};
+    size_t rxLineLength = 0;
+    size_t pendingLineLength = 0;
+    bool discardRxLine = false;
+    uint32_t rxLineStartedAtMs = 0;
+    uint32_t pendingLineReceivedAtMs = 0;
 };
 
 #endif // BLE_MANAGER_H

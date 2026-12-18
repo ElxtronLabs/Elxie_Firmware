@@ -25,7 +25,7 @@ public:
     bool isConnected() const;
     uint32_t getLastRxMs() const { return lastRxMs; }
 
-    bool getLatestLegacyCommand(LegacyRemoteCommandPacket &packetOut);
+    bool getLatestLegacyCommand(LegacyRemoteCommandPacket &packetOut, uint32_t *receivedAtMsOut = nullptr);
     bool getLatestInputEvent(InputEvent &eventOut);
 
     // ---- Remote pairing (Stage 5). The paired remote's MAC is kept in flash (NVS);
@@ -64,6 +64,7 @@ private:
     volatile bool haveNewCmd = false;
 
     LegacyRemoteCommandPacket latestLegacyCmd = {0, 0, 0, 0, 0};
+    uint32_t latestLegacyCmdReceivedAtMs = 0;
     portMUX_TYPE dataMux = portMUX_INITIALIZER_UNLOCKED;
 
     uint8_t defaultMac[6] = {0};
