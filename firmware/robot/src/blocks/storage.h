@@ -1,4 +1,4 @@
-// Persistent storage (LittleFS): program slots, settings, IR calibration.
+// Persistent storage (FFat): program slots, settings, IR calibration.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

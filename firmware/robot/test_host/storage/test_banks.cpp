@@ -1,0 +1,124 @@
+#include "storage/ProfileBankFiles.h"
+
+#include <assert.h>
+#include <string.h>
+#include <vector>
+
+using namespace profile_storage;
+
+class FaultFiles final : public BankFiles {
+public:
+    std::vector<uint8_t> bytes[2];
+    unsigned failWrite = 0;
+    unsigned failRead = 0;
+    bool tear = false;
+    bool writeBeforeFailure = false;
+    unsigned writes = 0;
+    unsigned reads = 0;
+
+    BankRead read(unsigned bank, uint8_t* out, size_t capacity, size_t& length) override {
+        if (++reads == failRead) return BankRead::Error;
+        length = bytes[bank].size();
+        if (!length) return BankRead::Missing;
+        if (capacity < length) return BankRead::Error;
+        memcpy(out, bytes[bank].data(), length);
+        return BankRead::Present;
+    }
+
+    bool write(unsigned bank, size_t offset, const uint8_t* data, size_t length) override {
+        const bool fail = ++writes == failWrite;
+        if (fail && !writeBeforeFailure && !tear) return false;
+        if (fail && tear) length /= 2;
+        if (bytes[bank].size() < offset + length) bytes[bank].resize(offset + length);
+        memcpy(bytes[bank].data() + offset, data, length);
+        return !fail;
+    }
+};
+
+int main(int argc, char** argv) {
+    assert(argc == 2);
+    profiles::ProfileDirectory directory;
+    assert(directory.restore({100, 1}));
+    assert(directory.link(11, 12, "Maya") && directory.link(22, 13, "Arun"));
+    assert(directory.selectCard(12));
+    auto old = directory.snapshot();
+    auto next = old;
+    next.activeId = 22;
+    next.children[0].progress.bestStars[0] = 2;
+    next.children[1].progress.bestStars[1] = 3;
+    next.children[1].evidence[1] = 0x12345678;
+    next.children[1].petScore = 72;
+    next.children[1].programIds[7] = 42;
+    next.syncRevision = 2;
+
+    FaultFiles clean;
+    ProfileBanks initial(clean);
+    assert(initial.initialize(old));
+    assert(initial.save(old));  // exercise overwriting a previously committed inactive bank
+    assert(!initial.initialize(next));
+
+    for (unsigned stage = 1; stage <= 3; ++stage) {
+        FaultFiles files = clean;
+        ProfileBanks store(files);
+        profiles::ProfileState out;
+        assert(store.load(out) == LoadResult::Ready);
+        files.failWrite = files.writes + stage;
+        files.tear = stage == 2;
+        assert(!store.save(next));
+        assert(!store.save(next));  // reload required after an uncertain write
+        ProfileBanks reopened(files);
+        assert(reopened.load(out) == LoadResult::Ready && out.activeId == 11);
+    }
+
+    for (unsigned verification = 1; verification <= 2; ++verification) {
+        FaultFiles files = clean;
+        ProfileBanks store(files);
+        profiles::ProfileState out;
+        assert(store.load(out) == LoadResult::Ready);
+        files.failRead = files.reads + verification;
+        assert(!store.save(next));
+        ProfileBanks reopened(files);
+        assert(reopened.load(out) == LoadResult::Ready);
+        assert(out.activeId == (verification == 1 ? 11 : 22));
+    }
+
+    FaultFiles uncertain = clean;
+    ProfileBanks saving(uncertain);
+    profiles::ProfileState out;
+    assert(saving.load(out) == LoadResult::Ready);
+    uncertain.failWrite = uncertain.writes + 3;
+    uncertain.writeBeforeFailure = true;
+    assert(!saving.save(next));
+    ProfileBanks reopened(uncertain);
+    assert(reopened.load(out) == LoadResult::Ready && out.activeId == 22);
+
+    auto corrupt = uncertain;
+    corrupt.bytes[0][10] ^= 1;
+    ProfileBanks corrupted(corrupt);
+    assert(corrupted.load(out) == LoadResult::RecoveryRequired);
+    assert(!corrupted.initialize(old));
+    auto missing = uncertain;
+    missing.bytes[0].clear();
+    ProfileBanks missingBank(missing);
+    assert(missingBank.load(out) == LoadResult::RecoveryRequired);
+
+    ProfileBankFiles disk(argv[1]);
+    ProfileBanks store(disk);
+    assert(store.load(out) == LoadResult::Empty);
+    assert(store.initialize(old) && store.save(next));
+    ProfileBanks afterRestart(disk);
+    assert(afterRestart.load(out) == LoadResult::Ready && out.activeId == 22);
+    assert(strcmp(out.children[0].displayName, "Maya") == 0);
+    assert(strcmp(out.children[1].displayName, "Arun") == 0);
+    assert(out.children[0].progress.bestStars[0] == 2);
+    assert(out.children[1].progress.bestStars[1] == 3);
+    assert(out.children[1].evidence[1] == 0x12345678);
+    assert(out.children[1].petScore == 72 && out.children[1].programIds[7] == 42);
+    assert(out.syncRevision == 2);
+
+    missions::AttemptId first;
+    assert(afterRestart.reserveAttempts(100, out, first) && first == 1 && out.reservedThrough == 100);
+    ProfileBanks nextBoot(disk);
+    assert(nextBoot.reserveAttempts(100, out, first) && first == 101 && out.reservedThrough == 200);
+    assert(!nextBoot.reserveAttempts(UINT64_MAX, out, first) && !first);
+}

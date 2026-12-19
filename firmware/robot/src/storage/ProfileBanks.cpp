@@ -1,0 +1,200 @@
+#include "ProfileBanks.h"
+
+#include <string.h>
+
+namespace profile_storage {
+namespace {
+
+constexpr uint8_t kStaged = 0x5a;
+constexpr uint8_t kCommitted = 0xa5;
+constexpr uint32_t kMagic = 0x50584c45;  // ELXP in little endian
+constexpr uint16_t kVersion = 1;
+constexpr size_t kChildBytes = 8 + 1 + sizeof(profiles::Child::displayName) + 8 +
+    missions::kMissionCount * 5 + 1 + 4 + profiles::kProgramSlots * 8;
+constexpr size_t kBodyBytes = 5 * 8 + profiles::kChildSlots * kChildBytes;
+constexpr size_t kRecordBytes = 1 + 4 + 2 + 2 + 8 + kBodyBytes + 4;
+
+template<typename T>
+void put(uint8_t*& cursor, T value) {
+    for (size_t i = 0; i < sizeof(T); ++i) {
+        *cursor++ = static_cast<uint8_t>(value);
+        value >>= 8;
+    }
+}
+
+template<typename T>
+void get(const uint8_t*& cursor, T& value) {
+    uint64_t decoded = 0;
+    for (size_t i = 0; i < sizeof(T); ++i)
+        decoded |= uint64_t{*cursor++} << (8 * i);
+    value = static_cast<T>(decoded);
+}
+
+uint32_t checksum(const uint8_t* bytes, size_t size) {
+    uint32_t crc = UINT32_MAX;
+    for (size_t i = 0; i < size; ++i) {
+        crc ^= bytes[i];
+        for (unsigned bit = 0; bit < 8; ++bit)
+            crc = (crc >> 1) ^ ((crc & 1) ? 0xedb88320u : 0);
+    }
+    return ~crc;
+}
+
+void encode(uint8_t* bytes, uint64_t sequence, const profiles::ProfileState& state) {
+    auto* cursor = bytes;
+    put(cursor, kStaged);
+    put(cursor, kMagic);
+    put(cursor, kVersion);
+    put(cursor, static_cast<uint16_t>(kBodyBytes));
+    put(cursor, sequence);
+    put(cursor, state.robotId);
+    put(cursor, state.generation);
+    put(cursor, state.activeId);
+    put(cursor, state.reservedThrough);
+    put(cursor, state.syncRevision);
+    for (const auto& child : state.children) {
+        put(cursor, child.id);
+        put(cursor, child.card);
+        for (auto c : child.displayName) put(cursor, static_cast<uint8_t>(c));
+        put(cursor, child.progress.revision);
+        for (auto stars : child.progress.bestStars) put(cursor, stars);
+        for (auto evidence : child.evidence) put(cursor, evidence);
+        put(cursor, child.petScore);
+        put(cursor, child.rewards);
+        for (auto id : child.programIds) put(cursor, id);
+    }
+    put(cursor, checksum(bytes + 1, kRecordBytes - 5));
+}
+
+bool decode(const uint8_t* bytes, uint64_t& sequence, profiles::ProfileState& state) {
+    const auto* crcCursor = bytes + kRecordBytes - 4;
+    uint32_t crc;
+    get(crcCursor, crc);
+    if (checksum(bytes + 1, kRecordBytes - 5) != crc) return false;
+    const auto* cursor = bytes + 1;
+    uint32_t magic;
+    uint16_t version, length;
+    get(cursor, magic);
+    get(cursor, version);
+    get(cursor, length);
+    get(cursor, sequence);
+    if (magic != kMagic || version != kVersion || length != kBodyBytes || !sequence)
+        return false;
+    get(cursor, state.robotId);
+    get(cursor, state.generation);
+    get(cursor, state.activeId);
+    get(cursor, state.reservedThrough);
+    get(cursor, state.syncRevision);
+    for (auto& child : state.children) {
+        get(cursor, child.id);
+        get(cursor, child.card);
+        memcpy(child.displayName, cursor, sizeof child.displayName);
+        cursor += sizeof child.displayName;
+        get(cursor, child.progress.revision);
+        for (auto& stars : child.progress.bestStars) get(cursor, stars);
+        for (auto& evidence : child.evidence) get(cursor, evidence);
+        get(cursor, child.petScore);
+        get(cursor, child.rewards);
+        for (auto& id : child.programIds) get(cursor, id);
+    }
+    return state.valid();
+}
+
+}  // namespace
+
+LoadResult ProfileBanks::load(profiles::ProfileState& out) {
+    status_ = LoadResult::RecoveryRequired;
+    sequence_ = 0;
+    profiles::ProfileState latest;
+    bool staged = false;
+    unsigned present = 0;
+    for (unsigned bank = 0; bank < 2; ++bank) {
+        uint8_t bytes[kRecordBytes]{};
+        size_t length = 0;
+        const auto result = files_.read(bank, bytes, sizeof bytes, length);
+        if (result == BankRead::Missing) continue;
+        if (result == BankRead::Error || length == 0) return status_;
+        ++present;
+        if (bytes[0] == kStaged) {
+            staged = true;
+            continue;
+        }
+        uint64_t sequence;
+        profiles::ProfileState candidate;
+        if (bytes[0] != kCommitted || length != sizeof bytes ||
+            !decode(bytes, sequence, candidate) || sequence == sequence_) return status_;
+        if (sequence_ && ((sequence > sequence_ ? sequence - sequence_ : sequence_ - sequence) != 1 ||
+                          latest.robotId != candidate.robotId ||
+                          latest.generation != candidate.generation ||
+                          (sequence > sequence_ && candidate.reservedThrough < latest.reservedThrough) ||
+                          (sequence < sequence_ && candidate.reservedThrough > latest.reservedThrough)))
+            return status_;
+        if (sequence > sequence_) {
+            sequence_ = sequence;
+            activeBank_ = bank;
+            latest = candidate;
+        }
+    }
+    if (!sequence_) return status_ = staged ? LoadResult::RecoveryRequired : LoadResult::Empty;
+    if (present != 2) return status_;
+    out = latest;
+    robotId_ = out.robotId;
+    generation_ = out.generation;
+    reservedThrough_ = out.reservedThrough;
+    return status_ = LoadResult::Ready;
+}
+
+bool ProfileBanks::writeBank(unsigned bank, uint64_t seq, const profiles::ProfileState& state) {
+    status_ = LoadResult::RecoveryRequired;
+    uint8_t expected[kRecordBytes];
+    uint8_t actual[kRecordBytes];
+    size_t length = 0;
+    encode(expected, seq, state);
+    if (!files_.write(bank, 0, expected, 1) ||
+        !files_.write(bank, 1, expected + 1, sizeof expected - 1) ||
+        files_.read(bank, actual, sizeof actual, length) != BankRead::Present ||
+        length != sizeof actual || memcmp(expected, actual, sizeof actual) != 0) return false;
+    expected[0] = kCommitted;
+    if (!files_.write(bank, 0, expected, 1) ||
+        files_.read(bank, actual, sizeof actual, length) != BankRead::Present ||
+        length != sizeof actual || memcmp(expected, actual, sizeof actual) != 0) return false;
+    activeBank_ = bank;
+    sequence_ = seq;
+    robotId_ = state.robotId;
+    generation_ = state.generation;
+    reservedThrough_ = state.reservedThrough;
+    status_ = LoadResult::Ready;
+    return true;
+}
+
+bool ProfileBanks::initialize(const profiles::ProfileState& state) {
+    if (!state.valid()) return false;
+    profiles::ProfileState existing;
+    // Leave a second file in place so a missing bank cannot silently roll back
+    // a previously committed range or profile selection.
+    return load(existing) == LoadResult::Empty &&
+           files_.write(1, 0, &kStaged, 1) && writeBank(0, 1, state);
+}
+
+bool ProfileBanks::save(const profiles::ProfileState& state) {
+    return status_ == LoadResult::Ready && sequence_ != UINT64_MAX && state.valid() &&
+           state.robotId == robotId_ && state.generation == generation_ &&
+           state.reservedThrough >= reservedThrough_ &&
+           writeBank(1 - activeBank_, sequence_ + 1, state);
+}
+
+bool ProfileBanks::reserveAttempts(uint64_t count, profiles::ProfileState& state,
+                                   missions::AttemptId& first) {
+    first = 0;
+    profiles::ProfileState next;
+    if (!count || load(next) != LoadResult::Ready || count > UINT64_MAX - next.reservedThrough)
+        return false;
+    const auto start = next.reservedThrough + 1;
+    next.reservedThrough += count;
+    if (!save(next)) return false;
+    state = next;
+    first = start;
+    return true;
+}
+
+}  // namespace profile_storage

@@ -4,7 +4,10 @@
 #include <string.h>
 #include <sys/stat.h>
 
-#include <FFat.h>
+#include <errno.h>
+#include <unistd.h>
+
+#include "../storage/FlashVolume.h"
 
 #include "platform.h"
 #include "vm/opcodes_gen.h"
@@ -22,37 +25,48 @@ static bool exists(const char* full) {
   return stat(full, &st) == 0;
 }
 
+// A reset between the two renames leaves the previous file under .bak.
+static FILE* openSaved(const char* full) {
+  FILE* file = fopen(full, "rb");
+  if (file || errno != ENOENT) return file;
+  char backup[72];
+  snprintf(backup, sizeof backup, "%s.bak", full);
+  return fopen(backup, "rb");
+}
+
 bool begin() {
-  // First boot: the partition is blank, so format it (takes a few seconds once).
-  if (!FFat.begin(true, BASE)) {
-    BLK_LOG(TAG, "FFat mount failed");
+  if (!flash_storage::mount()) {
+    BLK_LOG(TAG, "FFat mount failed. Check provisioning or recover the volume.");
     return false;
   }
-  mkdir("/ffat/blocks", 0775);  // keeps block files apart from anything the games store
-  return true;
+  if (mkdir("/ffat/blocks", 0775) == 0) return true;
+  struct stat directory;
+  return errno == EEXIST && stat("/ffat/blocks", &directory) == 0 && S_ISDIR(directory.st_mode);
 }
 
 bool saveBlob(const char* path, const void* data, size_t len) {
-  // Write to a temp file then rename, so a power cut never leaves half a file.
-  char full[64], tmp[72];
+  char full[64], tmp[72], backup[72];
   fullPath(path, full, sizeof full);
   snprintf(tmp, sizeof tmp, "%s.tmp", full);
-  FILE* f = fopen(tmp, "wb");
-  if (!f) return false;
-  size_t w = fwrite(data, 1, len, f);
-  fclose(f);
-  if (w != len) {
-    remove(tmp);
-    return false;
+  snprintf(backup, sizeof backup, "%s.bak", full);
+  FILE* file = fopen(tmp, "wb");
+  if (!file) return false;
+  bool ready = fwrite(data, 1, len, file) == len &&
+               fflush(file) == 0 && fsync(fileno(file)) == 0;
+  if (fclose(file) != 0) ready = false;
+  if (ready && exists(full)) {
+    // FAT may reject rename onto an existing destination.
+    ready = (remove(backup) == 0 || errno == ENOENT) && rename(full, backup) == 0;
   }
-  if (exists(full)) remove(full);
-  return rename(tmp, full) == 0;
+  if (ready && rename(tmp, full) == 0) return true;
+  remove(tmp);
+  return false;
 }
 
 bool loadBlob(const char* path, void* data, size_t len) {
   char full[64];
   fullPath(path, full, sizeof full);
-  FILE* f = fopen(full, "rb");
+  FILE* f = openSaved(full);
   if (!f) return false;
   fseek(f, 0, SEEK_END);
   long size = ftell(f);
@@ -73,7 +87,7 @@ size_t loadSlot(uint8_t slot, uint8_t* buf, size_t cap) {
   if (slot >= elx::LIMIT_NUM_SLOTS) return 0;
   char p[64];
   slotPath(slot, p, sizeof p);
-  FILE* f = fopen(p, "rb");
+  FILE* f = openSaved(p);
   if (!f) return 0;
   size_t n = fread(buf, 1, cap, f);
   bool more = fgetc(f) != EOF;  // file larger than the buffer: reject
@@ -82,21 +96,29 @@ size_t loadSlot(uint8_t slot, uint8_t* buf, size_t cap) {
 }
 
 bool deleteSlot(uint8_t slot) {
-  char p[64];
+  if (slot >= elx::LIMIT_NUM_SLOTS) return false;
+  char p[64], backup[72];
   slotPath(slot, p, sizeof p);
-  return exists(p) && remove(p) == 0;
+  snprintf(backup, sizeof backup, "%s.bak", p);
+  const bool hadBackup = remove(backup) == 0;
+  if (!hadBackup && errno != ENOENT) return false;
+  return remove(p) == 0 || (errno == ENOENT && hadBackup);
 }
 
 SlotInfo slotInfo(uint8_t slot) {
   SlotInfo info{};
+  if (slot >= elx::LIMIT_NUM_SLOTS) return info;
   char p[64];
   slotPath(slot, p, sizeof p);
+  FILE* f = openSaved(p);
+  if (!f) return info;
   struct stat st;
-  if (stat(p, &st) != 0) return info;
+  if (fstat(fileno(f), &st) != 0) {
+    fclose(f);
+    return info;
+  }
   info.used = true;
   info.size = (uint16_t)st.st_size;
-  FILE* f = fopen(p, "rb");
-  if (!f) return info;
   uint8_t hdr[28];
   if (fread(hdr, 1, sizeof hdr, f) == sizeof hdr) {
     memcpy(info.name, hdr + 12, 16);
