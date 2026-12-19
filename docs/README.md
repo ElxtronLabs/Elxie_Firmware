@@ -4,6 +4,7 @@
 |---|---|---|
 | `../contracts/` | [Product contract](../contracts/README.md) | **Current** app-robot contract (Free Ride) with fixtures; replaces the legacy JSON contract below as P2 lands |
 | `hardware/` | [PINOUT.md](hardware/PINOUT.md) | Every robot and remote pin, I2C addresses, IR multiplexer channels, power, free pins, wiring cautions |
+| `firmware/` | [Game modes and two profiles](firmware/GAME_MODES_AND_PROFILES.md) | Parallel development, internal flash, card linking and integration tests |
 | `firmware/` | [TESTBENCH_README.md](firmware/TESTBENCH_README.md) | Hardware testbenches, factory station, pairing, compass and tilt calibration |
 | `app/` | [Communication_JSON_Contract.md](app/Communication_JSON_Contract.md) | Legacy Bluetooth JSON messages; being replaced by `contracts/` (see its header for what is already removed) |
 | | [APP_BATTERY_DISPLAY.md](app/APP_BATTERY_DISPLAY.md) | How the app shows robot and remote battery |
