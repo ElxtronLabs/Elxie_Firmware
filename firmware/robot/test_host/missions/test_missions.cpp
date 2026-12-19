@@ -86,9 +86,11 @@ struct Sim
     std::vector<Ms> logT;
     bool stopSeen = false;
     Sim(int child = 0) { prof.active_ = child; run.begin(&prof, &store); }
+    int16_t dist = -1; bool bump = false;   // the front sensor and the IMU, for Mission 1.3
     void tick(int16_t l, int16_t r, int16_t yaw = 0, bool yawOk = false)
     {
         Observation o; o.leftOut = l; o.rightOut = r; o.yawValid = yawOk; o.yawRateDps = yaw;
+        o.distanceCm = dist; o.bump = bump;
         now += 20;
         last = run.step(now, o);
         for (uint8_t i = 0; i < last.feedbackCount; i++) { log.push_back(last.feedback[i]); logT.push_back(now); }
@@ -322,7 +324,7 @@ static void begin_rules()
     Sim t;
     CHECK(t.run.startAttempt(MissionId::NONE, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
     CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::LOCKED);    // adventure 2 is closed
-    CHECK(t.run.startAttempt(MissionId::M1_3, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION); // open, not written yet
+    CHECK(t.run.startAttempt(MissionId::M1_4, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION); // open, not written yet
     t.store.kids[101].best[3] = 1;                                                              // 1.4 checkride passed
     CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
     // the other child's progress does not unlock anything for this one
@@ -512,6 +514,181 @@ static void go_and_stop()
     }
 }
 
+
+// ---- Mission 1.3 Park in the Garage
+static void park_in(Sim &s, int ms, int16_t from, int16_t to, int16_t out = 120)
+{   // drive forward while the wall reading falls from -> to
+    const int n = ms / 20;
+    for (int i = 0; i < n; i++) { s.dist = (int16_t)(from + (to - from) * i / (n ? n : 1)); s.tick(out, out); }
+}
+static void park_stop(Sim &s, int16_t at, int ms) { s.dist = at; s.hold(ms, 0, 0); }
+static void park_leave(Sim &s, int16_t from = 10, int16_t to = 40)
+{   // reverse out of the garage
+    const int n = 40;
+    for (int i = 0; i < n; i++) { s.dist = (int16_t)(from + (to - from) * i / n); s.tick(-120, -120); }
+    s.dist = to; s.hold(600, 0, 0);
+}
+static void parking()
+{
+    {   // a gentle park: one star, only after the bonus window closes; nothing before the commit
+        Sim s; s.intro(MissionId::M1_3);
+        CHECK(s.last.obstacleStopCm == Mission13Park().obstacleStopCm() && s.last.obstacleStopCm == cfg::PARK_STOP_CM);
+        park_in(s, 1500, 40, 10);
+        park_stop(s, 10, 500);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 0);          // not held long enough yet
+        park_stop(s, 10, 300);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 1 && s.run.phase() == Phase::RUNNING && s.store.commits == 0);
+        for (auto &f : s.log) if (f.kind == FeedbackKind::PARK_OK) CHECK(f.arg == 1);
+        s.hold(14000, 0, 0);                                  // waiting to see whether the child goes again
+        CHECK(s.run.phase() == Phase::RUNNING && s.store.commits == 0);
+        s.hold(1500, 0, 0);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 1 && s.store.kids[101].best[2] == 1);
+        CHECK(s.store.kids[101].evidence[2] == Mission13Park::EVIDENCE_BASE && s.store.awards(101, MissionId::M1_3) == 1);
+        CHECK(s.count(FeedbackKind::CELEBRATE) == 1);
+    }
+    {   // park twice: three stars, and the second park needs a real drive out and back in
+        Sim s; s.store.pendingCalls = 10; s.intro(MissionId::M1_3);
+        park_in(s, 1500, 40, 10); park_stop(s, 10, 900);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 1);
+        park_stop(s, 10, 3000);                               // staying put is not a second park
+        CHECK(s.count(FeedbackKind::PARK_OK) == 1);
+        s.dist = 10; s.bump = true; s.hold(1000, 120, 120);   // pushing on after parking: the park stands, no scolding
+        s.bump = false; s.hold(500, 0, 0);
+        CHECK(s.count(FeedbackKind::PARK_BUMP) == 0);
+        park_leave(s);
+        CHECK(s.run.phase() == Phase::RUNNING);
+        park_in(s, 1500, 40, 9); park_stop(s, 9, 900);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 2);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
+        CHECK(s.store.kids[101].evidence[2] == (Mission13Park::EVIDENCE_BASE | Mission13Park::EVIDENCE_TWICE));
+        CHECK(s.store.awards(101, MissionId::M1_3) == 1);
+    }
+    {   // leaving but never parking again: one star when the second window closes
+        Sim s; s.intro(MissionId::M1_3);
+        park_in(s, 1500, 40, 10); park_stop(s, 10, 900);
+        park_leave(s);
+        s.dist = 40; s.hold(44000, 0, 0);
+        CHECK(s.run.phase() == Phase::RUNNING);
+        s.hold(1500, 0, 0);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 1);
+    }
+    {   // a bump spoils the park; backing out and parking gently is fine; no game over
+        Sim s; s.intro(MissionId::M1_3);
+        park_in(s, 1000, 40, 12);
+        s.dist = 8; s.bump = true; s.tick(120, 120); s.bump = false;
+        CHECK(s.count(FeedbackKind::PARK_BUMP) == 1);
+        park_stop(s, 8, 3000);                                // stopped in the zone, but it bumped
+        CHECK(s.count(FeedbackKind::PARK_OK) == 0 && s.run.phase() == Phase::RUNNING);
+        park_leave(s, 8, 40);
+        park_in(s, 1500, 40, 10); park_stop(s, 10, 900);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 1 && s.count(FeedbackKind::PARK_BUMP) == 1);
+    }
+    {   // the start-up jolt, a stop jolt and a bump with no wall near are not bumps
+        Sim s; s.intro(MissionId::M1_3);
+        s.dist = 15; s.bump = true; s.tick(120, 120); s.tick(120, 120);   // just started driving, wall near
+        s.bump = false; s.hold(1000, 120, 120);
+        s.bump = true; s.dist = 60; s.tick(120, 120); s.bump = false;      // far from any wall
+        s.dist = 10; s.bump = true; s.tick(0, 0); s.bump = false;          // the jolt of stopping
+        CHECK(s.count(FeedbackKind::PARK_BUMP) == 0);
+    }
+    {   // being stopped near a wall without having driven in is not a park
+        Sim s; s.intro(MissionId::M1_3);
+        park_stop(s, 10, 5000);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 0);
+        park_in(s, 200, 10, 10);                               // a tap forward, not a drive
+        park_stop(s, 10, 2000);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 0);
+    }
+    {   // zone edges: too far and too close are not parked
+        Sim s; s.intro(MissionId::M1_3);
+        park_in(s, 1000, 40, 20); park_stop(s, 20, 3000);      // too far
+        CHECK(s.count(FeedbackKind::PARK_OK) == 0);
+        park_in(s, 600, 20, 14); park_stop(s, 14, 900);        // far edge: in
+        CHECK(s.count(FeedbackKind::PARK_OK) == 1);
+        Sim t; t.intro(MissionId::M1_3);
+        park_in(t, 1000, 40, 5); park_stop(t, 6, 1000);        // too close
+        CHECK(t.count(FeedbackKind::PARK_OK) == 0);
+        park_stop(t, 6, 1000);
+        CHECK(t.count(FeedbackKind::HINT_NUDGE) == 1);         // kindly: back up a little
+        for (auto &f : t.log) if (f.kind == FeedbackKind::HINT_NUDGE) CHECK(f.arg == Mission13Park::HINT_BACK_UP);
+        park_stop(t, 6, 3000);
+        CHECK(t.count(FeedbackKind::HINT_NUDGE) == 1);         // only once
+        park_leave(t, 6, 10);                                  // backs up a little: now in the zone
+        park_stop(t, 10, 900);
+        CHECK(t.count(FeedbackKind::PARK_OK) == 1);
+    }
+    {   // sensor trouble: short dropouts are tolerated, a long one restarts the hold, stale readings never park
+        Sim s; s.intro(MissionId::M1_3);
+        park_in(s, 1500, 40, 10);
+        s.dist = 10; s.hold(300, 0, 0);
+        s.dist = -1; s.hold(200, 0, 0);
+        s.dist = 10; s.hold(300, 0, 0);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 1);
+        Sim t; t.intro(MissionId::M1_3);
+        park_in(t, 1500, 40, 10);
+        t.dist = 10; t.hold(300, 0, 0);
+        t.dist = -1; t.hold(600, 0, 0);
+        CHECK(t.count(FeedbackKind::PARK_OK) == 0);
+        Sim w; w.intro(MissionId::M1_3);                       // after a long dropout the hold starts again
+        park_in(w, 1500, 40, 10);
+        w.dist = 10; w.hold(300, 0, 0);
+        w.dist = -1; w.hold(600, 0, 0);
+        w.dist = 10; w.hold(200, 0, 0);
+        CHECK(w.count(FeedbackKind::PARK_OK) == 0);
+        w.hold(500, 0, 0);
+        CHECK(w.count(FeedbackKind::PARK_OK) == 1);
+        Sim u; u.intro(MissionId::M1_3);
+        park_in(u, 1500, 40, 10);
+        u.dist = -1; u.hold(5000, 0, 0);                       // no echo at all: never a park
+        CHECK(u.count(FeedbackKind::PARK_OK) == 0);
+    }
+    {   // moving again during the hold restarts it
+        Sim s; s.intro(MissionId::M1_3);
+        park_in(s, 1500, 40, 10);
+        park_stop(s, 10, 400);
+        park_in(s, 100, 10, 9);
+        park_stop(s, 9, 400);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 0);
+        park_stop(s, 9, 300);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 1);
+    }
+    {   // help: nudge at 20 s, example at 40 s, never the answer; progress restarts the ladder
+        Sim s; s.intro(MissionId::M1_3);
+        s.dist = 50; s.hold(19000, 0, 0);
+        CHECK(s.count(FeedbackKind::HINT_NUDGE) == 0);
+        s.hold(2000, 0, 0);
+        CHECK(s.count(FeedbackKind::HINT_NUDGE) == 1 && s.count(FeedbackKind::HINT_EXAMPLE) == 0);
+        s.hold(20000, 0, 0);
+        CHECK(s.count(FeedbackKind::HINT_EXAMPLE) == 1 && s.run.phase() == Phase::RUNNING);
+        park_in(s, 500, 50, 40);                               // the child tries: restart
+        s.dist = 40; s.hold(21000, 0, 0);
+        CHECK(s.count(FeedbackKind::HINT_NUDGE) == 2);
+    }
+    {   // cancel and child switch leave nothing, even after a clean park
+        Sim s; s.intro(MissionId::M1_3);
+        park_in(s, 1500, 40, 10); park_stop(s, 10, 900);
+        CHECK(s.count(FeedbackKind::PARK_OK) == 1);
+        const StepResult r = s.run.cancel(s.now);
+        CHECK(r.phase == Phase::CANCELLED && r.stopMotion && r.obstacleStopCm == 0);
+        s.hold(20000, 0, 0);
+        CHECK(s.store.commits == 0);
+        Sim t; t.intro(MissionId::M1_3);
+        park_in(t, 1500, 40, 10); park_stop(t, 10, 900);
+        t.prof.active_ = 1; t.tick(0, 0);
+        CHECK(t.run.phase() == Phase::CANCELLED && t.store.commits == 0);
+    }
+    {   // unlocked as part of Adventure 1; the closer collision stop is only asked for while running
+        Sim s;
+        CHECK(s.run.startAttempt(MissionId::M1_3, s.now) == MissionRunner::BeginResult::OK);
+        s.tick(0, 0);
+        CHECK(s.last.obstacleStopCm == 0);                     // introduction: Free Ride values
+        s.hold(1200, 0, 0);
+        CHECK(s.last.obstacleStopCm == cfg::PARK_STOP_CM && s.last.obstacleClearCm == cfg::PARK_CLEAR_CM);
+        Sim t; t.intro(MissionId::M1_1);
+        CHECK(t.last.obstacleStopCm == 0);                     // other missions keep the Free Ride stop
+    }
+}
+
 static void sim_profiles_behave()
 {
     // the development store used on the robot behaves like the real one must
@@ -559,6 +736,7 @@ int main()
     progression_rules();
     drive_gating();
     go_and_stop();
+    parking();
     sim_profiles_behave();
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
     printf("mission engine tests passed\n");

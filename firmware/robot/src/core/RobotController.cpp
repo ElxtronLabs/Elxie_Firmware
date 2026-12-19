@@ -117,12 +117,14 @@ void RobotController::missionUpdate(const SensorSnapshot &sensors)
     obs.yawValid = pMotors && pMotors->yawRate(dps);
     obs.yawRateDps = obs.yawValid ? (int16_t)lroundf(constrain(dps, -2000.0f, 2000.0f)) : 0;
     obs.touch = sensors.touchActive;
+    obs.distanceCm = sensors.frontDistanceCm > 0 ? (int16_t)min(sensors.frontDistanceCm, 32767) : (int16_t)-1;
+    obs.bump = sensors.suddenMotion;
 
     const mission::StepResult r = pMissions->update(obs);
     if (r.stopMotion)
         stopMotion();
     if (r.manualDriveAllowed)
-        rcObstacleUpdate(sensors);
+        rcObstacleUpdate(sensors, r.obstacleStopCm, r.obstacleClearCm);
     if (pMissions->finished())
         transitionToState(TopLevelState::IDLE); // back to the Games menu
 }
@@ -449,8 +451,13 @@ void RobotController::rcRequest(InputSource source, int16_t left, int16_t right)
     currentState.rightMotorSpeed = gate.rightOut();
 }
 
-void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
+// stopCm / clearCm: 0 = the Free Ride values. A mission may ask for a closer stop (e.g. parking);
+// it then has no automatic back-off. The gate still removes forward driving: nothing bypasses it.
+void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors, uint8_t stopCm, uint8_t clearCm)
 {
+    const int stopAt = stopCm ? stopCm : RC_OBSTACLE_STOP_CM;
+    const int clearAt = stopCm ? (clearCm > stopCm ? clearCm : stopCm + 1) : RC_OBSTACLE_CLEAR_CM;
+    const bool backoff = !stopCm && RC_OBSTACLE_BACKOFF_MS > 0;
     if (rcBackoffUntil && (long)(millis() - rcBackoffUntil) >= 0)
     { // back-off done: stop and wait for the stick to be let go (then forward is still blocked)
         rcBackoffUntil = 0;
@@ -460,8 +467,8 @@ void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
     }
 
     const int d = sensors.frontDistanceCm; // -1 = no echo = nothing in range (clear)
-    const bool close = d > 0 && d <= RC_OBSTACLE_STOP_CM;
-    const bool clear = d <= 0 || d > RC_OBSTACLE_CLEAR_CM;
+    const bool close = d > 0 && d <= stopAt;
+    const bool clear = d <= 0 || d > clearAt;
     rcCloseCount = close ? (uint8_t)min(rcCloseCount + 1, 255) : 0;
     rcClearCount = clear ? (uint8_t)min(rcClearCount + 1, 255) : 0;
 
@@ -485,7 +492,7 @@ void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
         rcNeedRelease = true;
     Serial.printf("[RC] obstacle %s (%d cm)\n", blocked ? "ahead: backing off, forward stopped" : "cleared", d);
     EspNowManager::getInstance().sendFeedback(blocked ? 1 : 0); // remote: short buzz on 1
-    if (blocked && pMotors && RC_OBSTACLE_BACKOFF_MS > 0)
+    if (blocked && pMotors && backoff)
     { // new obstacle: back up a little by itself, once
         gate.drive(MotionSource::SAFETY, -RC_OBSTACLE_BACKOFF_SPEED, -RC_OBSTACLE_BACKOFF_SPEED, millis(), 0);
         currentState.leftMotorSpeed = currentState.rightMotorSpeed = -RC_OBSTACLE_BACKOFF_SPEED;

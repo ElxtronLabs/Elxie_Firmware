@@ -75,14 +75,32 @@ A round is one GO (green light, "GO!") then one STOP (red light, "STOP!"). All o
 | Help | After every second miss in a row ELXIE nudges about what went wrong ("green means drive" / "red means stop") |
 | Timing | GO lasts 3–5 s, STOP 2.5–4 s, 1.5 s of "get ready" before each round; lengths come from a generator seeded by the attempt, so a test repeats exactly |
 
-## Robot side (written; 1.1 verified on the robot by the firmware developer, 1.2 not yet)
+## Mission 1.3 Park in the Garage rules (starting values, none validated)
+
+Judged on the front distance sensor ("Bat Ears", `Observation.distanceCm`, ≤ 0 = no echo), the wheel output the gate accepted, and the IMU bump (`Observation.bump`, from `SensorSnapshot.suddenMotion`).
+
+| Item | Rule |
+|---|---|
+| Clean park | Child drove forward 300 ms (a stop already next to a wall does not count); then wheels at rest 600 ms with the wall reading 7–14 cm on every reading, finished by a fresh reading (a missing echo up to 400 ms is tolerated, never counts as evidence); no bump since the robot was last out of the garage |
+| Out of the garage | Wall reads ≥ 25 cm for 400 ms. Clears a bump and the "drove in" flag, so the next park needs a new drive in |
+| Bump | IMU sudden motion while driving forward for ≥ 300 ms (start-up jolts ignored) and the wall ≤ 20 cm or no echo. Spoils the current park until the robot backs out; kind message, no game over. Ignored after the first park |
+| ★ | One clean park |
+| ★★ | Not defined (open item); never awarded |
+| ★★★ | A second clean park after driving out |
+| Commit timing | After the first park the child has 15 s to start driving out, then 45 s to park again; if either runs out the attempt commits ★. Cancelling before then commits nothing |
+| Help | 20 s without progress: nudge to drive in; 40 s: example (never the answer). Stopped nearer than 7 cm for 1.5 s: "back up a little", once per stop |
+| Collision stop | The mission asks (`StepResult.obstacleStopCm/ClearCm`) for forward to be blocked at 6 cm (clear 9 cm) instead of Free Ride's 15/20, with no automatic back-off, only while RUNNING. The motion gate still removes forward driving. **Unmeasured safety margin: confirm braking distance on the robot before relying on it** |
+
+Open for hardware: sensor offset from the front bumper, whether `suddenMotion` (threshold 200000000 on raw accel magnitude change) fires on a gentle wall touch and not on normal driving, braking distance at Free Ride speed, and the garage size the zone must fit.
+
+## Robot side (written; 1.1 and 1.2 verified on the robot by the firmware developer, 1.3 not yet)
 
 - `games/MissionHost`: shows ELXIE's reactions (face, LEDs, buzzer) for what the runner asks for; decides nothing about stars or motion.
 - `RobotController` (mode `GAME`): builds the observation each loop (wheel output from the motion gate, gyro yaw rate from `MotorController::yawRate`, touch), applies the runner's stop and drive permission, lets the remote drive only while the mission allows it (same gate, lease and collision stop as Free Ride), stops on head touch, cancels on leaving, and keeps resolving a result that was already submitted.
-- Games menu: "1.1 Zoom Zoom" starts the mission when profile and storage ports exist; otherwise it still says "Coming soon". Leave with a double press of B.
+- Games menu: "1.1 Zoom Zoom", "1.2 Go & Stop" and "1.3 Park in Garage" start the mission when profile and storage ports exist; otherwise it still says "Coming soon". Leave with a double press of B.
 - `SimProfiles`: one simulated child, RAM only, for development. Built only with `-DELXIE_SIM_PROFILES=1` (development environment in `platformio.ini`); a production environment must not define it. Without it, `MissionHost` gets no ports and missions are unavailable. Replace it by the real `ProfilePort`/`ProgressPort` in `main.cpp` when they exist.
 
-Not yet: missions 1.2–1.4 and Adventure 2, the robot's own mission invitation (Games menu for now), the app-side mission messages, and any physical tuning of the thresholds.
+Not yet: mission 1.4 and Adventure 2, the robot's own mission invitation (Games menu for now), the app-side mission messages, and any physical tuning of the thresholds.
 
 ## Tests
 

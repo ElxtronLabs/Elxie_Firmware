@@ -20,6 +20,7 @@ Mission *MissionRunner::find(MissionId id)
     {
     case MissionId::M1_1: return &m11_;
     case MissionId::M1_2: return &m12_;
+    case MissionId::M1_3: return &m13_;
     default: return nullptr; // more missions are added here
     }
 }
@@ -31,6 +32,11 @@ StepResult MissionRunner::result(bool stop) const
     r.manualDriveAllowed = phase_ == Phase::RUNNING;
     r.stopMotion = stop || phase_ == Phase::EVALUATING || phase_ == Phase::CANCELLED || phase_ == Phase::FAILED;
     r.stars = phase_ == Phase::COMPLETED ? stars_ : 0;
+    if (phase_ == Phase::RUNNING && mission_)
+    {
+        r.obstacleStopCm = mission_->obstacleStopCm();
+        r.obstacleClearCm = mission_->obstacleClearCm();
+    }
     return r;
 }
 
