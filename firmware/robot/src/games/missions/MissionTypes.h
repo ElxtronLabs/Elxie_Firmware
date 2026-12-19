@@ -70,7 +70,12 @@ enum class FeedbackKind : uint8_t
     HINT_NUDGE,   // arg: the action the child has not done yet
     HINT_EXAMPLE, // arg: the same action, shown as an example
     CELEBRATE,    // arg: stars (1..3)
-    SAVE_PROBLEM
+    SAVE_PROBLEM,
+    SIGNAL_GO,        // 1.2: the green signal
+    SIGNAL_STOP,      // 1.2: the red signal
+    ROUND_CLEAN,      // 1.2: arg = clean rounds so far
+    ROUND_MISS_GO,    // 1.2: did not drive on GO; arg = clean rounds so far
+    ROUND_MISS_STOP   // 1.2: did not stop on STOP; arg = clean rounds so far
 };
 
 struct Feedback

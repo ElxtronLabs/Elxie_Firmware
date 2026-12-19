@@ -16,7 +16,12 @@ void MissionRunner::begin(ProfilePort *profile, ProgressPort *progress)
 
 Mission *MissionRunner::find(MissionId id)
 {
-    return id == MissionId::M1_1 ? &m11_ : nullptr; // more missions are added here
+    switch (id)
+    {
+    case MissionId::M1_1: return &m11_;
+    case MissionId::M1_2: return &m12_;
+    default: return nullptr; // more missions are added here
+    }
 }
 
 StepResult MissionRunner::result(bool stop) const
@@ -151,7 +156,7 @@ StepResult MissionRunner::step(Ms now, const Observation &obs)
             }
             return r;
         }
-        mission_->begin(now);
+        mission_->begin(now, key_.attemptId * 2654435761u ^ key_.profileId);
         phase_ = Phase::RUNNING;
         phaseSince_ = now;
         return result();

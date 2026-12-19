@@ -60,7 +60,22 @@ Store rules the engine relies on: keep the **best** stars per mission (a lower r
 
 Values live in `MissionConfig.h`. The yaw sign convention is positive = turning left.
 
-## Robot side (written, not yet run on hardware)
+## Mission 1.2 Go & Stop rules (starting values, none validated)
+
+A round is one GO (green light, "GO!") then one STOP (red light, "STOP!"). All of it is judged on the wheel output the gate accepted.
+
+| Item | Rule |
+|---|---|
+| Clean round, GO | Driving sustained 300 ms at output 77 or more, started within 1.5 s of GO (already rolling counts as reacting at once) |
+| Clean round, STOP | Wheels at rest (output ≤ 5) within 1.2 s of STOP and still until STOP ends. A slow creep is not stopped |
+| Missed round | Told apart (did not drive on GO / did not stop on STOP), shown kindly, counts for nothing and is played again. No game over |
+| ★ | 5 clean rounds |
+| ★★ | Not defined (open item); never awarded |
+| ★★★ | 3 clean rounds in a row, at any point |
+| Help | After every second miss in a row ELXIE nudges about what went wrong ("green means drive" / "red means stop") |
+| Timing | GO lasts 3–5 s, STOP 2.5–4 s, 1.5 s of "get ready" before each round; lengths come from a generator seeded by the attempt, so a test repeats exactly |
+
+## Robot side (written; 1.1 verified on the robot by the firmware developer, 1.2 not yet)
 
 - `games/MissionHost`: shows ELXIE's reactions (face, LEDs, buzzer) for what the runner asks for; decides nothing about stars or motion.
 - `RobotController` (mode `GAME`): builds the observation each loop (wheel output from the motion gate, gyro yaw rate from `MotorController::yawRate`, touch), applies the runner's stop and drive permission, lets the remote drive only while the mission allows it (same gate, lease and collision stop as Free Ride), stops on head touch, cancels on leaving, and keeps resolving a result that was already submitted.

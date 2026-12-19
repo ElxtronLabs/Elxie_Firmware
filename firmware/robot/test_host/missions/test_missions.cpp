@@ -83,6 +83,7 @@ struct Sim
     Ms now = 1000;
     StepResult last;
     std::vector<Feedback> log;
+    std::vector<Ms> logT;
     bool stopSeen = false;
     Sim(int child = 0) { prof.active_ = child; run.begin(&prof, &store); }
     void tick(int16_t l, int16_t r, int16_t yaw = 0, bool yawOk = false)
@@ -90,12 +91,12 @@ struct Sim
         Observation o; o.leftOut = l; o.rightOut = r; o.yawValid = yawOk; o.yawRateDps = yaw;
         now += 20;
         last = run.step(now, o);
-        for (uint8_t i = 0; i < last.feedbackCount; i++) log.push_back(last.feedback[i]);
+        for (uint8_t i = 0; i < last.feedbackCount; i++) { log.push_back(last.feedback[i]); logT.push_back(now); }
         if (last.stopMotion) stopSeen = true;
     }
     void hold(int ms, int16_t l, int16_t r, int16_t yaw = 0, bool yawOk = false) { for (int t = 0; t < ms; t += 20) tick(l, r, yaw, yawOk); }
     int count(FeedbackKind k) { int n = 0; for (auto &f : log) if (f.kind == k) n++; return n; }
-    void intro() { CHECK(run.startAttempt(MissionId::M1_1, now) == MissionRunner::BeginResult::OK); hold(1200, 0, 0); }
+    void intro(MissionId m = MissionId::M1_1) { CHECK(run.startAttempt(m, now) == MissionRunner::BeginResult::OK); hold(1200, 0, 0); }
     void fiveActions()
     {
         hold(400, 150, 150);   // forward
@@ -321,7 +322,7 @@ static void begin_rules()
     Sim t;
     CHECK(t.run.startAttempt(MissionId::NONE, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
     CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::LOCKED);    // adventure 2 is closed
-    CHECK(t.run.startAttempt(MissionId::M1_2, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION); // open, not written yet
+    CHECK(t.run.startAttempt(MissionId::M1_3, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION); // open, not written yet
     t.store.kids[101].best[3] = 1;                                                              // 1.4 checkride passed
     CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
     // the other child's progress does not unlock anything for this one
@@ -361,6 +362,154 @@ static void drive_gating()
     CHECK(!s.last.manualDriveAllowed && s.count(FeedbackKind::ACTION_SEEN) == 0);
     s.hold(1000, 0, 0);
     CHECK(s.last.manualDriveAllowed);
+}
+
+// ---- Mission 1.2: a scripted child that reacts to the signals
+enum class B { PERFECT, NO_GO, LATE_GO, SLOW_STOP, NEVER_STOP, CREEP, FLICKER };
+struct Bot
+{
+    std::vector<B> script;
+    size_t round = 0;
+    enum { IDLE, GO, STOP } mode = IDLE;
+    Ms sigT = 0;
+    B cur = B::PERFECT;
+    size_t seen = 0;
+    int16_t out(Ms now) const
+    {
+        const Ms t = now - sigT;
+        if (mode == GO)
+        {
+            switch (cur)
+            {
+            case B::NO_GO: return 0;
+            case B::LATE_GO: return t >= 2000 ? 150 : 0;
+            case B::FLICKER: return (t / 200) % 2 == 0 ? 150 : 0;
+            default: return t >= 400 ? 150 : 0;
+            }
+        }
+        if (mode == STOP)
+        {
+            switch (cur)
+            {
+            case B::SLOW_STOP: return t >= 1500 ? 0 : 150;
+            case B::NEVER_STOP: return 150;
+            case B::CREEP: return 40;
+            default: return t >= 300 ? 0 : 150;
+            }
+        }
+        return 0;
+    }
+    void react(Sim &s)
+    {
+        for (; seen < s.log.size(); seen++)
+        {
+            const FeedbackKind k = s.log[seen].kind;
+            if (k == FeedbackKind::SIGNAL_GO) { mode = GO; sigT = s.now; cur = round < script.size() ? script[round] : B::PERFECT; round++; }
+            else if (k == FeedbackKind::SIGNAL_STOP) { mode = STOP; sigT = s.now; }
+            else if (k == FeedbackKind::ROUND_CLEAN || k == FeedbackKind::ROUND_MISS_GO || k == FeedbackKind::ROUND_MISS_STOP) mode = IDLE;
+        }
+    }
+};
+static bool isResult(FeedbackKind k) { return k == FeedbackKind::ROUND_CLEAN || k == FeedbackKind::ROUND_MISS_GO || k == FeedbackKind::ROUND_MISS_STOP; }
+static void play12(Sim &s, Bot &b, int maxMs, bool stopAtFirstResult = false)
+{
+    for (int t = 0; t < maxMs && s.run.phase() != Phase::COMPLETED && s.run.phase() != Phase::FAILED; t += 20)
+    {
+        const int16_t o = b.out(s.now + 20);
+        s.tick(o, o);
+        b.react(s);
+        if (stopAtFirstResult)
+            for (auto &f : s.log) if (isResult(f.kind)) return;
+    }
+}
+static FeedbackKind firstResult12(B behaviour)
+{
+    Sim s; s.intro(MissionId::M1_2);
+    Bot b; b.script = {behaviour};
+    play12(s, b, 40000, true);
+    for (auto &f : s.log) if (isResult(f.kind)) return f.kind;
+    return FeedbackKind::INVITE;
+}
+
+static void go_and_stop()
+{
+    {   // a perfect child: five clean rounds, the streak bonus, and only then the stars
+        Sim s; s.store.pendingCalls = 30; s.intro(MissionId::M1_2);
+        Bot b;
+        play12(s, b, 200000);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
+        CHECK(s.count(FeedbackKind::SIGNAL_GO) == 5 && s.count(FeedbackKind::SIGNAL_STOP) == 5 && s.count(FeedbackKind::ROUND_CLEAN) == 5);
+        CHECK(s.store.kids[101].best[1] == 3 && s.store.awards(101, MissionId::M1_2) == 1);
+        CHECK(s.store.kids[101].evidence[1] == (Mission12GoStop::EVIDENCE_BASE | Mission12GoStop::EVIDENCE_STREAK));
+        CHECK(s.count(FeedbackKind::CELEBRATE) == 1);
+        // the five clean rounds were counted 1..5
+        int expect = 1;
+        for (auto &f : s.log) if (f.kind == FeedbackKind::ROUND_CLEAN) CHECK(f.arg == expect++);
+    }
+    {   // misses never end the game: a missed round is played again; no streak of three = one star
+        Sim s; s.intro(MissionId::M1_2);
+        Bot b; b.script = {B::PERFECT, B::NO_GO, B::PERFECT, B::PERFECT, B::NEVER_STOP, B::PERFECT, B::PERFECT};
+        play12(s, b, 400000);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 1);
+        CHECK(s.count(FeedbackKind::ROUND_CLEAN) == 5 && s.count(FeedbackKind::ROUND_MISS_GO) == 1 && s.count(FeedbackKind::ROUND_MISS_STOP) == 1);
+        CHECK(s.store.kids[101].evidence[1] == Mission12GoStop::EVIDENCE_BASE);
+    }
+    {   // a streak of three anywhere earns the bonus, even after an early miss
+        Sim s; s.intro(MissionId::M1_2);
+        Bot b; b.script = {B::NO_GO, B::PERFECT, B::PERFECT, B::PERFECT, B::PERFECT, B::PERFECT};
+        play12(s, b, 400000);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
+    }
+    // each way of missing is told apart
+    CHECK(firstResult12(B::NO_GO) == FeedbackKind::ROUND_MISS_GO);
+    CHECK(firstResult12(B::LATE_GO) == FeedbackKind::ROUND_MISS_GO);     // began after the reaction time
+    CHECK(firstResult12(B::FLICKER) == FeedbackKind::ROUND_MISS_GO);     // taps, never a sustained drive
+    CHECK(firstResult12(B::SLOW_STOP) == FeedbackKind::ROUND_MISS_STOP); // still rolling after the grace time
+    CHECK(firstResult12(B::NEVER_STOP) == FeedbackKind::ROUND_MISS_STOP);
+    CHECK(firstResult12(B::CREEP) == FeedbackKind::ROUND_MISS_STOP);     // a slow creep is not stopped
+    CHECK(firstResult12(B::PERFECT) == FeedbackKind::ROUND_CLEAN);
+    {   // after two misses in a row ELXIE nudges (about the right thing), and again after four
+        Sim s; s.intro(MissionId::M1_2);
+        Bot b; b.script = {B::NO_GO, B::NO_GO, B::NO_GO, B::NO_GO, B::PERFECT};
+        for (int t = 0; t < 300000 && s.count(FeedbackKind::ROUND_CLEAN) < 1; t += 20) { const int16_t o = b.out(s.now + 20); s.tick(o, o); b.react(s); }
+        CHECK(s.count(FeedbackKind::ROUND_MISS_GO) == 4 && s.count(FeedbackKind::HINT_NUDGE) == 2);
+        for (auto &f : s.log) if (f.kind == FeedbackKind::HINT_NUDGE) CHECK(f.arg == Mission12GoStop::HINT_GO);
+    }
+    {   // signal lengths stay inside their limits; the same attempt repeats exactly
+        Sim s; s.intro(MissionId::M1_2);
+        Bot b;
+        play12(s, b, 200000);
+        Ms goAt = 0, stopAt = 0;
+        int checked = 0;
+        for (size_t i = 0; i < s.log.size(); i++)
+        {
+            if (s.log[i].kind == FeedbackKind::SIGNAL_GO) { if (stopAt) { const Ms gap = s.logT[i] - stopAt; CHECK(gap >= 2500 + 1500 && gap <= 4000 + 1500 + 60); checked++; } goAt = s.logT[i]; }
+            if (s.log[i].kind == FeedbackKind::SIGNAL_STOP) { const Ms d = s.logT[i] - goAt; CHECK(d >= 3000 && d <= 5000 + 60); checked++; stopAt = s.logT[i]; }
+        }
+        CHECK(checked >= 8);
+        Sim t; t.intro(MissionId::M1_2);
+        Bot c;
+        play12(t, c, 200000);
+        CHECK(t.log.size() == s.log.size() && t.logT == s.logT);   // same attempt id, same schedule
+    }
+    {   // the remote may drive through every part of a round; cancelling leaves nothing behind
+        Sim s; s.intro(MissionId::M1_2);
+        CHECK(s.last.manualDriveAllowed);
+        Bot b;
+        for (int t = 0; t < 6000; t += 20) { const int16_t o = b.out(s.now + 20); s.tick(o, o); b.react(s); CHECK(s.last.manualDriveAllowed); }
+        const StepResult r = s.run.cancel(s.now);
+        CHECK(r.phase == Phase::CANCELLED && r.stopMotion);
+        s.hold(2000, 0, 0);
+        CHECK(s.store.commits == 0);
+    }
+    {   // the other child switching in mid-round cancels it as in 1.1
+        Sim s; s.intro(MissionId::M1_2);
+        Bot b;
+        for (int t = 0; t < 4000; t += 20) { const int16_t o = b.out(s.now + 20); s.tick(o, o); b.react(s); }
+        s.prof.active_ = 1;
+        s.tick(0, 0);
+        CHECK(s.run.phase() == Phase::CANCELLED && s.store.commits == 0);
+    }
 }
 
 static void sim_profiles_behave()
@@ -409,6 +558,7 @@ int main()
     begin_rules();
     progression_rules();
     drive_gating();
+    go_and_stop();
     sim_profiles_behave();
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
     printf("mission engine tests passed\n");
