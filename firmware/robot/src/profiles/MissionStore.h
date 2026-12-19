@@ -2,18 +2,50 @@
 
 #include <atomic>
 
-#include "../storage/ProfileBanks.h"
+#include "../storage/ProfilePrograms.h"
+#include "../storage/ProfileRegistration.h"
 
 namespace profiles {
 
 // Port calls run on the activity thread. A separate storage worker calls service().
 class MissionStore final : public mission::ProfilePort, public mission::ProgressPort {
 public:
-    explicit MissionStore(profile_storage::ProfileBanks& banks) : banks_(banks) {}
+    explicit MissionStore(profile_storage::ProfileBanks& banks,
+                          profile_storage::ProfilePrograms* programs = nullptr,
+                          profile_storage::ProfileRegistration* registration = nullptr)
+        : banks_(banks), programs_(programs), registration_(registration) {}
 
     // Boot-time load. Call before either thread starts.
     bool begin();
     void service();
+    bool canProvision() const { return canProvision_; }
+    // Trusted claim/factory adapter only. The worker verifies both metadata banks are absent.
+    bool requestProvision(uint32_t robotId, uint32_t generation,
+                          profile_storage::ProfileBanks::Prepare prepare = nullptr,
+                          void* context = nullptr);
+    bool protectsPrograms() const { return protectsPrograms_; }
+
+    enum class ProgramOperation : uint8_t { List, Load, Save, Erase };
+    // Callers own activity/session authorization. Requests are bound to the current child.
+    bool requestProgram(const mission::ProfileInfo& owner, ProgramOperation operation,
+                        uint8_t slot = 0, const uint8_t* bytes = nullptr, size_t length = 0);
+    // Returned buffers remain valid until the next program request.
+    struct ProgramReply {
+        profile_storage::ProgramResult status;
+        const profile_storage::ProgramInfo* slots;
+        const uint8_t* bytes;
+        size_t length;
+    };
+    bool takeProgramReply(ProgramReply& reply);
+
+    // Trusted activity/app adapter only. Arm after verifying the parent and an empty reader.
+    bool armLink(const profile_storage::LinkIdentity& link, const char* name, bool slotEmpty);
+    void cancelLinkCapture();
+    bool consumeLinkCard(int8_t card);
+    bool confirmLink(const profile_storage::LinkIdentity& link, uint8_t card);
+    bool takeLinkResult(profile_storage::LinkResult& result);
+    bool readPendingLink(uint32_t robotId, uint32_t generation, PendingLink& pending);
+    bool takeGreeting(profile_storage::ProfileGreeting& greeting);
 
     mission::ProfileInfo active() override;
     uint32_t allocateAttemptId() override;
@@ -27,16 +59,24 @@ public:
     PetCheckpoint checkpointPet(uint32_t now, bool force = false);
 
 private:
-    enum class Mailbox : uint8_t { Idle, Queued, Reconciling, Saved, Unapplied };
-    enum class Job : uint8_t { Reserve, Result, Pet };
+    enum class Mailbox : uint8_t { Idle, Queued, Reconciling, Saved, Unapplied, ProgramDone, LinkDone };
+    enum class Job : uint8_t { Reserve, Result, Pet, Program, Link, Provision };
 
     void collect();
+    void serviceProgram();
+    void serviceLink();
     void requestReservation();
     const Child* activeChild() const;
     const Child* activeChild(const mission::ProfileInfo& owner) const;
 
     profile_storage::ProfileBanks& banks_;
+    profile_storage::ProfilePrograms* programs_;
+    profile_storage::ProfileRegistration* registration_;
     ProfileState state_{};
+    bool protectsPrograms_ = false;
+    bool canProvision_ = false;
+    profile_storage::ProfileBanks::Prepare prepareDirectory_ = nullptr;
+    void* prepareDirectoryContext_ = nullptr;
     bool ready_ = false;
     uint32_t nextAttempt_ = 0;
     uint32_t issuedAttempt_ = 0;
@@ -52,6 +92,28 @@ private:
     Job job_ = Job::Reserve;
     ProfileState writeState_{};
     uint32_t reservationFirst_ = 0;
+
+    struct ProgramRequest {
+        mission::ProfileInfo owner{};
+        ProgramOperation operation = ProgramOperation::List;
+        uint8_t slot = 0;
+        size_t length = 0;
+        uint8_t bytes[elx::LIMIT_MAX_PROGRAM_BYTES]{};
+        profile_storage::ProgramInfo list[kProgramSlots]{};
+        profile_storage::ProgramResult result = profile_storage::ProgramResult::Rejected;
+    } program_;
+    bool programSnapshotReady_ = false;
+    bool programReplyReady_ = false;
+
+    profile_storage::LinkIdentity link_{};
+    char linkName_[kNameBytes + 1]{};
+    uint8_t linkCard_ = 0;
+    bool linkArmed_ = false;
+    bool linkConfirm_ = false;
+    bool linkSnapshotReady_ = false;
+    bool linkReplyReady_ = false;
+    profile_storage::LinkReply linkReply_{profile_storage::LinkResult::Empty};
+    profile_storage::ProfileGreeting greeting_{};
 };
 
 }  // namespace profiles

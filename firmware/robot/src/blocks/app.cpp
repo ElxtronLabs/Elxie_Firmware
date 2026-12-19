@@ -2,6 +2,7 @@
 
 #include <math.h>
 #include <stdio.h>
+#include <string.h>
 
 #include "platform.h"
 
@@ -16,6 +17,7 @@
 #include "remote_link.h"
 #include "sound.h"
 #include "storage.h"
+#include "../profiles/MissionStore.h"
 
 namespace app {
 
@@ -52,6 +54,85 @@ static bool g_leaveRequest = false;
 static uint32_t g_liftMs = 0;
 static bool g_safetyStop = false;  // the last program was ended by an e-stop or the lift stop    // lift / tilt while driving, for the safety stop
 
+static profiles::MissionStore* g_profileStore = nullptr;
+static bool g_protectedSlots = false;
+static bool g_refreshProfileList = false;
+static bool g_profileListError = false;
+enum class LocalProgramJob { None, List, Load, Discard };
+static LocalProgramJob g_programJob = LocalProgramJob::None;
+static uint8_t g_programSlot = 0xFF;
+static uint8_t g_programImage[elx::LIMIT_MAX_PROGRAM_BYTES];
+static bool startImage(const uint8_t* image, size_t length, bool launchHold, uint8_t slot,
+                       elx::LoadError* err);
+
+void configureProfilePrograms(bool protectedSlots, profiles::MissionStore* store) {
+  g_protectedSlots = protectedSlots;
+  g_profileStore = store;
+  slotsChanged();
+}
+
+bool profileProgramsProtected() { return g_protectedSlots; }
+
+static void addSlot(uint8_t slot, const char* name) {
+  g_slots[g_count] = slot;
+  snprintf(g_labels[g_count], sizeof g_labels[0], "%u %.16s", (unsigned)(slot + 1), name[0] ? name : "(no name)");
+  g_labelPtrs[g_count] = g_labels[g_count];
+  g_count++;
+}
+
+static void finishSlots() {
+  if (g_sel >= g_count) g_sel = g_count ? g_count - 1 : 0;
+  g_idleDirty = true;
+}
+
+static bool licenceEarned() {
+  if (!g_profileStore) return false;
+  const auto owner = g_profileStore->active();
+  mission::ProgressView progress;
+  const auto licenceMission = static_cast<uint8_t>(mission::MissionId::M4_7);
+  return owner.valid && g_profileStore->read(owner.profileId, owner.generation, progress) &&
+         progress.bestStars[licenceMission - 1] != 0;
+}
+
+void pollProfilePrograms(bool allowList) {
+  if (!g_profileStore) return;
+  if (!allowList && g_programJob != LocalProgramJob::None) {
+    if (g_programJob == LocalProgramJob::List) g_refreshProfileList = true;
+    g_programJob = LocalProgramJob::Discard;
+  }
+  if (g_programJob != LocalProgramJob::None) {
+    profiles::MissionStore::ProgramReply reply{};
+    if (!g_profileStore->takeProgramReply(reply)) return;
+    const auto finished = g_programJob;
+    g_programJob = LocalProgramJob::None;
+    if (finished == LocalProgramJob::List) {
+      g_count = 0;
+      g_profileListError = reply.status != profile_storage::ProgramResult::Ok;
+      if (reply.slots) {
+        for (uint8_t slot = 0; slot < elx::LIMIT_NUM_SLOTS; ++slot)
+          if (reply.slots[slot].size) addSlot(slot, reply.slots[slot].name);
+      }
+      finishSlots();
+    } else if (finished == LocalProgramJob::Load) {
+      if (reply.bytes && reply.length && licenceEarned()) {
+        memcpy(g_programImage, reply.bytes, reply.length);
+        if (startImage(g_programImage, reply.length, sensors.state().touch[0], g_programSlot, nullptr))
+          return;
+      }
+      face.message("Can't run", "Check saved program");
+      g_menuAt = millis() + 2000;
+    }
+  }
+  if (allowList && g_refreshProfileList) {
+    const auto owner = g_profileStore->active();
+    if (owner.valid && g_profileStore->requestProgram(owner, profiles::MissionStore::ProgramOperation::List)) {
+      g_refreshProfileList = false;
+      g_programJob = LocalProgramJob::List;
+      g_idleDirty = true;
+    }
+  }
+}
+
 elx::VM& vm() { return g_vm; }
 bool running() { return g_vm.running(); }
 bool stoppedBySafety() { return g_safetyStop; }
@@ -65,16 +146,17 @@ bool setAutorun(uint8_t slot) {
 
 void slotsChanged() {
   g_count = 0;
+  if (g_protectedSlots) {
+    g_refreshProfileList = true;
+    g_profileListError = false;
+    finishSlots();
+    return;
+  }
   for (uint8_t slot = 0; slot < elx::LIMIT_NUM_SLOTS; ++slot) {
     SlotInfo in = storage::slotInfo(slot);
-    if (!in.used) continue;
-    g_slots[g_count] = slot;
-    snprintf(g_labels[g_count], sizeof g_labels[0], "%u %.16s", (unsigned)(slot + 1), in.name[0] ? in.name : "(no name)");
-    g_labelPtrs[g_count] = g_labels[g_count];
-    g_count++;
+    if (in.used) addSlot(slot, in.name);
   }
-  if (g_sel >= g_count) g_sel = g_count ? g_count - 1 : 0;
-  g_idleDirty = true;
+  finishSlots();
 }
 
 uint32_t lastInputMs() { return g_lastInputMs; }
@@ -85,27 +167,24 @@ bool takeLeaveRequest() {
 }
 
 bool runSlot(uint8_t slot, elx::LoadError* err) {
-  static uint8_t buf[elx::LIMIT_MAX_PROGRAM_BYTES];
+  if (g_protectedSlots) return false;
   if (g_magCalEnd) return false;  // busy calibrating
   if (err) *err = elx::LoadError::OK;
-  size_t n = storage::loadSlot(slot, buf, sizeof buf);
+  size_t n = storage::loadSlot(slot, g_programImage, sizeof g_programImage);
   if (n == 0) return false;
-  elx::LoadError le = g_vm.load(buf, n, RobotHost::syscallSupported, RobotHost::eventSupported);
-  if (err) *err = le;
-  if (le != elx::LoadError::OK) return false;
-  g_runningSlot = slot;
-  lights.off();
-  g_vm.start();
-  vmlink::notifyStatus();
-  return true;
+  return startImage(g_programImage, n, g_launchHold, slot, err);
 }
 
 bool runImage(const uint8_t* img, size_t len, bool launchHold, elx::LoadError* err) {
+  return startImage(img, len, launchHold, 0xFF, err);
+}
+
+static bool startImage(const uint8_t* img, size_t len, bool launchHold, uint8_t slot, elx::LoadError* err) {
   if (g_magCalEnd) return false;
   elx::LoadError le = g_vm.load(img, len, RobotHost::syscallSupported, RobotHost::eventSupported);
   if (err) *err = le;
   if (le != elx::LoadError::OK) return false;
-  g_runningSlot = 0xFF;  // not one of the 8 saved slots
+  g_runningSlot = slot;
   g_launchHold = launchHold;
   g_safetyStop = false;
   lights.off();
@@ -115,6 +194,7 @@ bool runImage(const uint8_t* img, size_t len, bool launchHold, elx::LoadError* e
 }
 
 void stopProgram() {
+  if (g_programJob == LocalProgramJob::Load) g_programJob = LocalProgramJob::Discard;
   g_vm.stop();
   motion.stop();
 }
@@ -155,6 +235,7 @@ void begin() {
 }
 
 void showIdle() {
+  if (g_protectedSlots) slotsChanged();
   g_idleDirty = true;
   g_ignorePress = true;  // a press still down from opening the list is not a list action
   g_prevTouch = true;
@@ -164,6 +245,14 @@ void showIdle() {
 
 static void drawList() {
   if (g_count == 0) {
+    if (g_protectedSlots) {
+      const char* message = "Select a profile";
+      if (g_programJob == LocalProgramJob::List) message = "Loading...";
+      else if (g_profileListError) message = "Can't read programs";
+      else if (g_profileStore && g_profileStore->active().valid) message = "No saved programs";
+      face.message("My Programs", message);
+      return;
+    }
     face.message("My Programs", vmlink::bleConnected() ? "Ready for a program" : "none yet: make one in the app");
     return;
   }
@@ -303,10 +392,26 @@ void tick(uint32_t dtMs) {
     g_longFired = false;
   }
   g_prevTouch = touch;
+  if (g_protectedSlots) {
+    pollProfilePrograms(!g_leaveRequest && !remote.button(REMOTE_BTN_B) && !tilted && !ab);
+    if (g_vm.running()) return;
+  }
   if (launch && g_count) {
     g_lastInputMs = now;
     g_launchHold = touch;
     sound.playEffect(sfx::BEEP);
+    if (g_protectedSlots) {
+      if (!licenceEarned()) {
+        face.message("My Programs", "Earn your Licence");
+        g_menuAt = now + 2000;
+      } else if (g_programJob == LocalProgramJob::None &&
+                 g_profileStore->requestProgram(g_profileStore->active(),
+                   profiles::MissionStore::ProgramOperation::Load, g_slots[g_sel])) {
+        g_programSlot = g_slots[g_sel];
+        g_programJob = LocalProgramJob::Load;
+      }
+      return;
+    }
     if (!runSlot(g_slots[g_sel])) {
       face.message("Can't run", "update it in the app");
       sound.playEffect(sfx::ERROR);

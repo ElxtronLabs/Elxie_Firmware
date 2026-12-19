@@ -4,7 +4,12 @@
 
 #include "vm/vm.h"
 
+namespace profiles { class MissionStore; }
+
 namespace app {
+void configureProfilePrograms(bool protectedSlots, profiles::MissionStore* store);
+bool profileProgramsProtected();
+void pollProfilePrograms(bool allowList);
 void begin();
 void tick(uint32_t dtMs);  // launcher input + emergency-stop checks (every control tick)
 

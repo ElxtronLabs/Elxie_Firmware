@@ -28,6 +28,7 @@ class Face {
   // System screens (launcher / status). Program blocks override them.
   void menu(const char* title, const char* const* items, uint8_t count, uint8_t selected, const char* footer);
   void message(const char* big, const char* small);
+  void greeting(const char* name);
   // Home screen (game firmware, robot idle): eyes that blink and glance around by themselves,
   // and a one-item-at-a-time icon menu (big icon, label, < > arrows, position dots).
   void idleEyes(uint8_t expression);  // 0..7 as show(), or FACE_BLUSH (home screen petting)

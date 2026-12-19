@@ -38,6 +38,17 @@ bool ProfileState::valid() const {
             if (stars > 3) return false;
         if (child.id == activeId) activeFound = true;
     }
+    if (pendingLink.transactionId) {
+        if (!pendingLink.profileId || pendingLink.card >= kCardPatterns ||
+            !validName(pendingLink.displayName)) return false;
+        bool freeSlot = false;
+        for (const auto& child : children) {
+            if (!child.id) freeSlot = true;
+            else if (child.id == pendingLink.profileId || child.card == pendingLink.card ||
+                     child.linkTransactionId == pendingLink.transactionId) return false;
+        }
+        if (!freeSlot) return false;
+    }
     if (missionJournalSize > kMissionJournalCapacity) return false;
     uint32_t lastAttempt = 0;
     uint64_t lastRevision = 0;
@@ -54,7 +65,9 @@ bool ProfileState::valid() const {
     }
     return activeFound &&
            !(children[0].id && children[1].id &&
-             (children[0].id == children[1].id || children[0].card == children[1].card));
+             (children[0].id == children[1].id || children[0].card == children[1].card ||
+              (children[0].linkTransactionId &&
+               children[0].linkTransactionId == children[1].linkTransactionId)));
 }
 
 bool ProfileDirectory::restore(const ProfileState& state) {

@@ -51,8 +51,7 @@ LoadError parseProgram(const uint8_t* buf, size_t len, Program& out,
   if (out.stringsLen > 0 && out.strings[out.stringsLen - 1] != 0) return LoadError::BAD_STRINGS;
 
   // Pass 1: decode every instruction, remember where instructions start.
-  static uint8_t starts[LIMIT_MAX_PROGRAM_BYTES / 8];
-  memset(starts, 0, sizeof(starts));
+  uint8_t starts[LIMIT_MAX_PROGRAM_BYTES / 8]{};
   const uint8_t* code = out.code;
   for (uint32_t pc = 0; pc < out.codeLen;) {
     const uint8_t op = code[pc];

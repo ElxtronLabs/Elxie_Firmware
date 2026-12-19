@@ -1,6 +1,7 @@
 #include "LocalMenu.h"
 #include "RobotController.h"
 #include <Arduino.h>
+#include <string.h>
 
 #include "../blocks/blocks.h"
 #include "../blocks/face.h"
@@ -63,9 +64,21 @@ void LocalMenu::setFaceOwner(bool on)
     dirty = true;
 }
 
+void LocalMenu::greetProfile(const char* name)
+{
+    if (!name || !name[0]) return;
+    setFaceOwner(true);
+    face.greeting(name);
+    greetingStarted = millis();
+    greetingDuration = strlen(name) > 15 ? 9000 : 2500;
+    shownEyes = 0xFF;
+    dirty = true;
+}
+
 void LocalMenu::update(bool batteryLow, bool remoteConnected, bool pairing, bool blush)
 {
     const TopLevelState mode = pRobotController ? pRobotController->getState().mode : TopLevelState::IDLE;
+    if (pairing || batteryLow || mode != TopLevelState::IDLE) greetingDuration = 0;
     if (pairing)
     {
         setFaceOwner(false); // the pairing screen draws directly
@@ -94,6 +107,8 @@ void LocalMenu::update(bool batteryLow, bool remoteConnected, bool pairing, bool
 
     // ---- robot idle: home screen
     const unsigned long now = millis();
+    if (greetingDuration && now - greetingStarted < greetingDuration) return;
+    greetingDuration = 0;
     if (!inMenuScreens())
     { // a game / Free Ride just ended: come back to its menu
         const bool fromGame = currentScreen != MenuScreen::FREE_RIDE_ACTIVE;
@@ -149,7 +164,7 @@ void LocalMenu::drawCarousel()
 
 void LocalMenu::handleInput(const InputEvent &event)
 {
-    if (event.source != InputSource::ESP_NOW)
+    if (greetingDuration || event.source != InputSource::ESP_NOW)
         return;
 
     // Home screen: the first remote input only wakes the menu from the eyes.

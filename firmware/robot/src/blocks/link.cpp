@@ -43,7 +43,7 @@ static void send(Channel& ch, uint8_t type, const uint8_t* p, uint16_t n) {
   ch.write(g_out, len);
 }
 static void sendAll(uint8_t type, const uint8_t* p, uint16_t n) {
-  if (g_ble.up()) send(g_ble, type, p, n);
+  if (!app::profileProgramsProtected() && g_ble.up()) send(g_ble, type, p, n);
 }
 static void ack(Channel& ch, uint8_t cmd, uint16_t v = 0) {
   uint8_t p[3] = {cmd, (uint8_t)(v & 0xFF), (uint8_t)(v >> 8)};
@@ -201,6 +201,14 @@ static void handle(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
 static void (*g_onCommand)(uint8_t type) = nullptr;
 
 static void feedHandler(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
+  // The legacy Blocks channel has no authorized child session.
+  if (app::profileProgramsProtected()) {
+    g_upSlot = 0xFF;
+    auto& ch = *static_cast<Channel*>(ctx);
+    if (type == HELLO || type == PING) handle(ctx, type, p, n);
+    else nak(ch, type, E_BAD_SEQUENCE);
+    return;
+  }
   if (g_onCommand) g_onCommand(type);  // lets the glue switch the robot to Blocks mode
   handle(ctx, type, p, n);
 }
@@ -284,6 +292,7 @@ void poll() {
   while ((n = ble::read(buf, sizeof buf)) > 0)
     for (size_t i = 0; i < n; ++i) g_ble.parser.feed(buf[i], feedHandler, static_cast<Channel*>(&g_ble));
   if (ble::takeDisconnectEvent()) {  // stop streaming to a phone that left
+    g_upSlot = 0xFF;
     g_ble.telemetryMs = 0;
     g_ble.trace = false;
   }

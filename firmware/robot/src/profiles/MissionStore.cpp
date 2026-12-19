@@ -1,5 +1,7 @@
 #include "MissionStore.h"
 
+#include <string.h>
+
 #include "../games/missions/Progression.h"
 
 namespace profiles {
@@ -21,7 +23,13 @@ bool validOutcome(const mission::Candidate& candidate) {
 }  // namespace
 
 bool MissionStore::begin() {
-    ready_ = banks_.load(state_) == profile_storage::LoadResult::Ready;
+    const auto state = banks_.load(state_);
+    ready_ = state == profile_storage::LoadResult::Ready;
+    canProvision_ = state == profile_storage::LoadResult::Empty;
+    protectsPrograms_ = state == profile_storage::LoadResult::RecoveryRequired ||
+                        state_.pendingLink.transactionId != 0;
+    for (const auto& child : state_.children)
+        protectsPrograms_ = protectsPrograms_ || child.id != 0;
     if (ready_ && state_.activeId) requestReservation();
     return ready_;
 }
@@ -81,6 +89,177 @@ MissionStore::PetCheckpoint MissionStore::checkpointPet(uint32_t now, bool force
     return PetCheckpoint::Pending;
 }
 
+bool MissionStore::requestProgram(const mission::ProfileInfo& owner, ProgramOperation operation,
+                                  uint8_t slot, const uint8_t* bytes, size_t length) {
+    collect();
+    if (!programs_ || !activeChild(owner) || programReplyReady_ ||
+        mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return false;
+    if (operation != ProgramOperation::List && slot >= kProgramSlots) return false;
+    if (operation == ProgramOperation::Save && (!bytes || !length || length > sizeof program_.bytes))
+        return false;
+    program_.owner = owner;
+    program_.operation = operation;
+    program_.slot = slot;
+    program_.length = operation == ProgramOperation::Save ? length : 0;
+    if (program_.length) memcpy(program_.bytes, bytes, program_.length);
+    job_ = Job::Program;
+    mailbox_.store(Mailbox::Queued, std::memory_order_release);
+    return true;
+}
+
+bool MissionStore::takeProgramReply(ProgramReply& reply) {
+    collect();
+    if (!programReplyReady_) return false;
+    reply = {profile_storage::ProgramResult::Rejected, nullptr, nullptr, 0};
+    if (program_.result == profile_storage::ProgramResult::RecoveryRequired)
+        reply.status = program_.result;
+    if (activeChild(program_.owner)) {
+        reply.status = program_.result;
+        if (reply.status == profile_storage::ProgramResult::Ok) {
+            if (program_.operation == ProgramOperation::List) reply.slots = program_.list;
+            if (program_.operation == ProgramOperation::Load) {
+                reply.bytes = program_.bytes;
+                reply.length = program_.length;
+            }
+        }
+    }
+    programReplyReady_ = false;
+    return true;
+}
+
+void MissionStore::serviceProgram() {
+    switch (program_.operation) {
+    case ProgramOperation::List:
+        program_.result = programs_->list(program_.owner, program_.list);
+        break;
+    case ProgramOperation::Load:
+        program_.result = programs_->load(program_.owner, program_.slot, program_.bytes,
+                                          sizeof program_.bytes, program_.length);
+        break;
+    case ProgramOperation::Save:
+        program_.result = programs_->save(program_.owner, program_.slot, program_.bytes, program_.length);
+        break;
+    case ProgramOperation::Erase:
+        program_.result = programs_->erase(program_.owner, program_.slot);
+        break;
+    }
+    // Publish the same committed snapshot to mission and pet callers. Neither
+    // should be able to overwrite a program update with cached metadata.
+    programSnapshotReady_ = banks_.load(writeState_) == profile_storage::LoadResult::Ready;
+    if (!programSnapshotReady_)
+        program_.result = profile_storage::ProgramResult::RecoveryRequired;
+    mailbox_.store(Mailbox::ProgramDone, std::memory_order_release);
+}
+
+bool MissionStore::requestProvision(uint32_t robotId, uint32_t generation,
+                                    profile_storage::ProfileBanks::Prepare prepare, void* context) {
+    collect();
+    if (!canProvision_ || !robotId || !generation || linkReplyReady_ ||
+        mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return false;
+    writeState_ = {};
+    writeState_.robotId = robotId;
+    writeState_.generation = generation;
+    prepareDirectory_ = prepare;
+    prepareDirectoryContext_ = context;
+    job_ = Job::Provision;
+    mailbox_.store(Mailbox::Queued, std::memory_order_release);
+    return true;
+}
+
+bool MissionStore::armLink(const profile_storage::LinkIdentity& link, const char* name,
+                           bool slotEmpty) {
+    collect();
+    if (!registration_ || !ready_ || !slotEmpty || linkArmed_ || linkReplyReady_ ||
+        !name || !link.profileId || !link.transactionId ||
+        link.robotId != state_.robotId || link.generation != state_.generation ||
+        mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return false;
+    const auto length = strnlen(name, sizeof linkName_);
+    if (!length || length >= sizeof linkName_) return false;
+    link_ = link;
+    memcpy(linkName_, name, length + 1);
+    linkArmed_ = true;
+    return true;
+}
+
+void MissionStore::cancelLinkCapture() {
+    linkArmed_ = false;
+}
+
+bool MissionStore::consumeLinkCard(int8_t card) {
+    collect();
+    if (!linkArmed_) return false;
+    if (card < 0 || !registration_->acceptsCard(static_cast<uint8_t>(card))) return true;
+    if (mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return true;
+    linkArmed_ = false;
+    linkCard_ = static_cast<uint8_t>(card);
+    linkConfirm_ = false;
+    job_ = Job::Link;
+    mailbox_.store(Mailbox::Queued, std::memory_order_release);
+    return true;
+}
+
+bool MissionStore::confirmLink(const profile_storage::LinkIdentity& link, uint8_t card) {
+    collect();
+    if (!registration_ || !ready_ || linkArmed_ || linkReplyReady_ ||
+        (greeting_.profileId && greeting_.profileId != link.profileId) ||
+        mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return false;
+    link_ = link;
+    linkCard_ = card;
+    linkConfirm_ = true;
+    job_ = Job::Link;
+    mailbox_.store(Mailbox::Queued, std::memory_order_release);
+    return true;
+}
+
+bool MissionStore::takeLinkResult(profile_storage::LinkResult& result) {
+    collect();
+    if (!linkReplyReady_) return false;
+    result = linkReply_.result;
+    linkReplyReady_ = false;
+    return true;
+}
+
+bool MissionStore::readPendingLink(uint32_t robotId, uint32_t generation, PendingLink& pending) {
+    collect();
+    pending = {};
+    if (!ready_ || robotId != state_.robotId || generation != state_.generation ||
+        !state_.pendingLink.transactionId) return false;
+    pending = state_.pendingLink;
+    return true;
+}
+
+bool MissionStore::takeGreeting(profile_storage::ProfileGreeting& greeting) {
+    collect();
+    if (!greeting_.profileId) return false;
+    greeting = greeting_;
+    greeting_ = {};
+    return true;
+}
+
+void MissionStore::serviceLink() {
+    if (job_ == Job::Provision) {
+        const auto robotId = writeState_.robotId;
+        const auto generation = writeState_.generation;
+        if (!prepareDirectory_ || prepareDirectory_(prepareDirectoryContext_))
+            banks_.initialize(writeState_);
+        const auto result = banks_.load(writeState_);
+        linkSnapshotReady_ = result == profile_storage::LoadResult::Ready;
+        linkReply_ = {linkSnapshotReady_ && writeState_.robotId == robotId && writeState_.generation == generation
+            ? profile_storage::LinkResult::Provisioned
+            : result == profile_storage::LoadResult::Empty ? profile_storage::LinkResult::StorageError
+                                                           : profile_storage::LinkResult::RecoveryRequired};
+        if (linkReply_.result == profile_storage::LinkResult::RecoveryRequired)
+            linkSnapshotReady_ = false;
+        mailbox_.store(Mailbox::LinkDone, std::memory_order_release);
+        return;
+    }
+    if (linkConfirm_) linkReply_ = registration_->confirm(link_, linkCard_);
+    else linkReply_ = {registration_->stage(link_, linkName_, linkCard_)};
+    linkSnapshotReady_ = banks_.load(writeState_) == profile_storage::LoadResult::Ready;
+    if (!linkSnapshotReady_) linkReply_ = {profile_storage::LinkResult::RecoveryRequired};
+    mailbox_.store(Mailbox::LinkDone, std::memory_order_release);
+}
+
 void MissionStore::requestReservation() {
     if (state_.reservedThrough == UINT32_MAX) return;
     const uint32_t left = UINT32_MAX - state_.reservedThrough;
@@ -94,6 +273,14 @@ void MissionStore::requestReservation() {
 void MissionStore::service() {
     const auto stage = mailbox_.load(std::memory_order_acquire);
     if (stage != Mailbox::Queued && stage != Mailbox::Reconciling) return;
+    if (job_ == Job::Link || job_ == Job::Provision) {
+        serviceLink();
+        return;
+    }
+    if (job_ == Job::Program) {
+        serviceProgram();
+        return;
+    }
     if (stage == Mailbox::Queued && banks_.save(writeState_)) {
         mailbox_.store(Mailbox::Saved, std::memory_order_release);
         return;
@@ -123,6 +310,33 @@ void MissionStore::service() {
 
 void MissionStore::collect() {
     const auto stage = mailbox_.load(std::memory_order_acquire);
+    if (stage == Mailbox::LinkDone) {
+        if (linkSnapshotReady_) {
+            ready_ = true;
+            canProvision_ = false;
+            state_ = writeState_;
+            protectsPrograms_ = protectsPrograms_ || state_.pendingLink.transactionId || state_.activeId;
+            if (linkReply_.greeting.profileId) greeting_ = linkReply_.greeting;
+        } else {
+            ready_ = false;
+            canProvision_ = job_ == Job::Provision &&
+                            linkReply_.result == profile_storage::LinkResult::StorageError;
+            if (!canProvision_) protectsPrograms_ = true;
+        }
+        linkReplyReady_ = true;
+        mailbox_.store(Mailbox::Idle, std::memory_order_release);
+        if (ready_ && state_.activeId && !nextAttempt_) requestReservation();
+        return;
+    }
+    if (stage == Mailbox::ProgramDone) {
+        if (!programSnapshotReady_)
+            ready_ = false;
+        else
+            state_ = writeState_;
+        programReplyReady_ = true;
+        mailbox_.store(Mailbox::Idle, std::memory_order_release);
+        return;
+    }
     if (stage != Mailbox::Saved && stage != Mailbox::Unapplied) return;
     state_ = writeState_;
     if (stage == Mailbox::Saved && job_ == Job::Reserve) nextAttempt_ = reservationFirst_;
@@ -182,7 +396,7 @@ mission::CommitReply MissionStore::commit(const mission::Candidate& candidate) {
             pending_.evidence == candidate.evidence &&
             pending_.expectedRevision == candidate.expectedRevision) return {CommitStatus::PENDING};
         const auto* child = activeChild();
-        if (job_ == Job::Pet && child && child->id == key.profileId &&
+        if ((job_ == Job::Pet || job_ == Job::Program || job_ == Job::Link) && child && child->id == key.profileId &&
             key.attemptId == issuedAttempt_) return {CommitStatus::PENDING};
         return {};
     }

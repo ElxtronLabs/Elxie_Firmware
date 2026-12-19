@@ -8,12 +8,14 @@ namespace {
 constexpr uint8_t kStaged = 0x5a;
 constexpr uint8_t kCommitted = 0xa5;
 constexpr uint32_t kMagic = 0x50584c45;  // ELXP in little endian
-constexpr uint16_t kVersion = 2;
+constexpr uint16_t kVersion = 3;
 constexpr size_t kChildBytes = 8 + 1 + sizeof(profiles::Child::displayName) + 8 +
     mission::MISSION_COUNT * 5 + 1 + 4 + profiles::kProgramSlots * 8;
 constexpr size_t kV1BodyBytes = 5 * 8 + profiles::kChildSlots * kChildBytes;
 constexpr size_t kReceiptBytes = 2 * 4 + 4 + 4 + 8;
-constexpr size_t kBodyBytes = kV1BodyBytes + 1 + profiles::kMissionJournalCapacity * kReceiptBytes;
+constexpr size_t kV2BodyBytes = kV1BodyBytes + 1 + profiles::kMissionJournalCapacity * kReceiptBytes;
+constexpr size_t kLinkBytes = 8 + 4 + 1 + sizeof(profiles::PendingLink::displayName);
+constexpr size_t kBodyBytes = kV2BodyBytes + profiles::kChildSlots * 8 + kLinkBytes;
 constexpr size_t kRecordBytes = 1 + 4 + 2 + 2 + 8 + kBodyBytes + 4;
 
 template<typename T>
@@ -85,12 +87,18 @@ void encode(uint8_t* bytes, uint64_t sequence, const profiles::ProfileState& sta
         put(cursor, entry.progressRevision);
         put(cursor, entry.syncRevision);
     }
+    for (const auto& child : state.children) put(cursor, child.linkTransactionId);
+    put(cursor, state.pendingLink.transactionId);
+    put(cursor, state.pendingLink.profileId);
+    put(cursor, state.pendingLink.card);
+    for (auto c : state.pendingLink.displayName) put(cursor, static_cast<uint8_t>(c));
     put(cursor, checksum(bytes + 1, kRecordBytes - 5));
 }
 
 bool decode(const uint8_t* bytes, size_t size, uint64_t& sequence, profiles::ProfileState& state) {
     constexpr size_t kV1RecordBytes = kRecordBytes - kBodyBytes + kV1BodyBytes;
-    if (size != kV1RecordBytes && size != kRecordBytes) return false;
+    constexpr size_t kV2RecordBytes = kRecordBytes - kBodyBytes + kV2BodyBytes;
+    if (size != kV1RecordBytes && size != kV2RecordBytes && size != kRecordBytes) return false;
     const auto* crcCursor = bytes + size - 4;
     uint32_t crc;
     get(crcCursor, crc);
@@ -103,8 +111,9 @@ bool decode(const uint8_t* bytes, size_t size, uint64_t& sequence, profiles::Pro
     get(cursor, length);
     get(cursor, sequence);
     const bool v1 = version == 1 && length == kV1BodyBytes && size == kV1RecordBytes;
-    const bool v2 = version == kVersion && length == kBodyBytes && size == kRecordBytes;
-    if (magic != kMagic || (!v1 && !v2) || !sequence) return false;
+    const bool v2 = version == 2 && length == kV2BodyBytes && size == kV2RecordBytes;
+    const bool v3 = version == kVersion && length == kBodyBytes && size == kRecordBytes;
+    if (magic != kMagic || (!v1 && !v2 && !v3) || !sequence) return false;
     if (!getLegacyUint32(cursor, state.robotId)) return false;
     if (!getLegacyUint32(cursor, state.generation)) return false;
     if (!getLegacyUint32(cursor, state.activeId)) return false;
@@ -122,7 +131,7 @@ bool decode(const uint8_t* bytes, size_t size, uint64_t& sequence, profiles::Pro
         get(cursor, child.rewards);
         for (auto& id : child.programIds) get(cursor, id);
     }
-    if (v2) {
+    if (!v1) {
         get(cursor, state.missionJournalSize);
         for (auto& entry : state.missionJournal) {
             uint8_t missionId;
@@ -136,6 +145,13 @@ bool decode(const uint8_t* bytes, size_t size, uint64_t& sequence, profiles::Pro
             get(cursor, entry.progressRevision);
             get(cursor, entry.syncRevision);
         }
+    }
+    if (v3) {
+        for (auto& child : state.children) get(cursor, child.linkTransactionId);
+        get(cursor, state.pendingLink.transactionId);
+        get(cursor, state.pendingLink.profileId);
+        get(cursor, state.pendingLink.card);
+        memcpy(state.pendingLink.displayName, cursor, sizeof state.pendingLink.displayName);
     }
     return state.valid();
 }
@@ -184,13 +200,14 @@ LoadResult ProfileBanks::load(profiles::ProfileState& out) {
     return status_ = LoadResult::Ready;
 }
 
-bool ProfileBanks::writeBank(unsigned bank, uint64_t seq, const profiles::ProfileState& state) {
+bool ProfileBanks::writeBank(unsigned bank, uint64_t seq, const profiles::ProfileState& state,
+                             Prepare prepare, void* context) {
     status_ = LoadResult::RecoveryRequired;
     uint8_t expected[kRecordBytes];
     uint8_t actual[kRecordBytes];
     size_t length = 0;
     encode(expected, seq, state);
-    if (!files_.write(bank, 0, expected, 1) ||
+    if (!files_.write(bank, 0, expected, 1) || (prepare && !prepare(context)) ||
         !files_.write(bank, 1, expected + 1, sizeof expected - 1) ||
         files_.read(bank, actual, sizeof actual, length) != BankRead::Present ||
         length != sizeof actual || memcmp(expected, actual, sizeof actual) != 0) return false;
@@ -216,11 +233,11 @@ bool ProfileBanks::initialize(const profiles::ProfileState& state) {
            files_.write(1, 0, &kStaged, 1) && writeBank(0, 1, state);
 }
 
-bool ProfileBanks::save(const profiles::ProfileState& state) {
+bool ProfileBanks::save(const profiles::ProfileState& state, Prepare prepare, void* context) {
     return status_ == LoadResult::Ready && sequence_ != UINT64_MAX && state.valid() &&
            state.robotId == robotId_ && state.generation == generation_ &&
            state.reservedThrough >= reservedThrough_ &&
-           writeBank(1 - activeBank_, sequence_ + 1, state);
+           writeBank(1 - activeBank_, sequence_ + 1, state, prepare, context);
 }
 
 bool ProfileBanks::reserveAttempts(uint64_t count, profiles::ProfileState& state,

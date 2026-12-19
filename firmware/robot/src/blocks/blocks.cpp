@@ -88,9 +88,16 @@ static void onCommand(uint8_t) {
   }
 }
 
-// A code card went into the slot.
+static bool (*profileCardHandler)(int8_t) = nullptr;
+
+void setProfileCardHandler(bool (*handler)(int8_t)) {
+  profileCardHandler = handler;
+}
+
+// One debounced event, routed once.
 static void onCard(int8_t ev) {
   if (EspNowManager::getInstance().isPairing()) return;
+  if (profileCardHandler && profileCardHandler(ev)) return;
   if (cardcode::active()) {
     cardcode::onCard(ev);
     return;
@@ -247,7 +254,10 @@ void loop() {
   cards::poll(millis());
   const int8_t card = cards::takeEvent();
   if (card != cards::NONE) onCard(card);
-  if (!g_active) return;
+  if (!g_active) {
+    app::pollProfilePrograms(false);
+    return;
+  }
 
   // The game code switched to RC or a game (app command): hand the robot back.
   if (g_robot->getState().mode != TopLevelState::BLOCKS) {

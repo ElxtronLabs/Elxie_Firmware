@@ -4,6 +4,7 @@
 #include <limits.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/stat.h>
 
 namespace profile_storage {
 namespace {
@@ -15,6 +16,12 @@ bool bankPath(char (&path)[256], const char* directory, unsigned bank) {
 }
 
 }  // namespace
+
+bool ProfileBankFiles::prepareDirectory() const {
+    if (mkdir(directory_, 0775) == 0) return true;
+    struct stat directory;
+    return errno == EEXIST && stat(directory_, &directory) == 0 && S_ISDIR(directory.st_mode);
+}
 
 BankRead ProfileBankFiles::read(unsigned bank, uint8_t* bytes, size_t capacity, size_t& length) {
     length = 0;

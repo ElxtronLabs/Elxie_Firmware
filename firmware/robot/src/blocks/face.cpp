@@ -22,7 +22,7 @@ static Adafruit_SSD1306* s_display = nullptr;  // owned by DisplayController
 static volatile bool s_active = false;         // false: the game code owns the screen
 static portMUX_TYPE g_mux = portMUX_INITIALIZER_UNLOCKED;  // guards g_state
 
-enum Mode : uint8_t { M_EYES, M_TEXT, M_NUMBER, M_BLANK, M_MENU, M_MESSAGE, M_ICON, M_ANIM, M_CANVAS, M_CAROUSEL };
+enum Mode : uint8_t { M_EYES, M_TEXT, M_NUMBER, M_BLANK, M_MENU, M_MESSAGE, M_ICON, M_ANIM, M_CANVAS, M_CAROUSEL, M_GREETING };
 
 struct FaceState {
   uint8_t mode = M_EYES;
@@ -31,6 +31,7 @@ struct FaceState {
   uint32_t blinkReq = 0;
   float number = 0;
   char text[40] = {0};
+  char profileName[65] = {0};
   char small[24] = {0};
   char items[6][18] = {{0}};
   uint8_t count = 0, selected = 0;
@@ -168,6 +169,11 @@ void Face::menu(const char* title, const char* const* items, uint8_t count, uint
 void Face::message(const char* big, const char* small) {
   LOCKED(g_state.mode = M_MESSAGE; strlcpy(g_state.text, big, sizeof g_state.text);
          strlcpy(g_state.small, small ? small : "", sizeof g_state.small));
+}
+
+void Face::greeting(const char* name) {
+  LOCKED(g_state.mode = M_GREETING; strlcpy(g_state.profileName, name, sizeof g_state.profileName);
+         g_state.textSince = millis());
 }
 
 uint8_t Face::expression() const { return g_state.expr; }
@@ -523,6 +529,20 @@ static void render(const FaceState& s, uint32_t now) {
       for (int i = 0; i < n; ++i) {
         if (i == s.selected) u8g2_DrawDisc(&oled, x0 + i * 8, 61, 2, U8G2_DRAW_ALL);
         else u8g2_DrawCircle(&oled, x0 + i * 8, 61, 1, U8G2_DRAW_ALL);
+      }
+      break;
+    }
+    case M_GREETING: {
+      u8g2_SetFont(&oled, u8g2_font_helvB12_tr);
+      drawCentered("Hello,", 23);
+      u8g2_SetFont(&oled, u8g2_font_helvB12_tf);
+      const int width = u8g2_GetUTF8Width(&oled, s.profileName);
+      if (width <= OLED_WIDTH - 4) drawCentered(s.profileName, 50);
+      else {
+        const int maxScroll = width - OLED_WIDTH + 4;
+        const uint32_t elapsed = now - s.textSince;
+        const int scroll = elapsed > 500 ? static_cast<int>((elapsed - 500) / 12) : 0;
+        u8g2_DrawUTF8(&oled, 2 - min(scroll, maxScroll), 50, s.profileName);
       }
       break;
     }

@@ -22,12 +22,16 @@ public:
     LoadResult load(profiles::ProfileState& out);
     // Call only as part of verified provisioning of the profile store.
     bool initialize(const profiles::ProfileState& state);
-    bool save(const profiles::ProfileState& state);
+    // Optional blob staging runs after the inactive bank is invalidated and
+    // before the new metadata is written. It must run on the same storage worker.
+    using Prepare = bool (*)(void*);
+    bool save(const profiles::ProfileState& state, Prepare prepare = nullptr, void* context = nullptr);
     bool reserveAttempts(uint64_t count, profiles::ProfileState& state,
                          uint32_t& first);
 
 private:
-    bool writeBank(unsigned bank, uint64_t seq, const profiles::ProfileState& state);
+    bool writeBank(unsigned bank, uint64_t seq, const profiles::ProfileState& state,
+                   Prepare prepare = nullptr, void* context = nullptr);
     BankFiles& files_;
     LoadResult status_ = LoadResult::RecoveryRequired;
     unsigned activeBank_ = 0;

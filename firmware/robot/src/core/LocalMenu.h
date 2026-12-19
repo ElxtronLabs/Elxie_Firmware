@@ -24,6 +24,7 @@ public:
     void update(bool batteryLow, bool remoteConnected, bool pairing, bool blush = false);
     void handleInput(const InputEvent &event);
     void reset();
+    void greetProfile(const char* name);
 
     MenuScreen getScreen() const { return currentScreen; }
 
@@ -49,6 +50,8 @@ private:
     bool faceOwned = false;            // the face engine draws the screen (robot idle)
     uint8_t shownEyes = 0xFF;          // expression shown last (0xFF = none)
     unsigned long lastFreeRideDraw = 0;
+    unsigned long greetingStarted = 0;
+    unsigned long greetingDuration = 0;
 };
 
 #endif // LOCAL_MENU_H

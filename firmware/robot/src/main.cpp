@@ -1,4 +1,7 @@
 #include <Arduino.h>
+// Load generated VM enums before the OLED library defines its color macros.
+#include "blocks/app.h"
+#include "blocks/robot_host.h"
 #include "config/BoardConfig.h"
 #include "core/RobotTypes.h"
 #include "core/RobotState.h"
@@ -56,7 +59,16 @@ static mission::SimProfiles simProfiles;
 #else
 static profile_storage::ProfileBankFiles missionBankFiles;
 static profile_storage::ProfileBanks missionBanks(missionBankFiles);
-static profiles::MissionStore missionStore(missionBanks);
+static profile_storage::FlashProgramFiles programFiles;
+static profile_storage::ProfilePrograms programStore(missionBanks, programFiles,
+                                                      RobotHost::syscallSupported, RobotHost::eventSupported);
+// Set only after the physical profile card patterns have been reviewed.
+#ifndef ELXIE_PROFILE_CARD_MASK
+#define ELXIE_PROFILE_CARD_MASK 0u
+#endif
+static profile_storage::ProfileRegistration profileRegistration(missionBanks, ELXIE_PROFILE_CARD_MASK);
+static profiles::MissionStore missionStore(missionBanks, &programStore, &profileRegistration);
+static bool profileWorkerReady = false;
 
 static void serviceMissionStorage(void *context)
 {
@@ -159,12 +171,16 @@ void setup()
     missionHost.begin(&displayController, &ledController, &buzzerController, &simProfiles, &simProfiles);
 #else
     constexpr uint32_t storageStackBytes = 6144;
-    const bool ready = missionStore.begin() &&
+    const bool existingProfiles = missionStore.begin();
+    profileWorkerReady = (existingProfiles || missionStore.canProvision()) &&
         xTaskCreate(serviceMissionStorage, "missionStorage", storageStackBytes, &missionStore,
                     tskIDLE_PRIORITY + 1, nullptr) == pdPASS;
-    if (!ready)
+    if (!profileWorkerReady)
         Serial.println("[MISSIONS] Profile storage unavailable. Check setup or recovery.");
-    auto* store = ready ? &missionStore : nullptr;
+    auto* store = profileWorkerReady ? &missionStore : nullptr;
+    if (profileWorkerReady)
+        blocks::setProfileCardHandler([](int8_t card) { return missionStore.consumeLinkCard(card); });
+    app::configureProfilePrograms(missionStore.protectsPrograms(), store);
     missionHost.begin(&displayController, &ledController, &buzzerController, store, store);
 #endif
     robotController.setMissionHost(&missionHost);
@@ -214,6 +230,19 @@ void loop()
     // 4. Petting at home (hold the touch pad), then the home screen: idle eyes (blushing
     //    while petted), or the icon menu once the remote is used; Free Ride screen
     const bool atHome = !blocksMode && !pairingMode && robotController.getState().mode == TopLevelState::IDLE;
+#ifndef ELXIE_SIM_PROFILES
+    if (profileWorkerReady)
+    {
+        if (pairingMode) missionStore.cancelLinkCapture();
+        // Collect before routing app commands so protected slots are never exposed.
+        missionStore.active();
+        if (missionStore.protectsPrograms() != app::profileProgramsProtected())
+            app::configureProfilePrograms(missionStore.protectsPrograms(), &missionStore);
+        profile_storage::ProfileGreeting greeting;
+        if (atHome && !batteryManager.isLow() && missionStore.takeGreeting(greeting))
+            localMenu.greetProfile(greeting.displayName);
+    }
+#endif
     petMode.update(atHome, atHome && sensorManager.getSnapshot().touchActive);
     if (!blocksMode)
     {

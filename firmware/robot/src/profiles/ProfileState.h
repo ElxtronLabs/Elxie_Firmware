@@ -17,7 +17,9 @@ struct Child {
     uint32_t evidence[mission::MISSION_COUNT]{};
     uint8_t petScore = 0;
     uint32_t rewards = 0;
+    // Physical copy reference for each slot: 0 = empty, 1 or 2 = committed copy.
     uint64_t programIds[kProgramSlots]{};
+    uint64_t linkTransactionId = 0;
 };
 
 inline constexpr unsigned kMissionJournalCapacity = 8;
@@ -33,6 +35,13 @@ struct MissionReceipt {
     uint64_t syncRevision = 0;
 };
 
+struct PendingLink {
+    uint64_t transactionId = 0;
+    uint32_t profileId = 0;
+    uint8_t card = 0;
+    char displayName[kNameBytes + 1]{};
+};
+
 struct ProfileState {
     uint32_t robotId = 0;
     uint32_t generation = 0;
@@ -43,6 +52,7 @@ struct ProfileState {
     // Oldest to newest. A journal entry is also the receipt for that attempt.
     uint8_t missionJournalSize = 0;
     MissionReceipt missionJournal[kMissionJournalCapacity]{};
+    PendingLink pendingLink{};
 
     bool valid() const;
 };

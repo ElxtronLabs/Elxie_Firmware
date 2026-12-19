@@ -1,4 +1,6 @@
 #include "storage/ProfileBankFiles.h"
+#include "storage/ProfilePrograms.h"
+#include "storage/ProfileRegistration.h"
 #include "profiles/MissionStore.h"
 #include "games/missions/MissionRunner.h"
 
@@ -204,6 +206,273 @@ static void testZoomZoom(const profiles::ProfileState& initial) {
     assert(saved.children[1].progress.bestStars[0] == 0);
 }
 
+class InterruptedPrograms final : public ProgramFiles {
+public:
+    explicit InterruptedPrograms(FlashProgramFiles& files) : files_(files) {}
+    bool tear = false;
+    bool corruptReadback = false;
+
+    bool read(const ProgramFileKey& key, uint8_t* bytes, size_t capacity, size_t& length) override {
+        if (!files_.read(key, bytes, capacity, length)) return false;
+        if (corruptReadback && length) bytes[0] ^= 1;
+        return true;
+    }
+
+    bool write(const ProgramFileKey& key, const uint8_t* bytes, size_t length) override {
+        if (tear) {
+            files_.write(key, bytes, length / 2);
+            return false;
+        }
+        return files_.write(key, bytes, length);
+    }
+
+private:
+    FlashProgramFiles& files_;
+};
+
+static std::vector<uint8_t> makeProgram(const char* name) {
+    std::vector<uint8_t> bytes(elx::HEADER_SIZE + elx::SCRIPT_ENTRY_SIZE + 1 + 4);
+    memcpy(bytes.data(), "ELXB", 4);
+    bytes[4] = elx::BYTECODE_VERSION;
+    bytes[6] = 1;
+    bytes[8] = 1;
+    memcpy(bytes.data() + 12, name, strlen(name));
+    bytes[elx::HEADER_SIZE] = elx::EV_START;
+    bytes[elx::HEADER_SIZE + elx::SCRIPT_ENTRY_SIZE] = elx::OP_END;
+    const uint32_t crc = elx::crc32(bytes.data(), bytes.size() - 4);
+    for (unsigned i = 0; i < 4; ++i)
+        bytes[bytes.size() - 4 + i] = static_cast<uint8_t>(crc >> (i * 8));
+    return bytes;
+}
+
+static void testProgramSlots(const profiles::ProfileState& initial, const char* directory) {
+    FaultFiles metadata;
+    ProfileBanks banks(metadata);
+    assert(banks.initialize(initial));
+    FlashProgramFiles disk(directory);
+    InterruptedPrograms files(disk);
+    ProfilePrograms slots(banks, files, nullptr, nullptr);
+    const mission::ProfileInfo maya{true, initial.robotId, initial.generation, 11};
+    const mission::ProfileInfo arun{true, initial.robotId, initial.generation, 22};
+    auto stale = maya;
+    ++stale.generation;
+    const auto first = makeProgram("Maya drive");
+    const auto second = makeProgram("Arun spin");
+    const auto replacement = makeProgram("Maya turn");
+
+    uint8_t bytes[elx::LIMIT_MAX_PROGRAM_BYTES];
+    size_t length = 0;
+    ProgramInfo list[profiles::kProgramSlots];
+    const auto expect = [&](const mission::ProfileInfo& owner, const std::vector<uint8_t>& expected) {
+        assert(slots.load(owner, 0, bytes, sizeof bytes, length) == ProgramResult::Ok);
+        assert(length == expected.size() && memcmp(bytes, expected.data(), length) == 0);
+    };
+    const auto select = [&](uint32_t id) {
+        profiles::ProfileState state;
+        assert(banks.load(state) == LoadResult::Ready);
+        state.activeId = id;
+        assert(banks.save(state));
+    };
+
+    assert(slots.load(maya, 0, bytes, sizeof bytes, length) == ProgramResult::Empty);
+    assert(slots.save(arun, 0, second.data(), second.size()) == ProgramResult::Rejected);
+    assert(slots.save(stale, 0, first.data(), first.size()) == ProgramResult::Rejected);
+    assert(slots.save(maya, profiles::kProgramSlots, first.data(), first.size()) == ProgramResult::Rejected);
+    assert(slots.save(maya, 0, first.data(), elx::LIMIT_MAX_PROGRAM_BYTES + 1) == ProgramResult::Rejected);
+    assert(slots.save(maya, 0, first.data(), first.size() - 1) == ProgramResult::Rejected);
+    assert(slots.save(maya, 0, first.data(), first.size()) == ProgramResult::Ok);
+    assert(slots.list(maya, list) == ProgramResult::Ok);
+    assert(list[0].size == first.size() && strcmp(list[0].name, "Maya drive") == 0);
+    assert(list[1].size == 0);
+    assert(slots.load(maya, 0, bytes, 1, length) == ProgramResult::Rejected && length == 0);
+    select(arun.profileId);
+    assert(slots.save(arun, 0, second.data(), second.size()) == ProgramResult::Ok);
+    assert(slots.erase(maya, 0) == ProgramResult::Rejected);
+
+    ProfileBanks reopened(metadata);
+    ProfilePrograms afterRestart(reopened, disk, nullptr, nullptr);
+    assert(afterRestart.load(arun, 0, bytes, sizeof bytes, length) == ProgramResult::Ok);
+    assert(length == second.size() && memcmp(bytes, second.data(), length) == 0);
+
+    select(maya.profileId);
+    files.tear = true;
+    assert(slots.save(maya, 0, replacement.data(), replacement.size()) == ProgramResult::IoError);
+    files.tear = false;
+    expect(maya, first);
+    files.corruptReadback = true;
+    assert(slots.save(maya, 0, replacement.data(), replacement.size()) == ProgramResult::IoError);
+    files.corruptReadback = false;
+    expect(maya, first);
+
+    metadata.failWrite = metadata.writes + 3;
+    metadata.writeBeforeFailure = true;
+    assert(slots.save(maya, 0, replacement.data(), replacement.size()) == ProgramResult::Ok);
+    expect(maya, replacement);
+    // If the older bank cannot be invalidated, its referenced copy stays intact.
+    metadata.failWrite = metadata.writes + 1;
+    metadata.writeBeforeFailure = false;
+    assert(slots.save(maya, 0, second.data(), second.size()) == ProgramResult::IoError);
+    const ProgramFileKey olderCopy{maya.robotId, maya.generation, maya.profileId, 0, 1};
+    assert(disk.read(olderCopy, bytes, sizeof bytes, length));
+    assert(length == first.size() && memcmp(bytes, first.data(), length) == 0);
+    expect(maya, replacement);
+    assert(slots.erase(maya, 0) == ProgramResult::Ok);
+    assert(slots.load(maya, 0, bytes, sizeof bytes, length) == ProgramResult::Empty);
+    select(arun.profileId);
+    expect(arun, second);
+}
+
+static void testProgramWorker(const profiles::ProfileState& initial, const char* directory) {
+    FaultFiles metadata;
+    ProfileBanks banks(metadata);
+    assert(banks.initialize(initial));
+    FlashProgramFiles disk(directory);
+    ProfilePrograms programs(banks, disk, nullptr, nullptr);
+    profiles::MissionStore worker(banks, &programs);
+    using Op = profiles::MissionStore::ProgramOperation;
+    assert(worker.begin() && worker.protectsPrograms());
+    worker.service();
+    const auto maya = worker.active();
+    auto arun = maya;
+    arun.profileId = 22;
+    const auto image = makeProgram("Worker program");
+
+    assert(!worker.requestProgram(arun, Op::List));
+    assert(worker.requestProgram(maya, Op::Save, 1, image.data(), image.size()));
+    assert(!worker.requestProgram(maya, Op::Load, 1));
+    profiles::MissionStore::ProgramReply reply{};
+    assert(!worker.takeProgramReply(reply));
+    worker.service();
+    assert(!worker.requestProgram(maya, Op::Load, 1)); // Keep the previous reply until consumed.
+    assert(worker.takeProgramReply(reply) && reply.status == ProgramResult::Ok);
+
+    assert(worker.setPetScore(maya, 40));
+    assert(worker.checkpointPet(1, true) == profiles::MissionStore::PetCheckpoint::Pending);
+    worker.service();
+    assert(worker.checkpointPet(2, true) == profiles::MissionStore::PetCheckpoint::Clean);
+    assert(worker.requestProgram(maya, Op::Load, 1));
+    worker.service();
+    assert(worker.takeProgramReply(reply) && reply.status == ProgramResult::Ok);
+    assert(reply.length == image.size() && memcmp(reply.bytes, image.data(), reply.length) == 0);
+    assert(worker.requestProgram(maya, Op::List));
+    worker.service();
+    assert(worker.takeProgramReply(reply) && reply.status == ProgramResult::Ok);
+    assert(reply.slots[1].size == image.size() && reply.slots[0].size == 0);
+    assert(worker.requestProgram(maya, Op::Erase, 1));
+    worker.service();
+    assert(worker.takeProgramReply(reply) && reply.status == ProgramResult::Ok);
+    assert(worker.requestProgram(maya, Op::Load, 1));
+    worker.service();
+    assert(worker.takeProgramReply(reply) && reply.status == ProgramResult::Empty);
+}
+
+static void testRegistration() {
+    FaultFiles files;
+    ProfileBanks banks(files);
+    constexpr uint32_t testCards = (uint32_t{1} << 3) | (uint32_t{1} << 12) | (uint32_t{1} << 13);
+    ProfileRegistration registration(banks, testCards);
+    const LinkIdentity maya{100, 1, 11, 0x100000001ULL};
+    const LinkIdentity arun{100, 1, 22, 0x100000002ULL};
+    assert(registration.stage(maya, "Maya", 12) == LinkResult::Empty);
+    assert(banks.initialize({100, 1}));
+    assert(registration.stage(maya, "Maya", 3) == LinkResult::Rejected); // Instruction card.
+    assert(registration.stage(maya, "Maya", 14) == LinkResult::Rejected);
+    assert(registration.stage(maya, "", 12) == LinkResult::Rejected);
+    auto foreign = maya;
+    ++foreign.generation;
+    assert(registration.stage(foreign, "Maya", 12) == LinkResult::Rejected);
+    assert(registration.confirm(maya, 12).result == LinkResult::Conflict);
+
+    assert(registration.stage(maya, "Maya", 12) == LinkResult::PendingConfirmation);
+    auto writes = files.writes;
+    assert(registration.stage(maya, "Maya", 12) == LinkResult::PendingConfirmation);
+    assert(files.writes == writes);
+    assert(registration.stage(maya, "Changed", 12) == LinkResult::Conflict);
+    assert(registration.stage(arun, "Arun", 13) == LinkResult::Conflict);
+    ProfileBanks rebooted(files);
+    ProfileRegistration resumed(rebooted, testCards);
+    profiles::ProfileState state;
+    profiles::PendingLink link;
+    assert(resumed.pending(100, 1, link) == LinkResult::PendingConfirmation);
+    assert(link.transactionId == maya.transactionId && strcmp(link.displayName, "Maya") == 0);
+    assert(rebooted.load(state) == LoadResult::Ready && !state.activeId && !state.children[0].id);
+    profiles::MissionStore unlinked(rebooted);
+    assert(unlinked.begin() && unlinked.protectsPrograms() && !unlinked.active().valid);
+    assert(resumed.confirm(maya, 13).result == LinkResult::Conflict);
+
+    files.failWrite = files.writes + 2;
+    const auto failed = resumed.confirm(maya, 12);
+    assert(failed.result == LinkResult::StorageError && !failed.greeting.profileId);
+    assert(resumed.pending(100, 1, link) == LinkResult::PendingConfirmation);
+    files.failWrite = files.writes + 3;
+    files.writeBeforeFailure = true;
+    const auto confirmed = resumed.confirm(maya, 12);
+    assert(confirmed.result == LinkResult::Registered && confirmed.greeting.profileId == 11);
+    assert(strcmp(confirmed.greeting.displayName, "Maya") == 0);
+    writes = files.writes;
+    const auto duplicate = resumed.confirm(maya, 12);
+    assert(duplicate.result == LinkResult::AlreadyRegistered && !duplicate.greeting.profileId);
+    assert(files.writes == writes);
+
+    assert(resumed.stage(arun, "Arun", 12) == LinkResult::Rejected);
+    assert(resumed.stage(arun, "Arun", 13) == LinkResult::PendingConfirmation);
+    const auto second = resumed.confirm(arun, 13);
+    assert(second.result == LinkResult::Registered && second.greeting.profileId == 22);
+    assert(strcmp(second.greeting.displayName, "Arun") == 0);
+    assert(rebooted.load(state) == LoadResult::Ready);
+    assert(state.activeId == 11 && state.children[1].id == 22 && state.syncRevision == 2);
+    assert(!state.pendingLink.transactionId);
+    const LinkIdentity third{100, 1, 33, 99};
+    assert(resumed.stage(third, "Third", 0) == LinkResult::Rejected);
+    // Even an available card pattern cannot add a third child.
+    ProfileRegistration extended(rebooted, testCards | 1);
+    assert(extended.stage(third, "Third", 0) == LinkResult::Rejected);
+}
+
+static void testRegistrationWorker() {
+    FaultFiles files;
+    ProfileBanks banks(files);
+    ProfileRegistration registration(banks, uint32_t{1} << 12);
+    profiles::MissionStore store(banks, nullptr, &registration);
+    const LinkIdentity maya{100, 1, 11, 500};
+    assert(!store.begin() && store.canProvision());
+    assert(store.requestProvision(100, 1));
+    store.service();
+    LinkResult reply;
+    assert(store.takeLinkResult(reply) && reply == LinkResult::Provisioned);
+    assert(!store.canProvision() && !store.active().valid);
+    assert(!store.armLink(maya, "Maya", false));
+    assert(!store.consumeLinkCard(12));
+    assert(store.armLink(maya, "Maya", true));
+    store.cancelLinkCapture();
+    assert(!store.consumeLinkCard(12));
+    assert(store.armLink(maya, "Maya", true));
+    assert(store.consumeLinkCard(3)); // An instruction card is ignored during capture.
+    assert(!store.takeLinkResult(reply));
+    assert(store.consumeLinkCard(12));
+    assert(!store.consumeLinkCard(12));
+    assert(!store.active().valid);
+    store.service();
+    assert(store.takeLinkResult(reply) && reply == LinkResult::PendingConfirmation);
+    assert(store.protectsPrograms());
+    profiles::PendingLink pending;
+    assert(!store.readPendingLink(100, 2, pending));
+    assert(store.readPendingLink(100, 1, pending) && pending.card == 12);
+    ProfileGreeting greeting;
+    assert(!store.takeGreeting(greeting));
+    assert(store.confirmLink(maya, 12));
+    store.service();
+    assert(store.takeLinkResult(reply) && reply == LinkResult::Registered);
+    assert(store.active().profileId == 11);
+    assert(store.takeGreeting(greeting) && strcmp(greeting.displayName, "Maya") == 0);
+    assert(!store.takeGreeting(greeting));
+    store.service(); // First child gets an attempt range.
+    assert(store.confirmLink(maya, 12));
+    store.service();
+    assert(store.takeLinkResult(reply) && reply == LinkResult::AlreadyRegistered);
+    assert(!store.takeGreeting(greeting));
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     profiles::ProfileDirectory directory;
@@ -214,6 +483,10 @@ int main(int argc, char** argv) {
     testMissionStore(old);
     testPetCheckpoint(old);
     testZoomZoom(old);
+    testProgramSlots(old, argv[1]);
+    testProgramWorker(old, argv[1]);
+    testRegistration();
+    testRegistrationWorker();
     auto next = old;
     next.activeId = 22;
     next.children[0].progress.bestStars[0] = 2;
