@@ -55,11 +55,11 @@ Proposed paths relative to [robot source](../../firmware/robot/src/). Reuse exis
 
 ### First shared test interface
 
-Agree on these semantics before either team implements adapters. Use a deterministic host harness in `firmware/robot/test_host/missions/` and run the same scenarios against fake and production services.
+Use the [mission proposal](MISSION_ENGINE.md) and [profile storage baseline](PROFILE_STORAGE_BASELINE.md) for the four proposed port operations. Agree on these semantics before either team implements adapters. Use a deterministic host harness in `firmware/robot/test_host/missions/` and run the same scenarios against fake and production services.
 
 1. **Begin** takes an unlocked mission, read-only progress and an immutable attempt key containing robot ID, reset generation, profile ID, mission ID and unique attempt ID. Allocate IDs from durably reserved ranges or another reviewed reboot-safe source. Skipped IDs are safe.
 2. **Step** takes elapsed monotonic time and bounded observations such as accepted direction, confirmed stop, sensor value with age and validity, card action, VM outcome or cancel. Return the next phase, feedback and requested actions. Distinguish drive requests from observed execution. A rejected command earns nothing.
-3. **Finish** stops motion and submits one candidate outcome with its key and expected revision. Return pending, committed with revision, already applied, conflict or failure. Keep pending outcomes immutable. Reconcile an uncertain write by key before retry. A stale result cannot apply to the newly active child.
+3. **Finish** stops motion and submits one candidate outcome with its key and expected revision. Repeat the same candidate through `ProgressPort::commit()` while pending. Handle committed, already applied, conflict or failure. Keep pending outcomes immutable. Reconcile an uncertain write by key before retry. A stale result cannot apply to the newly active child.
 4. **Cancel** invalidates unfinished work, clears queued intents and revokes ownership. Safety stops preempt every phase, including storage waits. Tag queued input with a session epoch and discard stale events. On overflow stop dependent motion and require fresh input.
 
 Example acceptance trace for 1.1 (illustrative order). Start A, observe forward, backward, left and right, then stop. Delay the store reply and assert no success yet. Commit once, repeat the reply and assert a single award. Switch to B and verify zero progress. Repeat with cancellation before stop, invalid observations, a failed commit and a late A reply. Test spin separately. Agree direction thresholds, stop evidence, spin detection and second-star criteria before physical scoring.
@@ -70,7 +70,7 @@ Example acceptance trace for 1.1 (illustrative order). Start A, observe forward,
 |---|---|
 | Device | Robot ID, ownership generation, schema, transaction sequence, sync revision, two optional bindings, active profile ID or none, attempt allocator and pending administrative operations |
 | Binding | Stable profile ID, app-registered display name, association ID, local card pattern, status and link transaction ID. Slot A/B is only a location. |
-| Per child | Mission records for all 22 missions, best stars 0–3, approved method/bonus evidence, checkrides, unlocks, rewards, discoveries, pet score 0–100, pet checkpoint, program index and recent activity summaries |
+| Per child | Proposed progress revision, mission records for all 22 missions, best stars 0–3, approved method/bonus evidence, checkrides, unlocks, rewards, discoveries, pet score 0–100, pet checkpoint, program index and recent activity summaries |
 | Per program | Profile ID, program ID, version, source, executable, size, checksum and VM compatibility metadata |
 | Sync | Bounded ordered changes, deletion tombstones and snapshot boundary. Preserve earned Journal items in child state beyond change-log eviction. |
 | RAM only | Current input lease, activity, attempt state, timers, sensor snapshots, unsaved edits and bounded queues. Never restore running motion. |

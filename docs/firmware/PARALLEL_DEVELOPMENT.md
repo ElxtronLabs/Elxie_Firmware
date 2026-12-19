@@ -2,21 +2,21 @@
 
 **First milestone** — Child A finishes Zoom Zoom offline, the robot remembers the result after reboot, and child B can play without inheriting A's progress. Repeat in reverse. Use the [architecture and storage budget](GAME_MODES_AND_PROFILES.md) for design details.
 
-Developer A owns profiles, card registration and persistence. Developer B owns missions, scoring and robot activity integration. Both can start after the short shared setup below. Each numbered step is a suggested reviewable change. Paths under `src/` and `test_host/` are relative to [firmware/robot](../../firmware/robot/). New paths and interface names are proposals.
+Developer A owns profiles, card registration and persistence. Developer B owns missions, scoring and robot activity integration. Start independent model and recovery work now using the [profile storage baseline](PROFILE_STORAGE_BASELINE.md). Complete the shared setup before integrating the ports. Each numbered step is a suggested reviewable change. Paths under `src/` and `test_host/` are relative to [firmware/robot](../../firmware/robot/). New paths and interface names are proposals.
 
-## 0. Set up together before splitting
+## 0. Agree on shared interfaces
 
 1. Pick the same clean base commit. Record the robot build and existing host test results using the checks at the end of this guide. Keep unrelated local changes out of the branches.
-2. A creates a small shared change with `src/core/MissionPorts.h` and `test_host/mission_contract/`. B reviews it and supplies the first input trace. Use portable C++17 value types with fixed bounds. Agree on the operations below and compile a minimal host test before splitting. Keep this change independent of Arduino, BLE, FFat and the VM.
+2. B shares the [mission proposal](MISSION_ENGINE.md), `src/games/missions/Ports.h`, `Progression.h`, fakes and traces. Compare those files with the [draft header](../../firmware/robot/src/games/missions/Ports.h) and run the existing portable C++17 test under `test_host/mission_contract/`. Keep one agreed header. Agree on bounded types before implementing the adapters. Keep this change independent of Arduino, BLE, FFat and the VM.
 3. Agree on fixtures for two linked children A (Maya) and B (Arun) with different stable IDs, zero stars, Adventure 1 open and A active. Include an unlinked device, a locked Adventure 2 mission and a failed write. Use symbolic card patterns until the physical map is approved.
 4. From that shared commit, A creates `feat/profile-storage` and B creates `feat/mission-engine` in separate checkouts. Each owns their tests. Have the other developer review shared header or fixture changes first and bring that change into both branches before using it.
 
 | Shared operation | Developer A provides | Developer B uses |
 |---|---|---|
-| Read active profile | Read-only snapshot with readiness, profile ID, generation, revision, mission bests and unlocks | Check eligibility and render the active child's progress |
-| Begin attempt | Validate the current profile and return a reboot-safe attempt key bound to robot, generation, child and mission | Capture the key once. Wait for readiness before accepting play |
-| Submit result | Accept a key, expected revision and bounded result. Return a request token or explicit rejection | Submit once after stopping. Include earned evidence and proposed progression changes |
-| Poll completion | Return pending, committed with revision, already applied, conflict or failure for that token | Wait without blocking. Celebrate once on confirmed success. Reconcile uncertainty by key |
+| `ProfilePort::active()` | RAM snapshot of validity, robot ID, generation and profile ID | Check identity on each step |
+| `ProfilePort::allocateAttemptId()` | Reboot-safe ID or zero on failure | Bind the ID to the immutable attempt key |
+| `ProgressPort::read()` | Consistent progress revision and 22 best-star values | Check eligibility through shared progression rules |
+| `ProgressPort::commit()` | Apply once per key. Return the status of the existing transaction on repeats | Stop and submit. Repeat the same candidate while pending. Celebrate once after confirmed success |
 | Greeting ready | Provide the committed profile ID, display name and operation ID on registration or card switch | Show the greeting once before the menu. Drop stale or duplicate events |
 | Switch or cancel | Signal a pending switch, resolve submitted writes and persist the selection after stop acknowledgement | Stop, revoke, discard stale inputs and acknowledge cancellation before A changes the active child |
 
@@ -44,7 +44,7 @@ Agree how profile updates invalidate old snapshots. On a revision conflict, relo
 1. **B1 — Build the runner.** Implement a small test double for the shared operations, a virtual clock, scripted sensor observations and a recording output adapter. Let tests delay, reject or duplicate a save reply. Start with A active. Prove that switching fixtures changes eligibility and that an unlinked device cannot start.
 2. **B2 — Implement the mission lifecycle.** Model idle, preparing, running, evaluating, saving, completed and cancelled. Add a recoverable save-error path. Each tick consumes bounded events and returns feedback or authorized action requests. Check readiness, safety, unlocks and attempt identity before play. Unit-test cancellation in every phase.
 3. **B3 — Implement 1.1 Zoom Zoom.** Track accepted forward, backward, left, right and stop observations. Test missing directions, refused commands, stale observations and the spin bonus separately. Agree measurement thresholds and scoring rules before enabling physical awards. Keep feedback timings configurable and nonblocking.
-4. **B4 — Implement progression.** Derive the proposed best from the active snapshot and approved evidence. Cap each mission at three stars, retain higher previous scores and unlock the next adventure only on its checkride. Submit one result and wait for A's reply before celebrating. Test delayed replies, failed saves, repeated completion and lower-scoring replay. Deliver the trace suite at checkpoint 1.
+4. **B4 — Implement progression.** Derive the proposed best from the active snapshot and approved evidence. Cap each mission at three stars, retain higher previous scores and unlock the next adventure only on its checkride. Repeat the same candidate while pending and wait for confirmed success before celebrating. Test delayed replies, failed saves, repeated completion and lower-scoring replay. Deliver the trace suite at checkpoint 1.
 5. **B5 — Connect the robot lifecycle.** Implement the [personalized OLED greeting](GAME_MODES_AND_PROFILES.md#personalized-oled-greeting) through LocalMenu and the face engine. Test display order and expiry with a fake clock, including rapid switches, long names and safety alerts. Adapt existing start, update, input and abort paths to the runner. Keep curriculum IDs separate from legacy game IDs. Start 1.1 from the robot menu. Route all motion through the existing owner and safety gate. Test stop, takeover, dependent input loss, unsafe sensors and profile switching. Revoke ownership, clear queued input and require fresh control after interruption.
 6. **B6 — Replace the test double in integration.** Inject A's adapter at the controller boundary. Run the unchanged traces against it. While a write is pending, stop immediately on a switch request and wait for the original outcome to resolve. Ignore stale feedback for the newly selected child. Complete checkpoint 2 before expanding production modes.
 7. **B7 — Finish Adventure 1.** Implement 1.2 Go & Stop, 1.3 Park in the Garage and 1.4 Special Delivery in order. For each, write positive, retry, cancellation and invalid-sensor tests before wiring hardware. Verify the checkride unlocks Adventure 2 and Feed Me for the earning child only.
@@ -75,7 +75,7 @@ Use host fault injection for deterministic delays and write failures. Flashing, 
 
 ### Commands from the firmware repository root
 
-Use the existing [control test runner](../../firmware/robot/test_host/control/run.sh) as the C++17 sanitizer example. The first block lists **new runners to create** during development.
+Use the existing [control test runner](../../firmware/robot/test_host/control/run.sh) as the C++17 sanitizer example. The shared port test exists. Create the remaining runners during development.
 
 ```sh
 bash firmware/robot/test_host/mission_contract/run.sh  # shared setup

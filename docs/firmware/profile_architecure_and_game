@@ -10,3 +10,10 @@
 - Clarified who connects and runs the durable host tests at the first checkpoint.
 - Updated GAME_MODES_AND_PROFILES.md with app-provided display names and greeting behavior on registration and offline card switches.
 - Updated PARALLEL_DEVELOPMENT.md with greeting ownership, event timing and two-child OLED acceptance tests.
+- Preserved MISSION_ENGINE.md in docs/firmware and the six supplied workspace references in docs/core-docs with a reference index.
+- Added PROFILE_STORAGE_BASELINE.md covering the integration review, A1–A4 starting tasks, four proposed port operations, decisions and host acceptance criteria.
+- Aligned PARALLEL_DEVELOPMENT.md and GAME_MODES_AND_PROFILES.md with the proposed Ports.h and repeated commit calls. Updated docs/README.md with the baseline, proposal and references.
+- Added a provisional portable C++17 games/missions/Ports.h with ProfilePort, ProgressPort and the shared identity, attempt and result types.
+- Added test_host/mission_contract/run.sh and test_ports.cpp with a two-child host fake covering invalid inputs, switching, pending saves, lost replies, normal commit acknowledgement, revision conflicts and replay.
+- Updated PROFILE_STORAGE_BASELINE.md and PARALLEL_DEVELOPMENT.md with the candidate header, host test and questions for the developer of the existing mode. The actual runner remains unverified.
+- Implemented the A1–A3 profile model, safe FFat and legacy saves, recoverable profile banks and attempt ID reservations. Detailed changes and verification are in dev_lop.md.
