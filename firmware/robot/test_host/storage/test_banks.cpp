@@ -1,4 +1,5 @@
 #include "storage/ProfileBankFiles.h"
+#include "profiles/MissionStore.h"
 
 #include <assert.h>
 #include <string.h>
@@ -35,6 +36,74 @@ public:
     }
 };
 
+static void testMissionStore(const profiles::ProfileState& initial) {
+    using mission::CommitStatus;
+    FaultFiles files;
+    ProfileBanks banks(files);
+    assert(banks.initialize(initial));
+    profiles::MissionStore store(banks);
+    assert(store.begin());
+    assert(!store.allocateAttemptId());  // The control thread never reserves on flash.
+    store.service();
+    const auto child = store.active();
+    const auto id = store.allocateAttemptId();
+    assert(child.valid && id == 1);
+    mission::Candidate result{{child.robotId, child.generation, child.profileId, id,
+                               mission::MissionId::M1_1}, 3, 3, 1};
+    assert(store.commit(result).status == CommitStatus::CONFLICT);
+    result.expectedRevision = 0;
+    const auto before = files.writes;
+    assert(store.commit(result).status == CommitStatus::PENDING);
+    assert(store.commit(result).status == CommitStatus::PENDING && files.writes == before);
+    assert(!store.allocateAttemptId());
+    auto changed = result;
+    changed.key.profileId = 22;
+    assert(store.commit(changed).status == CommitStatus::FAILED);
+
+    // Write the commit marker successfully, but lose its acknowledgement.
+    files.failWrite = before + 3;
+    files.writeBeforeFailure = true;
+    store.service();
+    const auto saved = store.commit(result);
+    assert(saved.status == CommitStatus::COMMITTED && saved.bestStars == 3 && saved.revision == 1);
+    assert(store.commit(result).status == CommitStatus::ALREADY_APPLIED);
+
+    ProfileBanks reopened(files);
+    profiles::ProfileState recovered;
+    assert(reopened.load(recovered) == LoadResult::Ready && recovered.missionJournalSize == 1);
+    assert(recovered.children[0].progress.bestStars[0] == 3);
+    assert(recovered.children[1].progress.bestStars[0] == 0);
+    assert(recovered.children[0].evidence[0] == 3 && recovered.syncRevision == 1);
+
+    profiles::MissionStore afterRestart(reopened);
+    assert(afterRestart.begin());
+    assert(afterRestart.commit(result).status == CommitStatus::ALREADY_APPLIED);
+    afterRestart.service();
+    auto replay = result;
+    replay.key.attemptId = afterRestart.allocateAttemptId();
+    assert(replay.key.attemptId == 101);
+    replay.stars = replay.evidence = 1;
+    replay.expectedRevision = 1;
+    assert(afterRestart.commit(replay).status == CommitStatus::PENDING);
+    files.failWrite = files.writes + 2;
+    files.writeBeforeFailure = false;
+    afterRestart.service();
+    assert(afterRestart.commit(replay).status == CommitStatus::FAILED);
+
+    for (unsigned i = 0; i < profiles::kMissionJournalCapacity; ++i) {
+        replay.key.attemptId = afterRestart.allocateAttemptId();
+        replay.expectedRevision = 1 + i;
+        assert(afterRestart.commit(replay).status == CommitStatus::PENDING);
+        afterRestart.service();
+        const auto reply = afterRestart.commit(replay);
+        assert(reply.status == CommitStatus::COMMITTED && reply.bestStars == 3);
+    }
+    assert(afterRestart.commit(result).status == CommitStatus::FAILED); // Expired receipt.
+    assert(reopened.load(recovered) == LoadResult::Ready);
+    assert(recovered.missionJournalSize == profiles::kMissionJournalCapacity);
+    assert(recovered.syncRevision == 1 + profiles::kMissionJournalCapacity);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     profiles::ProfileDirectory directory;
@@ -42,6 +111,7 @@ int main(int argc, char** argv) {
     assert(directory.link(11, 12, "Maya") && directory.link(22, 13, "Arun"));
     assert(directory.selectCard(12));
     auto old = directory.snapshot();
+    testMissionStore(old);
     auto next = old;
     next.activeId = 22;
     next.children[0].progress.bestStars[0] = 2;

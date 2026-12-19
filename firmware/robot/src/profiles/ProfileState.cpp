@@ -38,6 +38,20 @@ bool ProfileState::valid() const {
             if (stars > 3) return false;
         if (child.id == activeId) activeFound = true;
     }
+    if (missionJournalSize > kMissionJournalCapacity) return false;
+    uint32_t lastAttempt = 0;
+    uint64_t lastRevision = 0;
+    for (unsigned i = 0; i < missionJournalSize; ++i) {
+        const auto& entry = missionJournal[i];
+        const auto missionId = static_cast<uint8_t>(entry.missionId);
+        if (!entry.profileId || entry.attemptId <= lastAttempt ||
+            entry.attemptId > reservedThrough || !missionId || missionId > mission::MISSION_COUNT ||
+            !entry.stars || entry.stars > entry.bestStars || entry.bestStars > 3 ||
+            !entry.progressRevision || entry.syncRevision <= lastRevision ||
+            entry.syncRevision > syncRevision) return false;
+        lastAttempt = entry.attemptId;
+        lastRevision = entry.syncRevision;
+    }
     return activeFound &&
            !(children[0].id && children[1].id &&
              (children[0].id == children[1].id || children[0].card == children[1].card));

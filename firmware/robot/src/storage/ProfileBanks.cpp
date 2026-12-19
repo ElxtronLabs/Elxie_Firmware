@@ -8,10 +8,12 @@ namespace {
 constexpr uint8_t kStaged = 0x5a;
 constexpr uint8_t kCommitted = 0xa5;
 constexpr uint32_t kMagic = 0x50584c45;  // ELXP in little endian
-constexpr uint16_t kVersion = 1;
+constexpr uint16_t kVersion = 2;
 constexpr size_t kChildBytes = 8 + 1 + sizeof(profiles::Child::displayName) + 8 +
     mission::MISSION_COUNT * 5 + 1 + 4 + profiles::kProgramSlots * 8;
-constexpr size_t kBodyBytes = 5 * 8 + profiles::kChildSlots * kChildBytes;
+constexpr size_t kV1BodyBytes = 5 * 8 + profiles::kChildSlots * kChildBytes;
+constexpr size_t kReceiptBytes = 2 * 4 + 4 + 4 + 8;
+constexpr size_t kBodyBytes = kV1BodyBytes + 1 + profiles::kMissionJournalCapacity * kReceiptBytes;
 constexpr size_t kRecordBytes = 1 + 4 + 2 + 2 + 8 + kBodyBytes + 4;
 
 template<typename T>
@@ -72,14 +74,27 @@ void encode(uint8_t* bytes, uint64_t sequence, const profiles::ProfileState& sta
         put(cursor, child.rewards);
         for (auto id : child.programIds) put(cursor, id);
     }
+    put(cursor, state.missionJournalSize);
+    for (const auto& entry : state.missionJournal) {
+        put(cursor, entry.profileId);
+        put(cursor, entry.attemptId);
+        put(cursor, static_cast<uint8_t>(entry.missionId));
+        put(cursor, entry.stars);
+        put(cursor, entry.evidence);
+        put(cursor, entry.bestStars);
+        put(cursor, entry.progressRevision);
+        put(cursor, entry.syncRevision);
+    }
     put(cursor, checksum(bytes + 1, kRecordBytes - 5));
 }
 
-bool decode(const uint8_t* bytes, uint64_t& sequence, profiles::ProfileState& state) {
-    const auto* crcCursor = bytes + kRecordBytes - 4;
+bool decode(const uint8_t* bytes, size_t size, uint64_t& sequence, profiles::ProfileState& state) {
+    constexpr size_t kV1RecordBytes = kRecordBytes - kBodyBytes + kV1BodyBytes;
+    if (size != kV1RecordBytes && size != kRecordBytes) return false;
+    const auto* crcCursor = bytes + size - 4;
     uint32_t crc;
     get(crcCursor, crc);
-    if (checksum(bytes + 1, kRecordBytes - 5) != crc) return false;
+    if (checksum(bytes + 1, size - 5) != crc) return false;
     const auto* cursor = bytes + 1;
     uint32_t magic;
     uint16_t version, length;
@@ -87,8 +102,9 @@ bool decode(const uint8_t* bytes, uint64_t& sequence, profiles::ProfileState& st
     get(cursor, version);
     get(cursor, length);
     get(cursor, sequence);
-    if (magic != kMagic || version != kVersion || length != kBodyBytes || !sequence)
-        return false;
+    const bool v1 = version == 1 && length == kV1BodyBytes && size == kV1RecordBytes;
+    const bool v2 = version == kVersion && length == kBodyBytes && size == kRecordBytes;
+    if (magic != kMagic || (!v1 && !v2) || !sequence) return false;
     if (!getLegacyUint32(cursor, state.robotId)) return false;
     if (!getLegacyUint32(cursor, state.generation)) return false;
     if (!getLegacyUint32(cursor, state.activeId)) return false;
@@ -105,6 +121,21 @@ bool decode(const uint8_t* bytes, uint64_t& sequence, profiles::ProfileState& st
         get(cursor, child.petScore);
         get(cursor, child.rewards);
         for (auto& id : child.programIds) get(cursor, id);
+    }
+    if (v2) {
+        get(cursor, state.missionJournalSize);
+        for (auto& entry : state.missionJournal) {
+            uint8_t missionId;
+            get(cursor, entry.profileId);
+            get(cursor, entry.attemptId);
+            get(cursor, missionId);
+            entry.missionId = static_cast<mission::MissionId>(missionId);
+            get(cursor, entry.stars);
+            get(cursor, entry.evidence);
+            get(cursor, entry.bestStars);
+            get(cursor, entry.progressRevision);
+            get(cursor, entry.syncRevision);
+        }
     }
     return state.valid();
 }
@@ -130,8 +161,8 @@ LoadResult ProfileBanks::load(profiles::ProfileState& out) {
         }
         uint64_t sequence;
         profiles::ProfileState candidate;
-        if (bytes[0] != kCommitted || length != sizeof bytes ||
-            !decode(bytes, sequence, candidate) || sequence == sequence_) return status_;
+        if (bytes[0] != kCommitted ||
+            !decode(bytes, length, sequence, candidate) || sequence == sequence_) return status_;
         if (sequence_ && ((sequence > sequence_ ? sequence - sequence_ : sequence_ - sequence) != 1 ||
                           latest.robotId != candidate.robotId ||
                           latest.generation != candidate.generation ||

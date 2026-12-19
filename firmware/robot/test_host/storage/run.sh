@@ -6,7 +6,7 @@ build="$(mktemp -d)"
 trap 'rm -f "$build/test_banks" "$build/bank0.bin" "$build/bank1.bin"; rmdir "$build"' EXIT
 "${CXX:-g++}" -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -no-pie \
     -I"$source_dir" "$here/test_banks.cpp" "$source_dir/profiles/ProfileState.cpp" \
-    "$source_dir/storage/ProfileBanks.cpp" "$source_dir/storage/ProfileBankFiles.cpp" \
+    "$source_dir/profiles/MissionStore.cpp" "$source_dir/storage/ProfileBanks.cpp" "$source_dir/storage/ProfileBankFiles.cpp" \
     -o "$build/test_banks"
 "$build/test_banks" "$build"
 echo "Profile storage tests passed"

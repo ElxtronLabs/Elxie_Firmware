@@ -20,6 +20,19 @@ struct Child {
     uint64_t programIds[kProgramSlots]{};
 };
 
+inline constexpr unsigned kMissionJournalCapacity = 8;
+
+struct MissionReceipt {
+    uint32_t profileId = 0;
+    uint32_t attemptId = 0;
+    mission::MissionId missionId = mission::MissionId::NONE;
+    uint8_t stars = 0;
+    uint8_t evidence = 0;
+    uint8_t bestStars = 0;
+    uint32_t progressRevision = 0;
+    uint64_t syncRevision = 0;
+};
+
 struct ProfileState {
     uint32_t robotId = 0;
     uint32_t generation = 0;
@@ -27,6 +40,9 @@ struct ProfileState {
     uint32_t reservedThrough = 0;
     uint64_t syncRevision = 0;
     Child children[kChildSlots]{};
+    // Oldest to newest. A journal entry is also the receipt for that attempt.
+    uint8_t missionJournalSize = 0;
+    MissionReceipt missionJournal[kMissionJournalCapacity]{};
 
     bool valid() const;
 };
