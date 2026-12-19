@@ -98,7 +98,9 @@ void MissionHost::present(const StepResult &r)
         switch (f.kind)
         {
         case FeedbackKind::INVITE:
-            if (id_ == MissionId::M1_2)
+            if (id_ == MissionId::M1_3)
+                say("Park it!", "Slow and gentle", 1000);
+            else if (id_ == MissionId::M1_2)
                 say("Go & Stop!", "Watch me", 1000);
             else
                 say("Zoom Zoom!", "Drive me", 1000);
@@ -118,7 +120,9 @@ void MissionHost::present(const StepResult &r)
             }
             break;
         case FeedbackKind::HINT_NUDGE:
-            if (id_ == MissionId::M1_2)
+            if (id_ == MissionId::M1_3)
+                say(f.arg == 1 ? "Back up" : "Park", f.arg == 1 ? "a little" : "in the garage", 2500);
+            else if (id_ == MissionId::M1_2)
                 say(f.arg == 0 ? "Green" : "Red", f.arg == 0 ? "means drive" : "means stop", 2500);
             else
                 say("Try", actionName(f.arg), 2500);
@@ -154,8 +158,22 @@ void MissionHost::present(const StepResult &r)
             if (buzzer_)
                 buzzer_->playTone(350, 250);
             break;
+        case FeedbackKind::PARK_OK:
+            say("Parked!", f.arg == 1 ? "Once more?" : "Twice!", 2500);
+            light(0, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(1800, 150);
+            break;
+        case FeedbackKind::PARK_BUMP:
+            say("Bump!", "Back out, go slow", 2500);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
+            break;
         case FeedbackKind::HINT_EXAMPLE:
-            say("Like this", actionName(f.arg), 3500);
+            if (id_ == MissionId::M1_3)
+                say("Like this", "Roll in slowly", 3500);
+            else
+                say("Like this", actionName(f.arg), 3500);
             break;
         case FeedbackKind::CELEBRATE:
             snprintf(small, sizeof small, "%u star%s", (unsigned)f.arg, f.arg == 1 ? "" : "s");
@@ -195,6 +213,11 @@ StepResult MissionHost::update(const Observation &obs)
         char small[24];
         snprintf(small, sizeof small, "%u of 5", (unsigned)seen_);
         face.message("Drive!", small);
+        screenUntil_ = now + 60000;
+    }
+    if (id_ == MissionId::M1_3 && r.phase == Phase::RUNNING && (int32_t)(now - screenUntil_) >= 0)
+    {
+        face.message("Park!", "Go in slowly");
         screenUntil_ = now + 60000;
     }
     if (!done_ && (r.phase == Phase::COMPLETED || r.phase == Phase::CANCELLED || r.phase == Phase::FAILED))

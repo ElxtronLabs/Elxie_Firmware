@@ -33,6 +33,9 @@ public:
     virtual MissionId id() const = 0;
     virtual void begin(Ms now, uint32_t seed) = 0; // seed: differs per attempt, for missions that vary
     virtual MissionStep step(Ms now, const Observation &obs) = 0;
+    // Missions that approach an obstacle on purpose ask for a closer collision stop (0 = default).
+    virtual uint8_t obstacleStopCm() const { return 0; }
+    virtual uint8_t obstacleClearCm() const { return 0; }
 };
 } // namespace mission
 

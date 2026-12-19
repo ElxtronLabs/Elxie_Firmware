@@ -4,6 +4,7 @@
 #include "Mission.h"
 #include "Mission11ZoomZoom.h"
 #include "Mission12GoStop.h"
+#include "Mission13Park.h"
 #include "Ports.h"
 
 namespace mission
@@ -39,6 +40,7 @@ private:
     ProgressPort *progress_ = nullptr;
     Mission11ZoomZoom m11_;
     Mission12GoStop m12_;
+    Mission13Park m13_;
 
     Phase phase_ = Phase::IDLE;
     Mission *mission_ = nullptr;

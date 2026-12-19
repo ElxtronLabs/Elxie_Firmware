@@ -18,8 +18,9 @@ static const uint8_t MAIN_MENU_COUNT = 4;
 // No games yet: the Games list shows one non-selectable placeholder until new games are added.
 // The Games list: the missions that exist, or one non-selectable placeholder when there are none.
 struct GameEntry { const char *label; mission::MissionId id; };
-static const GameEntry GAME_ENTRIES[] = {{"1.1 Zoom Zoom", mission::MissionId::M1_1}, {"1.2 Go & Stop", mission::MissionId::M1_2}};
-static const uint8_t GAME_ENTRY_COUNT = 2;
+static const GameEntry GAME_ENTRIES[] = {{"1.1 Zoom Zoom", mission::MissionId::M1_1}, {"1.2 Go & Stop", mission::MissionId::M1_2},
+                                     {"1.3 Park in Garage", mission::MissionId::M1_3}};
+static const uint8_t GAME_ENTRY_COUNT = 3;
 
 static const unsigned long HOME_MENU_TIMEOUT_MS = 15000; // back to the eyes after this without input
 static const uint8_t EYES_NEUTRAL = 0;                   // = elx::enums::face::NEUTRAL

@@ -34,6 +34,21 @@ constexpr uint32_t GOSTOP_STOP_MAX_MS = 4000;
 constexpr uint32_t GOSTOP_REACT_MS = 1500;     // driving must begin this soon after GO
 constexpr uint32_t GOSTOP_STOP_GRACE_MS = 1200; // wheels must be still this soon after STOP, and stay still
 constexpr uint8_t GOSTOP_MISSES_BEFORE_HINT = 2;
+
+// Mission 1.3 Park in the Garage
+constexpr int16_t PARK_NEAR_CM = 7;            // parked zone: the wall reads between NEAR and FAR
+constexpr int16_t PARK_FAR_CM = 14;
+constexpr uint32_t PARK_HOLD_MS = 600;         // wheels at rest, wall in the zone, this long
+constexpr uint32_t PARK_DROPOUT_MS = 400;      // a missing echo this long does not break the hold
+constexpr int16_t PARK_LEAVE_CM = 25;          // the wall reads this far or more = left the garage
+constexpr uint32_t PARK_LEAVE_HOLD_MS = 400;
+constexpr int16_t PARK_BUMP_NEAR_CM = 20;      // a bump only counts with the wall this close (or no echo)
+constexpr uint32_t PARK_BUMP_SETTLE_MS = 300;  // ... and after driving forward this long (start-up jolts)
+constexpr uint32_t PARK_TOO_CLOSE_MS = 1500;   // stopped nearer than NEAR this long: nudge to back up
+constexpr uint32_t PARK_LEAVE_WAIT_MS = 15000; // after the first park: time to start driving out
+constexpr uint32_t PARK_SECOND_WAIT_MS = 45000; // after leaving: time to park again
+constexpr uint8_t PARK_STOP_CM = 6;            // collision stop while parking (Free Ride: 15)
+constexpr uint8_t PARK_CLEAR_CM = 9;
 } // namespace cfg
 } // namespace mission
 
