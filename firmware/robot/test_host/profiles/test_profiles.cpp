@@ -28,7 +28,7 @@ int main() {
     saved.children[0].programIds[0] = 101;
     saved.children[1].programIds[0] = 202;
     assert(directory.restore(saved));
-    missions::ProgressView progress;
+    mission::ProgressView progress;
     assert(directory.read(11, 1, progress) && progress.bestStars[0] == 3);
     assert(!directory.read(11, 2, progress));
     assert(!directory.selectCard(14) && directory.active().profileId == 11);

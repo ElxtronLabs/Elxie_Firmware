@@ -49,7 +49,7 @@ bool ProfileDirectory::restore(const ProfileState& state) {
     return true;
 }
 
-bool ProfileDirectory::link(missions::ProfileId id, uint8_t card, const char* name) {
+bool ProfileDirectory::link(uint32_t id, uint8_t card, const char* name) {
     if (!state_.robotId || !id || card >= kCardPatterns || !name || !validName(name))
         return false;
     Child* freeSlot = nullptr;
@@ -76,13 +76,13 @@ bool ProfileDirectory::selectCard(uint8_t card) {
     return false;
 }
 
-missions::ActiveProfile ProfileDirectory::active() const {
+mission::ProfileInfo ProfileDirectory::active() const {
     if (!state_.activeId) return {};
     return {true, state_.robotId, state_.generation, state_.activeId};
 }
 
-bool ProfileDirectory::read(missions::ProfileId id, missions::Generation generation,
-                            missions::ProgressView& out) const {
+bool ProfileDirectory::read(uint32_t id, uint32_t generation,
+                            mission::ProgressView& out) const {
     if (!id || state_.activeId != id || state_.generation != generation) return false;
     for (const auto& child : state_.children) {
         if (child.id == id) {

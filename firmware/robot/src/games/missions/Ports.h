@@ -1,70 +1,72 @@
-#pragma once
+#ifndef MISSION_PORTS_H
+#define MISSION_PORTS_H
 
-#include <stdint.h>
+#include "MissionTypes.h"
 
-// Internal C++17 interface proposed in docs/firmware/MISSION_ENGINE.md.
-// Value widths are provisional. Never serialize these structs as raw bytes.
-namespace missions {
+// What the mission engine needs from profile and storage code, which another developer builds.
+// Tests use in-memory fakes; the robot later uses the durable implementation behind the same
+// interface. Internal proposal (docs/firmware/MISSION_ENGINE.md), not a product contract.
 
-using RobotId = uint64_t;
-using ProfileId = uint64_t;
-using Generation = uint64_t;
-using AttemptId = uint64_t;
-using Revision = uint64_t;
-using EvidenceMask = uint32_t;
-using MissionId = uint8_t;
-
-inline constexpr MissionId kMissionCount = 22;
-
-struct ActiveProfile {
-    bool valid = false;
-    RobotId robotId = 0;
-    Generation generation = 0;
-    ProfileId profileId = 0;
+namespace mission
+{
+struct ProfileInfo
+{
+    bool valid = false; // an authorized, linked child is active
+    uint32_t robotId = 0;
+    uint32_t generation = 0; // ownership/reset generation
+    uint32_t profileId = 0;  // stable ID, not a slot
 };
 
-struct AttemptKey {
-    RobotId robotId = 0;
-    Generation generation = 0;
-    ProfileId profileId = 0;
-    AttemptId attemptId = 0;
-    MissionId missionId = 0;  // 1..22, in curriculum order
-};
-
-struct ProgressView {
-    Revision revision = 0;  // per child's progress, separate from sync cursor
-    uint8_t bestStars[kMissionCount] = {};  // index = missionId - 1
-};
-
-struct Candidate {
-    AttemptKey key{};
-    uint8_t stars = 0;  // only 1..3 can be submitted
-    EvidenceMask evidenceMask = 0;
-    Revision expectedRevision = 0;
-};
-
-enum class CommitStatus : uint8_t {
-    PENDING, COMMITTED, ALREADY_APPLIED, CONFLICT, FAILED
-};
-
-// Called by the activity loop. Implementations must not wait for flash I/O.
-struct ProfilePort {
+class ProfilePort
+{
+public:
     virtual ~ProfilePort() = default;
-    // Return invalid while unlinked, switching or recovering.
-    virtual ActiveProfile active() const = 0;
-    // Reboot-safe, single-use ID from a reserved range. Zero means unavailable.
-    virtual AttemptId allocateAttemptId() = 0;
+    virtual ProfileInfo active() = 0;
+    // A new attempt ID, unique and reboot-safe. 0 = none available.
+    virtual uint32_t allocateAttemptId() = 0;
 };
 
-struct ProgressPort {
+struct ProgressView
+{
+    uint32_t revision = 0;
+    uint8_t bestStars[MISSION_COUNT] = {}; // index = mission id - 1, 0..3
+};
+
+struct Candidate
+{
+    AttemptKey key;
+    uint8_t stars = 0;     // 1..3 earned in this attempt
+    uint8_t evidence = 0;  // which criteria were met (mission specific bit mask)
+    uint32_t expectedRevision = 0;
+};
+
+enum class CommitStatus : uint8_t
+{
+    PENDING,         // not durable yet: ask again with the same candidate
+    COMMITTED,       // durable now, once
+    ALREADY_APPLIED, // this key was applied earlier (a repeat or a reconciled uncertain write)
+    CONFLICT,        // expectedRevision is out of date: re-read and resubmit
+    FAILED           // could not be saved; nothing was applied
+};
+
+struct CommitReply
+{
+    CommitStatus status = CommitStatus::FAILED;
+    uint32_t revision = 0; // after the commit
+    uint8_t bestStars = 0; // best for the mission after the commit
+};
+
+class ProgressPort
+{
+public:
     virtual ~ProgressPort() = default;
-    // The caller must ignore out on failure.
-    virtual bool read(ProfileId profileId, Generation generation, ProgressView& out) const = 0;
-    // One outstanding attempt. Copy the candidate before returning PENDING.
-    // Poll with identical contents, even during a switch. Never requeue a poll.
-    // Resolve duplicate keys before testing revision. Only CONFLICT permits
-    // refreshing expectedRevision. Uncertain writes remain PENDING.
-    virtual CommitStatus commit(const Candidate& candidate) = 0;
+    // Read-only progress of one child. False if it cannot be read.
+    virtual bool read(uint32_t profileId, uint32_t generation, ProgressView &out) = 0;
+    // Idempotent by candidate.key: repeating a call must never award twice, and a call after an
+    // uncertain write answers for that key. The store keeps the best result per mission, merges
+    // evidence, and commits best result, unlocks and sync entry together.
+    virtual CommitReply commit(const Candidate &candidate) = 0;
 };
+} // namespace mission
 
-}  // namespace missions
+#endif // MISSION_PORTS_H

@@ -24,7 +24,7 @@ public:
     bool initialize(const profiles::ProfileState& state);
     bool save(const profiles::ProfileState& state);
     bool reserveAttempts(uint64_t count, profiles::ProfileState& state,
-                         missions::AttemptId& first);
+                         uint32_t& first);
 
 private:
     bool writeBank(unsigned bank, uint64_t seq, const profiles::ProfileState& state);
@@ -32,9 +32,9 @@ private:
     LoadResult status_ = LoadResult::RecoveryRequired;
     unsigned activeBank_ = 0;
     uint64_t sequence_ = 0;
-    missions::RobotId robotId_ = 0;
-    missions::Generation generation_ = 0;
-    missions::AttemptId reservedThrough_ = 0;
+    uint32_t robotId_ = 0;
+    uint32_t generation_ = 0;
+    uint32_t reservedThrough_ = 0;
 };
 
 }  // namespace profile_storage

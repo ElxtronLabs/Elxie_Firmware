@@ -116,9 +116,12 @@ int main(int argc, char** argv) {
     assert(out.children[1].petScore == 72 && out.children[1].programIds[7] == 42);
     assert(out.syncRevision == 2);
 
-    missions::AttemptId first;
+    uint32_t first;
     assert(afterRestart.reserveAttempts(100, out, first) && first == 1 && out.reservedThrough == 100);
     ProfileBanks nextBoot(disk);
     assert(nextBoot.reserveAttempts(100, out, first) && first == 101 && out.reservedThrough == 200);
     assert(!nextBoot.reserveAttempts(UINT64_MAX, out, first) && !first);
+    assert(nextBoot.reserveAttempts(UINT32_MAX - 200, out, first) && first == 201);
+    assert(out.reservedThrough == UINT32_MAX);
+    assert(!nextBoot.reserveAttempts(1, out, first) && !first);
 }

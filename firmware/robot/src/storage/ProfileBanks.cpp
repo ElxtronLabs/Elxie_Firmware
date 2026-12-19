@@ -10,7 +10,7 @@ constexpr uint8_t kCommitted = 0xa5;
 constexpr uint32_t kMagic = 0x50584c45;  // ELXP in little endian
 constexpr uint16_t kVersion = 1;
 constexpr size_t kChildBytes = 8 + 1 + sizeof(profiles::Child::displayName) + 8 +
-    missions::kMissionCount * 5 + 1 + 4 + profiles::kProgramSlots * 8;
+    mission::MISSION_COUNT * 5 + 1 + 4 + profiles::kProgramSlots * 8;
 constexpr size_t kBodyBytes = 5 * 8 + profiles::kChildSlots * kChildBytes;
 constexpr size_t kRecordBytes = 1 + 4 + 2 + 2 + 8 + kBodyBytes + 4;
 
@@ -30,6 +30,15 @@ void get(const uint8_t*& cursor, T& value) {
     value = static_cast<T>(decoded);
 }
 
+// Version 1 reserved eight bytes for fields that the shared port now limits to 32 bits.
+bool getLegacyUint32(const uint8_t*& cursor, uint32_t& value) {
+    uint64_t encoded;
+    get(cursor, encoded);
+    if (encoded > UINT32_MAX) return false;
+    value = static_cast<uint32_t>(encoded);
+    return true;
+}
+
 uint32_t checksum(const uint8_t* bytes, size_t size) {
     uint32_t crc = UINT32_MAX;
     for (size_t i = 0; i < size; ++i) {
@@ -47,16 +56,16 @@ void encode(uint8_t* bytes, uint64_t sequence, const profiles::ProfileState& sta
     put(cursor, kVersion);
     put(cursor, static_cast<uint16_t>(kBodyBytes));
     put(cursor, sequence);
-    put(cursor, state.robotId);
-    put(cursor, state.generation);
-    put(cursor, state.activeId);
-    put(cursor, state.reservedThrough);
+    put(cursor, uint64_t{state.robotId});
+    put(cursor, uint64_t{state.generation});
+    put(cursor, uint64_t{state.activeId});
+    put(cursor, uint64_t{state.reservedThrough});
     put(cursor, state.syncRevision);
     for (const auto& child : state.children) {
-        put(cursor, child.id);
+        put(cursor, uint64_t{child.id});
         put(cursor, child.card);
         for (auto c : child.displayName) put(cursor, static_cast<uint8_t>(c));
-        put(cursor, child.progress.revision);
+        put(cursor, uint64_t{child.progress.revision});
         for (auto stars : child.progress.bestStars) put(cursor, stars);
         for (auto evidence : child.evidence) put(cursor, evidence);
         put(cursor, child.petScore);
@@ -80,17 +89,17 @@ bool decode(const uint8_t* bytes, uint64_t& sequence, profiles::ProfileState& st
     get(cursor, sequence);
     if (magic != kMagic || version != kVersion || length != kBodyBytes || !sequence)
         return false;
-    get(cursor, state.robotId);
-    get(cursor, state.generation);
-    get(cursor, state.activeId);
-    get(cursor, state.reservedThrough);
+    if (!getLegacyUint32(cursor, state.robotId)) return false;
+    if (!getLegacyUint32(cursor, state.generation)) return false;
+    if (!getLegacyUint32(cursor, state.activeId)) return false;
+    if (!getLegacyUint32(cursor, state.reservedThrough)) return false;
     get(cursor, state.syncRevision);
     for (auto& child : state.children) {
-        get(cursor, child.id);
+        if (!getLegacyUint32(cursor, child.id)) return false;
         get(cursor, child.card);
         memcpy(child.displayName, cursor, sizeof child.displayName);
         cursor += sizeof child.displayName;
-        get(cursor, child.progress.revision);
+        if (!getLegacyUint32(cursor, child.progress.revision)) return false;
         for (auto& stars : child.progress.bestStars) get(cursor, stars);
         for (auto& evidence : child.evidence) get(cursor, evidence);
         get(cursor, child.petScore);
@@ -184,13 +193,13 @@ bool ProfileBanks::save(const profiles::ProfileState& state) {
 }
 
 bool ProfileBanks::reserveAttempts(uint64_t count, profiles::ProfileState& state,
-                                   missions::AttemptId& first) {
+                                   uint32_t& first) {
     first = 0;
     profiles::ProfileState next;
-    if (!count || load(next) != LoadResult::Ready || count > UINT64_MAX - next.reservedThrough)
+    if (!count || load(next) != LoadResult::Ready || count > UINT32_MAX - next.reservedThrough)
         return false;
     const auto start = next.reservedThrough + 1;
-    next.reservedThrough += count;
+    next.reservedThrough += static_cast<uint32_t>(count);
     if (!save(next)) return false;
     state = next;
     first = start;
