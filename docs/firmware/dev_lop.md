@@ -128,3 +128,7 @@
 - Added tests for a write during pagination, lost pages and replies, incomplete local acknowledgement, stale generations, interrupted cloud acknowledgement, reboot persistence and acknowledgement rollback. The storage suite passed.
 - Added the app/backend handoff to the baseline. Product BLE authorization, verified backend receipts, and unlink/reset tombstone reconciliation still require a shared implementation with the app and backend.
 - Both ESP32-S3 firmware builds passed after the transfer and acknowledgement changes.
+
+## Implementation and test reports
+
+- Added PROFILE_SYSTEM_REPORT.md and PROFILE_SYSTEM_TEST_REPORT.md. Updated the documentation index and reran the firmware host checks used in the report. Physical and app/backend acceptance remain pending.

@@ -29,3 +29,4 @@
 - Wired A7 physical cards into the stop, revoke, settle, select and greet flow. Added boot debounce and stale input handling. App profile mismatch waits for the authorized profile protocol.
 - Started A8 with generation-scoped committed sync cursors, replayable mission deltas and a two-child snapshot fallback. No app-facing protocol was changed.
 - Extended A8 with pinned sync pages, local receipt tracking and a durable monotonic cloud watermark. Documented the remaining authorized app and backend handoff.
+- Added the A1–A8 implementation and verification reports with system flow, host results, board and app test cases, and decisions to clear. Linked both reports from the documentation index.

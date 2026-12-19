@@ -4,7 +4,9 @@
 |---|---|---|
 | `../contracts/` | [Product contract](../contracts/README.md) | **Current** app-robot contract (Free Ride) with fixtures; replaces the legacy JSON contract below as P2 lands |
 | `hardware/` | [PINOUT.md](hardware/PINOUT.md) | Every robot and remote pin, I2C addresses, IR multiplexer channels, power, free pins, wiring cautions |
-| `firmware/` | [Profile storage development log](firmware/dev_lop.md) | A1–A3 implementation changes and verification |
+| `firmware/` | [Profile system implementation report](firmware/PROFILE_SYSTEM_REPORT.md) | What A1–A8 built, how the robot behaves and what remains open |
+| `firmware/` | [Profile system test report](firmware/PROFILE_SYSTEM_TEST_REPORT.md) | Verified checks, board test procedures and app integration gates |
+| `firmware/` | [Profile storage development log](firmware/dev_lop.md) | A1–A8 implementation changes and verification |
 | `firmware/` | [Profile storage development baseline](firmware/PROFILE_STORAGE_BASELINE.md) | Start here for A1–A4, port behavior and outstanding decisions |
 | `firmware/` | [Mission engine proposal](firmware/MISSION_ENGINE.md) | Game developer's original internal proposal for review |
 | `core-docs/` | [Planning references](core-docs/README.md) | Six supplied planning and verification snapshots |
