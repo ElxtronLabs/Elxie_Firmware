@@ -7,7 +7,7 @@ Developer A owns profiles, card registration and persistence. Developer B owns m
 ## 0. Agree on shared interfaces
 
 1. Pick the same clean base commit. Record the robot build and existing host test results using the checks at the end of this guide. Keep unrelated local changes out of the branches.
-2. B shares the [mission proposal](MISSION_ENGINE.md), `src/games/missions/Ports.h`, `Progression.h`, fakes and traces. Compare those files with the [draft header](../../firmware/robot/src/games/missions/Ports.h) and run the existing portable C++17 test under `test_host/mission_contract/`. Keep one agreed header. Agree on bounded types before implementing the adapters. Keep this change independent of Arduino, BLE, FFat and the VM.
+2. B shares the [mission proposal](MISSION_ENGINE.md), `src/games/missions/Ports.h`, `Progression.h`, fakes and traces. Use the [shared header](../../firmware/robot/src/games/missions/Ports.h) from B’s branch and run the portable C++17 test under `test_host/mission_contract/`. Keep one agreed header. Agree on bounded types before implementing the adapters. Keep this change independent of Arduino, BLE, FFat and the VM.
 3. Agree on fixtures for two linked children A (Maya) and B (Arun) with different stable IDs, zero stars, Adventure 1 open and A active. Include an unlinked device, a locked Adventure 2 mission and a failed write. Use symbolic card patterns until the physical map is approved.
 4. From that shared commit, A creates `feat/profile-storage` and B creates `feat/mission-engine` in separate checkouts. Each owns their tests. Have the other developer review shared header or fixture changes first and bring that change into both branches before using it.
 

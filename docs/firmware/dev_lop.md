@@ -25,3 +25,19 @@
 - Existing cards and product protocol host suites passed. Document links and whitespace checks passed.
 - A4 still needs the storage worker, mission result receipts, journal and integration with the game developer's actual runner. A5–A8 cover program blobs, pet checkpoints, registration, safe switching and sync. The stored name is ready for later OLED integration.
 - The host tests exercise logical transaction failures. They cannot establish how shared FAT metadata behaves through a real board power cut. Recheck provisioning, existing Blocks data and both profile banks on supervised hardware before enabling real profile writes.
+
+## A4 — Align the shared interface
+
+- Adopted the game branch's `Ports.h`, `MissionTypes.h` and `Progression.h` at `0f9bdad`. The profile model now uses the same 32-bit IDs and progress view. The host fake covers the full commit reply, including revision and best stars.
+- Kept the version 1 bank encoding compatible. The decoder rejects oversized IDs and revisions, and the reservation helper refuses to cross the 32-bit limit. Verified that the updated code can reopen a bank written by the original A3 binary.
+- Recorded the agreed switch order and the development-only simulated profile plan in the baseline. The agreed behavior belongs to the adapter and controller wiring.
+- Profile, storage, mission port and the game branch's Zoom Zoom tests passed under the sandbox with leak detection disabled.
+- ESP32-S3 firmware compilation and linking passed after the interface change.
+
+## A4 — Durable Zoom Zoom results
+
+- Added [MissionStore](../../firmware/robot/src/profiles/MissionStore.cpp) implementing both game ports. Activity calls enqueue one fixed-size request and poll it in RAM. The separate storage service entry point reserves IDs and writes or reconciles results. The adapter accepts only the two agreed Zoom Zoom outcomes.
+- Added a bounded eight-entry mission journal to the profile bank. Each entry acts as a receipt with the immutable attempt identity, outcome, best score and revisions. Best stars, evidence and the receipt are committed together. Replays cannot lower a best score, repeat a retained result or revive an expired attempt.
+- Added version 2 encoding for the journal while retaining version 1 decoding. A version 1 bank was converted and reopened with version 2. Older firmware must enter recovery if rolled back after the first new-format write.
+- Extended storage tests for pending polls, revision conflicts, lost acknowledgements, failed writes, restart, lower-scoring replays and journal rollover. The profile, storage and mission port suites and ESP32-S3 build passed. A separate host integration ran the game branch's real Zoom Zoom runner through one committed result and rebooted the file-backed store to check both children.
+- The ESP32 worker task and controller hookup remain open. The host integration drives the worker entry point explicitly. It does not exercise the physical card switch, OLED greeting, FAT power loss or the simulator build flag.

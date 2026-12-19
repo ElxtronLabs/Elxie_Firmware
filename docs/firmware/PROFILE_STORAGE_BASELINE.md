@@ -8,20 +8,18 @@ Use the [two-developer checklist](PARALLEL_DEVELOPMENT.md) for ownership and the
 
 1. Under `firmware/robot/src/profiles/`, model two optional child records with stable identities. Keep the active ID separate from each slot. Use a RAM-backed repository first.
 2. Add `firmware/robot/test_host/profiles/run.sh` using the [control runner](../../firmware/robot/test_host/control/run.sh) as a template. Start unlinked, register Maya and Arun in fixtures, reject a duplicate binding and a third child, then switch A → B → A. Confirm different progress, names and saved program references survive the round trip.
-3. In parallel, ask Developer B for the shared `Ports.h`, `Progression.h`, fake ports and mission traces. Compare B’s existing mode against the [provisional shared header](../../firmware/robot/src/games/missions/Ports.h) before merging either implementation. The game developer’s source and traces were unavailable during this review. Keep temporary test helpers local to the host tests. Avoid defining another public interface.
+3. In parallel, ask Developer B for the shared `Ports.h`, `Progression.h`, fake ports and mission traces. The headers now match the game branch. Use its runner and traces when testing the durable adapter. Keep temporary test helpers local to the host tests. Avoid defining another public interface.
 
-## Review with the developer already building a mode
+## Shared interface for A4
 
-Start with the branch or commit containing the mode. Compare the existing types, namespace, method signatures and includes with the candidate header. Reuse compatible definitions and resolve differences in a single header together. Keep the game developer's existing rules and test fixtures. No change to the mode is required until that comparison.
+The profile branch uses the game developer's [Ports.h](../../firmware/robot/src/games/missions/Ports.h), mission types and progression rules from `feature/p5-mission-engine` at `0f9bdad`. The game developer can keep using the simulated profile in their current development branch. Robot integration will move that flag to a development-only build and inject the durable adapter into the normal build.
 
-| Confirm with B | Current draft assumption |
-|---|---|
-| Which mode and numeric mission ID are in use? Can we compile its runner and fake ports against this header? | Namespace `missions`, IDs 1–22, zero reserved for failed attempt allocation |
-| How are real robot and child IDs represented? | Numeric 64-bit IDs, generation and revision for now. Coordinate ID representation with the app before persistence. Never truncate external IDs. |
-| What does the mode submit for each star outcome? | 32-bit evidence mask. B supplies bit meanings, valid combinations and replay rules. |
-| Does the runner repeat the same candidate while pending and after a switch? | One outstanding attempt, original identity retained. Only a conflict refreshes the child's progress revision. |
+- Robot IDs, child IDs, generation, attempt IDs and progress revisions use 32 bits at the mission interface. The app may use a different identity format. Provisioning must associate it with a stable local ID. Never shorten an app ID to create a local ID.
+- Version 1 bank fields retain their original byte widths. The decoder rejects values outside the shared range. Attempt reservations stop at the 32-bit limit without wrapping or issuing zero.
+- Zoom Zoom uses mission ID 1. The base evidence bit is `0x01` and the spin bit is `0x02`. The current game provides one or three stars.
+- On a card switch, stop motion and block new starts immediately. Keep the original child selected internally for any submitted save, including a conflict reread. Suppress old mission feedback. Switch and greet only after the result has a definite outcome.
 
-Run `bash firmware/robot/test_host/mission_contract/run.sh` from the repository root. The [host example](../../firmware/robot/test_host/mission_contract/test_ports.cpp) demonstrates both port implementations with a RAM fake, including a switch during a save and a lost reply. It does not validate flash recovery, the real runner or mission scoring. Before merging, run B's existing mode tests with the shared header and repeat them with A's durable adapter at checkpoint 1.
+Run `bash firmware/robot/test_host/mission_contract/run.sh` from the repository root. The [host example](../../firmware/robot/test_host/mission_contract/test_ports.cpp) exercises the shared interface against a RAM fake. The game branch's Zoom Zoom tests also run against these headers. The durable adapter now passes a host run with the game branch’s Zoom Zoom runner. Wiring its service entry point to an ESP32 worker and the mission host remains open.
 
 ## What belongs in storage
 
