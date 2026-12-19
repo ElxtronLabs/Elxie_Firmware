@@ -13,6 +13,7 @@
 #include "../hardware/BuzzerController.h"
 #include "../hardware/SensorManager.h"
 #include "../games/GameManager.h"
+#include "../games/MissionHost.h"
 #include "../communication/FreeRideRules.h"
 
 class LocalMenu; // Forward declaration
@@ -28,6 +29,10 @@ public:
     void handleInputEvent(const InputEvent &event);
 
     const RobotState &getState() const { return currentState; }
+
+    // Missions (games/MissionHost): null or without ports = not available in this build
+    void setMissionHost(MissionHost *host) { pMissions = host; }
+    bool missionsAvailable() const { return pMissions && pMissions->available(); }
 
     // Elxie Blocks (src/blocks/blocks.cpp)
     void enterBlocks();
@@ -53,6 +58,7 @@ private:
     static void mixDrive(float x, float y, int16_t &left, int16_t &right); // joystick units +-255
     void rcRequest(InputSource source, int16_t left, int16_t right);
     void rcObstacleUpdate(const SensorSnapshot &sensors);
+    void missionUpdate(const SensorSnapshot &sensors);
 
     MotorController *pMotors = nullptr;
     LedController *pLeds = nullptr;
@@ -60,6 +66,7 @@ private:
     BuzzerController *pBuzzer = nullptr;
     LocalMenu *pLocalMenu = nullptr;
     GameManager *pGameManager = nullptr;
+    MissionHost *pMissions = nullptr;
 
     RobotState currentState;
 

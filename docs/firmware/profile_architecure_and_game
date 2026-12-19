@@ -1,0 +1,7 @@
+# Profile architecture and game development change log
+
+## 2026-12-19
+
+- Added GAME_MODES_AND_PROFILES.md with the independent development decision, two-child architecture, flash budget, recovery design, delivery sequence and verification gates.
+- Linked the plan from docs/README.md.
+- Completed the recovery and switch procedures, offline reconciliation, ten-mission test backlog and phased acceptance checklist.

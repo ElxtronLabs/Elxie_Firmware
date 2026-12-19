@@ -148,6 +148,14 @@ void MotorController::driveBSigned(int spd)
     apply();
 }
 
+bool MotorController::yawRate(float &dps) const
+{
+    if (!imuOk || lastRateMs == 0 || millis() - lastRateMs > 100)
+        return false;
+    dps = lastRateDps;
+    return true;
+}
+
 void MotorController::update()
 {
     const uint32_t nowMs = millis();
@@ -162,6 +170,12 @@ void MotorController::update()
     lastGyroUs = nowUs;
     if (dt <= 0 || dt > 0.1f)
         dt = 0.01f;
+
+    if (haveGyro)
+    {
+        lastRateDps = (gz - gyroBias) * IMU_YAW_SIGN;
+        lastRateMs = nowMs | 1;
+    }
 
     const bool still = reqLeft == 0 && reqRight == 0;
     if (haveGyro && still)
