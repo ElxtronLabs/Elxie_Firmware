@@ -20,3 +20,4 @@
 - Started A4 by aligning the shared headers and profile IDs with the game branch. Preserved version 1 bank compatibility and recorded the switch and simulation decisions in the baseline and dev_lop.md.
 - Added the A4 MissionStore adapter and version 2 mission journal. Verified host recovery and a Zoom Zoom result using the game branch runner. Worker and controller hookup remain open.
 - Wired Zoom Zoom and the mission storage worker into robot firmware, added the explicit simulator build, and extended the durable runner regression test. See dev_lop.md for checks and remaining registration and switching work.
+- Started A5 with per-child pet score checkpoints and tests for coalescing, retries, mission overlap and reboot isolation. Program slot isolation remains next.

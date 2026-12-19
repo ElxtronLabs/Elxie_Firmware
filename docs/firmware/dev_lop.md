@@ -52,3 +52,12 @@
 - Robot host suites, contracts and generated opcode checks passed. The Blocks editor sync check reports a difference in the sibling app's `js/compiler.js`. No UI or generated compiler files were edited as part of this work.
 - Card-driven switching, registration and greeting remain open. The agreed sequence stops motion before resolving the previous child's save and changes the display only after the new selection commits. Physical power-loss behavior and control timing still require supervised board testing.
 - Both robot environments and the ESP8266 remote built successfully. The linked normal image contains the durable mission store, and only the simulator image links the simulated profile. The Blocks baseline passed in a temporary checkout with locked dependencies.
+
+## A5 — Per-child pet checkpoints
+
+- Added pet score reads and updates to [MissionStore](../../firmware/robot/src/profiles/MissionStore.cpp). Each call checks the active child, robot and generation. Updates remain in RAM until the existing storage worker checkpoints them.
+- Used a provisional 60-second minimum interval for periodic checkpoints. Added a forced checkpoint for a future switch or shutdown caller. A request can report clean, deferred, pending or failed. The worker preserves the previous committed score on failure and retains the newer RAM value for retry.
+- Pet and mission writes share the same mailbox. A mission result can wait for a pet write without releasing its attempt identity. Pet writes advance the device sync revision while leaving mission progress and its receipt journal intact. Sync must treat revisions missing from the mission journal as requiring a snapshot.
+- Added storage host coverage for the inactive child, stale generation, invalid score, write coalescing, changes during a checkpoint, mission overlap, failed save, forced retry and reboot isolation.
+- This is the first part of A5. Program slot isolation is next. The current pet animation does not change the persisted score. Pet reward and decay rules still need agreement, and A7 will supply the switch caller.
+- A5 checkpoint verification passed the storage, profile and mission host suites and both ESP32-S3 build environments.

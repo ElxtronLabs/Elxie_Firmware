@@ -6,6 +6,8 @@ namespace profiles {
 namespace {
 
 constexpr uint32_t kReservationSize = 100;
+// Provisional persistence interval, separate from pet reaction and decay rules.
+constexpr uint32_t kPetCheckpointMs = 60000;
 
 bool validOutcome(const mission::Candidate& candidate) {
     // Zoom Zoom is currently the only mission with an agreed result format.
@@ -29,6 +31,54 @@ const Child* MissionStore::activeChild() const {
         for (const auto& child : state_.children)
             if (child.id == state_.activeId) return &child;
     return nullptr;
+}
+
+const Child* MissionStore::activeChild(const mission::ProfileInfo& owner) const {
+    const auto* child = activeChild();
+    return child && owner.valid && owner.profileId == child->id &&
+           owner.robotId == state_.robotId && owner.generation == state_.generation ? child : nullptr;
+}
+
+bool MissionStore::setPetScore(const mission::ProfileInfo& owner, uint8_t score) {
+    collect();
+    if (!activeChild(owner) || score > 100) return false;
+    petOwner_ = owner.profileId;
+    desiredPetScore_ = score;
+    return true;
+}
+
+bool MissionStore::readPetScore(const mission::ProfileInfo& owner, uint8_t& score) {
+    collect();
+    const auto* child = activeChild(owner);
+    if (!child) return false;
+    score = petOwner_ == child->id ? desiredPetScore_ : child->petScore;
+    return true;
+}
+
+MissionStore::PetCheckpoint MissionStore::checkpointPet(uint32_t now, bool force) {
+    collect();
+    if (petWriteFailed_) {
+        petWriteFailed_ = false;
+        return PetCheckpoint::Failed;
+    }
+    const auto* child = activeChild();
+    if (!child || petOwner_ != child->id) return PetCheckpoint::Clean;
+    const bool busy = mailbox_.load(std::memory_order_acquire) != Mailbox::Idle;
+    // Even if the requested score returned to its old value, an earlier write
+    // may still commit a different one. Wait before reporting a clean checkpoint.
+    if (busy && job_ == Job::Pet) return PetCheckpoint::Pending;
+    if (child->petScore == desiredPetScore_) return PetCheckpoint::Clean;
+    if (busy || (!force && now - lastPetRequestMs_ < kPetCheckpointMs))
+        return PetCheckpoint::Deferred;
+    if (state_.syncRevision == UINT64_MAX) return PetCheckpoint::Failed;
+
+    writeState_ = state_;
+    writeState_.children[child - state_.children].petScore = desiredPetScore_;
+    ++writeState_.syncRevision;
+    lastPetRequestMs_ = now;
+    job_ = Job::Pet;
+    mailbox_.store(Mailbox::Queued, std::memory_order_release);
+    return PetCheckpoint::Pending;
 }
 
 void MissionStore::requestReservation() {
@@ -59,6 +109,8 @@ void MissionStore::service() {
     bool applied;
     if (job_ == Job::Reserve) {
         applied = recovered.reservedThrough == writeState_.reservedThrough;
+    } else if (job_ == Job::Pet) {
+        applied = recovered.syncRevision == writeState_.syncRevision;
     } else {
         const auto& submitted = writeState_.missionJournal[writeState_.missionJournalSize - 1];
         applied = recovered.missionJournalSize &&
@@ -76,6 +128,7 @@ void MissionStore::collect() {
     if (stage == Mailbox::Saved && job_ == Job::Reserve) nextAttempt_ = reservationFirst_;
     if (stage == Mailbox::Saved && job_ == Job::Result)
         acknowledgedAttempt_ = state_.missionJournal[state_.missionJournalSize - 1].attemptId;
+    if (stage == Mailbox::Unapplied && job_ == Job::Pet) petWriteFailed_ = true;
     mailbox_.store(Mailbox::Idle, std::memory_order_release);
 }
 
@@ -128,6 +181,9 @@ mission::CommitReply MissionStore::commit(const mission::Candidate& candidate) {
         if (job_ == Job::Result && pending_.key == key && pending_.stars == candidate.stars &&
             pending_.evidence == candidate.evidence &&
             pending_.expectedRevision == candidate.expectedRevision) return {CommitStatus::PENDING};
+        const auto* child = activeChild();
+        if (job_ == Job::Pet && child && child->id == key.profileId &&
+            key.attemptId == issuedAttempt_) return {CommitStatus::PENDING};
         return {};
     }
 

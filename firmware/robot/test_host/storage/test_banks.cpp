@@ -105,6 +105,64 @@ static void testMissionStore(const profiles::ProfileState& initial) {
     assert(recovered.syncRevision == 1 + profiles::kMissionJournalCapacity);
 }
 
+static void testPetCheckpoint(const profiles::ProfileState& initial) {
+    using Checkpoint = profiles::MissionStore::PetCheckpoint;
+    using mission::CommitStatus;
+    FaultFiles files;
+    ProfileBanks banks(files);
+    assert(banks.initialize(initial));
+    profiles::MissionStore store(banks);
+    assert(store.begin());
+    store.service();
+
+    const auto maya = store.active();
+    auto arun = maya;
+    arun.profileId = 22;
+    auto stale = maya;
+    ++stale.generation;
+    uint8_t score = 0;
+    assert(!store.setPetScore(arun, 45) && !store.readPetScore(arun, score));
+    assert(!store.setPetScore(stale, 45) && !store.setPetScore(maya, 101));
+
+    const auto writes = files.writes;
+    assert(store.setPetScore(maya, 40) && store.setPetScore(maya, 45));
+    assert(store.readPetScore(maya, score) && score == 45);
+    assert(store.checkpointPet(59999) == Checkpoint::Deferred);
+    store.service();
+    assert(files.writes == writes);
+
+    const auto attempt = store.allocateAttemptId();
+    assert(attempt != 0);
+    mission::Candidate result{{maya.robotId, maya.generation, maya.profileId, attempt,
+                               mission::MissionId::M1_1}, 1, 1, 0};
+    assert(store.checkpointPet(60000) == Checkpoint::Pending);
+    assert(store.commit(result).status == CommitStatus::PENDING);
+    // A newer score may arrive while the earlier checkpoint is being written.
+    assert(store.setPetScore(maya, 60));
+    store.service();
+    assert(store.commit(result).status == CommitStatus::PENDING);
+    assert(store.checkpointPet(60001, true) == Checkpoint::Deferred);
+    store.service();
+    assert(store.commit(result).status == CommitStatus::COMMITTED);
+    assert(store.checkpointPet(60002) == Checkpoint::Deferred);
+
+    assert(store.checkpointPet(60003, true) == Checkpoint::Pending);
+    files.failWrite = files.writes + 2;
+    store.service();
+    assert(store.checkpointPet(60004, true) == Checkpoint::Failed);
+    assert(store.readPetScore(maya, score) && score == 60);
+    assert(store.checkpointPet(60005, true) == Checkpoint::Pending);
+    store.service();
+    assert(store.checkpointPet(60006, true) == Checkpoint::Clean);
+
+    ProfileBanks reopened(files);
+    profiles::ProfileState saved;
+    assert(reopened.load(saved) == LoadResult::Ready);
+    assert(saved.children[0].petScore == 60 && saved.children[1].petScore == 0);
+    assert(saved.children[0].progress.bestStars[0] == 1 && saved.syncRevision == 3);
+    assert(saved.missionJournalSize == 1 && saved.missionJournal[0].syncRevision == 2);
+}
+
 static void testZoomZoom(const profiles::ProfileState& initial) {
     FaultFiles files;
     ProfileBanks banks(files);
@@ -154,6 +212,7 @@ int main(int argc, char** argv) {
     assert(directory.selectCard(12));
     auto old = directory.snapshot();
     testMissionStore(old);
+    testPetCheckpoint(old);
     testZoomZoom(old);
     auto next = old;
     next.activeId = 22;
