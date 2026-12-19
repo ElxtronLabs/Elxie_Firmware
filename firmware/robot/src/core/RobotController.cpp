@@ -134,6 +134,9 @@ void RobotController::missionUpdate(const SensorSnapshot &sensors)
     obs.yawValid = pMotors && pMotors->yawRate(dps);
     obs.yawRateDps = obs.yawValid ? (int16_t)lroundf(constrain(dps, -2000.0f, 2000.0f)) : 0;
     obs.touch = sensors.touchActive;
+    obs.distanceCm = sensors.frontDistanceCm > 0
+        ? static_cast<int16_t>(min(sensors.frontDistanceCm, 32767)) : -1;
+    obs.bump = sensors.suddenMotion;
 
     const mission::StepResult r = pMissions->update(obs);
     if (r.stopMotion || !r.manualDriveAllowed)

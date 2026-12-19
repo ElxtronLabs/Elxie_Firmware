@@ -4,6 +4,7 @@
 #include "profiles/MissionStore.h"
 #include "profiles/OfflineSyncSession.h"
 #include "games/missions/MissionRunner.h"
+#include "games/missions/Progression.h"
 
 #include <assert.h>
 #include <string.h>
@@ -166,7 +167,7 @@ static void testPetCheckpoint(const profiles::ProfileState& initial) {
     assert(saved.missionJournalSize == 1 && saved.missionJournal[0].syncRevision == 2);
 }
 
-static void testZoomZoom(const profiles::ProfileState& initial) {
+static void testAdventure1Persistence(const profiles::ProfileState& initial) {
     FaultFiles files;
     ProfileBanks banks(files);
     assert(banks.initialize(initial));
@@ -179,32 +180,85 @@ static void testZoomZoom(const profiles::ProfileState& initial) {
     mission::Ms now = 1000;
     unsigned celebrations = 0;
     mission::StepResult last;
-    const auto hold = [&](unsigned duration, int16_t left, int16_t right) {
-        for (unsigned tick = 0; tick < duration; tick += 20) {
-            now += 20;
-            last = runner.step(now, {left, right});
-            for (unsigned i = 0; i < last.feedbackCount; ++i)
-                if (last.feedback[i].kind == mission::FeedbackKind::CELEBRATE) ++celebrations;
-        }
+    const auto step = [&](int16_t left, int16_t right, int16_t distance = -1) {
+        now += 20;
+        mission::Observation observed;
+        observed.leftOut = left;
+        observed.rightOut = right;
+        observed.distanceCm = distance;
+        last = runner.step(now, observed);
+        for (unsigned i = 0; i < last.feedbackCount; ++i)
+            if (last.feedback[i].kind == mission::FeedbackKind::CELEBRATE) ++celebrations;
     };
-    assert(runner.startAttempt(mission::MissionId::M1_1, now) ==
-           mission::MissionRunner::BeginResult::OK);
-    hold(1200, 0, 0);
+    const auto hold = [&](unsigned duration, int16_t left, int16_t right, int16_t distance = -1) {
+        for (unsigned tick = 0; tick < duration; tick += 20) step(left, right, distance);
+    };
+    const auto start = [&](mission::MissionId id) {
+        assert(runner.startAttempt(id, now) == mission::MissionRunner::BeginResult::OK);
+        hold(1200, 0, 0);
+    };
+    const auto commit = [&](unsigned expectedCelebrations) {
+        assert(runner.phase() == mission::Phase::EVALUATING && last.stopMotion);
+        assert(celebrations == expectedCelebrations - 1);
+        store.service();
+        step(0, 0);
+        assert(runner.phase() == mission::Phase::COMPLETED && celebrations == expectedCelebrations);
+    };
+    start(mission::MissionId::M1_1);
     hold(400, 150, 150);
     hold(400, -150, -150);
     hold(400, -150, 150);
     hold(400, 150, -150);
     hold(400, 0, 0);
-    assert(runner.phase() == mission::Phase::EVALUATING && last.stopMotion && !celebrations);
-    store.service();
-    hold(400, 0, 0);
-    assert(runner.phase() == mission::Phase::COMPLETED && celebrations == 1);
+    commit(1);
+
+    start(mission::MissionId::M1_2);
+    enum class Signal { None, Go, Stop };
+    Signal signal = Signal::None;
+    mission::Ms signalAt = now;
+    for (unsigned elapsed = 0; elapsed < 200000 && runner.phase() == mission::Phase::RUNNING;
+         elapsed += 20) {
+        const auto sinceSignal = now + 20 - signalAt;
+        const bool moving = (signal == Signal::Go && sinceSignal >= 400) ||
+                            (signal == Signal::Stop && sinceSignal < 300);
+        const int16_t output = moving ? 150 : 0;
+        step(output, output);
+        for (unsigned i = 0; i < last.feedbackCount; ++i) {
+            switch (last.feedback[i].kind) {
+                case mission::FeedbackKind::SIGNAL_GO: signal = Signal::Go; signalAt = now; break;
+                case mission::FeedbackKind::SIGNAL_STOP: signal = Signal::Stop; signalAt = now; break;
+                case mission::FeedbackKind::ROUND_CLEAN: signal = Signal::None; break;
+                default: break;
+            }
+        }
+    }
+    commit(2);
+
+    // Feed distances directly to exercise persistence below the controller's obstacle gate.
+    start(mission::MissionId::M1_3);
+    for (int tick = 0; tick < 75; ++tick)
+        step(120, 120, static_cast<int16_t>(40 - 30 * tick / 75));
+    hold(16400, 0, 0, 10);
+    commit(3);
+
+    start(mission::MissionId::M1_4);
+    hold(3000, 150, 150);
+    for (int remaining = 29; remaining >= 0; --remaining)
+        step(static_cast<int16_t>(5 * remaining), static_cast<int16_t>(5 * remaining));
+    hold(600, 0, 0);
+    commit(4);
 
     ProfileBanks reopened(files);
     profiles::ProfileState saved;
     assert(reopened.load(saved) == LoadResult::Ready);
-    assert(saved.missionJournalSize == 1 && saved.children[0].progress.bestStars[0] == 1);
-    assert(saved.children[1].progress.bestStars[0] == 0);
+    const uint8_t expectedStars[] = {1, 3, 1, 3};
+    assert(saved.missionJournalSize == 4);
+    for (unsigned i = 0; i < 4; ++i) {
+        assert(saved.children[0].progress.bestStars[i] == expectedStars[i]);
+        assert(saved.children[1].progress.bestStars[i] == 0);
+    }
+    assert(mission::progression::unlocked(mission::MissionId::M2_1, saved.children[0].progress.bestStars));
+    assert(!mission::progression::unlocked(mission::MissionId::M2_1, saved.children[1].progress.bestStars));
 }
 
 class InterruptedPrograms final : public ProgramFiles {
@@ -715,7 +769,7 @@ int main(int argc, char** argv) {
     auto old = directory.snapshot();
     testMissionStore(old);
     testPetCheckpoint(old);
-    testZoomZoom(old);
+    testAdventure1Persistence(old);
     testProgramSlots(old, argv[1]);
     testProgramWorker(old, argv[1]);
     testRegistration();

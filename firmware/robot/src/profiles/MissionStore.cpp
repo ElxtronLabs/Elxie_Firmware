@@ -7,6 +7,7 @@
 #endif
 
 #include "../games/missions/Progression.h"
+#include "../games/missions/adventure1/Adventure1.h"
 
 namespace profiles {
 namespace {
@@ -16,12 +17,32 @@ constexpr uint32_t kReservationSize = 100;
 constexpr uint32_t kPetCheckpointMs = 60000;
 
 bool validOutcome(const mission::Candidate& candidate) {
-    // Zoom Zoom is currently the only mission with an agreed result format.
-    constexpr uint8_t base = 0x01;
-    constexpr uint8_t baseAndSpin = 0x03;
-    return candidate.key.missionId == mission::MissionId::M1_1 &&
-           ((candidate.stars == 1 && candidate.evidence == base) ||
-            (candidate.stars == 3 && candidate.evidence == baseAndSpin));
+    using namespace mission;
+    using namespace mission::adventure1;
+    uint8_t base;
+    uint8_t bonus;
+    switch (candidate.key.missionId) {
+    case MissionId::M1_1:
+        base = Mission11ZoomZoom::EVIDENCE_BASE;
+        bonus = Mission11ZoomZoom::EVIDENCE_SPIN;
+        break;
+    case MissionId::M1_2:
+        base = Mission12GoStop::EVIDENCE_BASE;
+        bonus = Mission12GoStop::EVIDENCE_STREAK;
+        break;
+    case MissionId::M1_3:
+        base = Mission13Park::EVIDENCE_BASE;
+        bonus = Mission13Park::EVIDENCE_TWICE;
+        break;
+    case MissionId::M1_4:
+        base = Mission14Delivery::EVIDENCE_BASE;
+        bonus = Mission14Delivery::EVIDENCE_GENTLE;
+        break;
+    default:
+        return false;
+    }
+    return (candidate.stars == 1 && candidate.evidence == base) ||
+           (candidate.stars == 3 && candidate.evidence == (base | bonus));
 }
 
 }  // namespace

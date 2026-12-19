@@ -50,6 +50,8 @@ struct Observation
     bool yawValid = false;   // gyro available and fresh
     int16_t yawRateDps = 0;  // degrees per second, positive = turning left (counter-clockwise)
     bool touch = false;      // head touch pad pressed
+    int16_t distanceCm = -1; // front distance sensor in cm; <= 0 = no echo
+    bool bump = false;       // sudden motion felt by the IMU
 };
 
 enum class Phase : uint8_t
@@ -70,7 +72,17 @@ enum class FeedbackKind : uint8_t
     HINT_NUDGE,   // arg: the action the child has not done yet
     HINT_EXAMPLE, // arg: the same action, shown as an example
     CELEBRATE,    // arg: stars (1..3)
-    SAVE_PROBLEM
+    SAVE_PROBLEM,
+    SIGNAL_GO,        // 1.2: the green signal
+    SIGNAL_STOP,      // 1.2: the red signal
+    ROUND_CLEAN,      // 1.2: arg = clean rounds so far
+    ROUND_MISS_GO,    // 1.2: did not drive on GO; arg = clean rounds so far
+    ROUND_MISS_STOP,  // 1.2: did not stop on STOP; arg = clean rounds so far
+    PARK_OK,          // 1.3: a clean park; arg = parks so far (1 or 2)
+    PARK_BUMP,        // 1.3: bumped the wall; park again gently
+    DELIVERY_SHORT,   // 1.4: stopped before the set distance
+    DELIVERY_LONG,    // 1.4: went past the set distance
+    DELIVERY_OK       // 1.4: delivered; arg = 1 for a gentle stop, 0 otherwise
 };
 
 struct Feedback
@@ -86,6 +98,10 @@ struct StepResult
     Phase phase = Phase::IDLE;
     bool manualDriveAllowed = false; // the remote may drive (only while RUNNING)
     bool stopMotion = false;         // stop the wheels now
+    // 0 = Free Ride defaults. Otherwise the mission needs to drive closer to an obstacle than Free
+    // Ride allows: forward is still blocked by the gate, at this distance, with no automatic back-off.
+    uint8_t obstacleStopCm = 0;
+    uint8_t obstacleClearCm = 0;
     uint8_t stars = 0;               // valid in COMPLETED
     uint8_t feedbackCount = 0;
     Feedback feedback[MAX_FEEDBACK];

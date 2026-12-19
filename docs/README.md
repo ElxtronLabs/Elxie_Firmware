@@ -8,7 +8,7 @@
 | `firmware/` | [Profile system test report](firmware/PROFILE_SYSTEM_TEST_REPORT.md) | Verified checks, board test procedures and app integration gates |
 | `firmware/` | [Profile storage development log](firmware/dev_lop.md) | A1–A8 implementation changes and verification |
 | `firmware/` | [Profile storage development baseline](firmware/PROFILE_STORAGE_BASELINE.md) | Start here for A1–A4, port behavior and outstanding decisions |
-| `firmware/` | [Mission engine proposal](firmware/MISSION_ENGINE.md) | Game developer's original internal proposal for review |
+| `firmware/` | [Mission engine proposal](firmware/MISSION_ENGINE.md) | Game developer's mission interfaces and Adventure 1 scoring rules |
 | `core-docs/` | [Planning references](core-docs/README.md) | Six supplied planning and verification snapshots |
 | `firmware/` | [Game modes and two profiles](firmware/GAME_MODES_AND_PROFILES.md) | Parallel development, internal flash, card linking and integration tests |
 | `firmware/` | [Two-developer implementation guide](firmware/PARALLEL_DEVELOPMENT.md) | Separate profile and game tasks, shared tests and integration checkpoints |

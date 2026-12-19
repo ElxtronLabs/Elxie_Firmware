@@ -7,16 +7,30 @@ namespace mission
 {
 void MissionRunner::begin(ProfilePort *profile, ProgressPort *progress)
 {
+    release();
     profile_ = profile;
     progress_ = progress;
     phase_ = Phase::IDLE;
-    mission_ = nullptr;
     detached_ = false;
+}
+
+void MissionRunner::release()
+{
+    if (live_)
+        live_->~Mission();
+    live_ = nullptr;
+    mission_ = nullptr;
 }
 
 Mission *MissionRunner::find(MissionId id)
 {
-    return id == MissionId::M1_1 ? &m11_ : nullptr; // more missions are added here
+    release();
+    switch (progression::adventureOf(id))
+    {
+    case 1: live_ = adventure1::create(id, &storage_); break;
+    default: break; // more adventures are added here
+    }
+    return live_;
 }
 
 StepResult MissionRunner::result(bool stop) const
@@ -26,6 +40,11 @@ StepResult MissionRunner::result(bool stop) const
     r.manualDriveAllowed = phase_ == Phase::RUNNING;
     r.stopMotion = stop || phase_ == Phase::EVALUATING || phase_ == Phase::CANCELLED || phase_ == Phase::FAILED;
     r.stars = phase_ == Phase::COMPLETED ? stars_ : 0;
+    if (phase_ == Phase::RUNNING && mission_)
+    {
+        r.obstacleStopCm = mission_->obstacleStopCm();
+        r.obstacleClearCm = mission_->obstacleClearCm();
+    }
     return r;
 }
 
@@ -151,7 +170,7 @@ StepResult MissionRunner::step(Ms now, const Observation &obs)
             }
             return r;
         }
-        mission_->begin(now);
+        mission_->begin(now, key_.attemptId * 2654435761u ^ key_.profileId);
         phase_ = Phase::RUNNING;
         phaseSince_ = now;
         return result();

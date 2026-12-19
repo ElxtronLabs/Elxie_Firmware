@@ -31,3 +31,4 @@
 - Extended A8 with pinned sync pages, local receipt tracking and a durable monotonic cloud watermark. Documented the remaining authorized app and backend handoff.
 - Added the A1–A8 implementation and verification reports with system flow, host results, board and app test cases, and decisions to clear. Linked both reports from the documentation index.
 - Added the isolated Bluetooth profile fixture, versioned contract, sample frames, USB update and protocol tests for the cardless UI integration.
+- Integrated Adventure 1 with durable per-child progress on `integration/profile-adventures`. The normal profile build and isolated Bluetooth fixture remain available. See `dev_lop.md` for the storage checks and hardware follow-up.

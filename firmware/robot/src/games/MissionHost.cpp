@@ -34,6 +34,13 @@ void MissionHost::begin(DisplayController *display, LedController *leds, BuzzerC
     active_ = false;
 }
 
+void MissionHost::light(uint8_t r, uint8_t g, uint8_t b)
+{
+    if (leds_)
+        leds_->setStripColor(r, g, b);
+    ledOffAt_ = 0;
+}
+
 void MissionHost::say(const char *big, const char *small, uint32_t ms)
 {
     face.message(big, small);
@@ -54,6 +61,7 @@ bool MissionHost::start(MissionId id)
     }
     Serial.printf("[MISSION] %d started, attempt %lu\n", (int)id, (unsigned long)runner_.key().attemptId);
     active_ = true;
+    id_ = id;
     done_ = false;
     seen_ = 0;
     last_ = StepResult();
@@ -70,6 +78,7 @@ void MissionHost::cancel()
     Serial.println("[MISSION] cancelled");
     if (leds_)
         leds_->setStripColor(0, 0, 0);
+    ledOffAt_ = 0;
     active_ = false;
     done_ = false;
 }
@@ -89,15 +98,21 @@ void MissionHost::present(const StepResult &r)
         switch (f.kind)
         {
         case FeedbackKind::INVITE:
-            say("Zoom Zoom!", "Drive me", 1000);
+            if (id_ == MissionId::M1_4)
+                say("Delivery!", "Cup on my back", 1000);
+            else if (id_ == MissionId::M1_3)
+                say("Park it!", "Slow and gentle", 1000);
+            else if (id_ == MissionId::M1_2)
+                say("Go & Stop!", "Watch me", 1000);
+            else
+                say("Zoom Zoom!", "Drive me", 1000);
             if (buzzer_)
                 buzzer_->playTone(900, 120);
             break;
         case FeedbackKind::ACTION_SEEN:
             seen_++;
             snprintf(small, sizeof small, "%u of 5", (unsigned)seen_);
-            say(actionName(f.arg), small, REACTION_MS);
-            face.show(1); // happy
+            say(actionName(f.arg), small, REACTION_MS); // the text stays; a face change would replace it
             if (buzzer_)
                 buzzer_->playTone(1200 + 100 * f.arg, 80);
             if (leds_)
@@ -107,10 +122,79 @@ void MissionHost::present(const StepResult &r)
             }
             break;
         case FeedbackKind::HINT_NUDGE:
-            say("Try", actionName(f.arg), 2500);
+            if (id_ == MissionId::M1_4)
+                say("Drive", "then stop softly", 2500);
+            else if (id_ == MissionId::M1_3)
+                say(f.arg == 1 ? "Back up" : "Park", f.arg == 1 ? "a little" : "in the garage", 2500);
+            else if (id_ == MissionId::M1_2)
+                say(f.arg == 0 ? "Green" : "Red", f.arg == 0 ? "means drive" : "means stop", 2500);
+            else
+                say("Try", actionName(f.arg), 2500);
+            break;
+        case FeedbackKind::SIGNAL_GO:
+            say("GO!", "Drive!", 60000);
+            light(0, 200, 0);
+            if (buzzer_)
+                buzzer_->playTone(1400, 120);
+            break;
+        case FeedbackKind::SIGNAL_STOP:
+            say("STOP!", "Let go", 60000);
+            light(220, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(500, 200);
+            break;
+        case FeedbackKind::ROUND_CLEAN:
+            snprintf(small, sizeof small, "%u of 5", (unsigned)f.arg);
+            say("Nice!", small, 1500);
+            light(0, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(1800, 150);
+            break;
+        case FeedbackKind::ROUND_MISS_GO:
+            say("Oops", "Go on green", 1800);
+            light(0, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
+            break;
+        case FeedbackKind::ROUND_MISS_STOP:
+            say("Oops", "Stop on red", 1800);
+            light(0, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
+            break;
+        case FeedbackKind::PARK_OK:
+            say("Parked!", f.arg == 1 ? "Once more?" : "Twice!", 2500);
+            light(0, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(1800, 150);
+            break;
+        case FeedbackKind::PARK_BUMP:
+            say("Bump!", "Back out, go slow", 2500);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
+            break;
+        case FeedbackKind::DELIVERY_SHORT:
+            say("Not there yet", "Go a bit further", 2500);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
+            break;
+        case FeedbackKind::DELIVERY_LONG:
+            say("Too far", "Try a shorter drive", 2500);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
+            break;
+        case FeedbackKind::DELIVERY_OK:
+            say("Delivered!", f.arg ? "Soft stop!" : "Stop softer next time", 2500);
+            if (buzzer_)
+                buzzer_->playTone(1800, 150);
             break;
         case FeedbackKind::HINT_EXAMPLE:
-            say("Like this", actionName(f.arg), 3500);
+            if (id_ == MissionId::M1_4)
+                say("Like this", "Roll, then ease off", 3500);
+            else if (id_ == MissionId::M1_3)
+                say("Like this", "Roll in slowly", 3500);
+            else
+                say("Like this", actionName(f.arg), 3500);
             break;
         case FeedbackKind::CELEBRATE:
             snprintf(small, sizeof small, "%u star%s", (unsigned)f.arg, f.arg == 1 ? "" : "s");
@@ -145,11 +229,21 @@ StepResult MissionHost::update(const Observation &obs)
             leds_->setStripColor(0, 0, 0);
     }
     // between reactions the screen asks the child to drive
-    if (r.phase == Phase::RUNNING && (int32_t)(now - screenUntil_) >= 0)
+    if (id_ == MissionId::M1_1 && r.phase == Phase::RUNNING && (int32_t)(now - screenUntil_) >= 0)
     {
         char small[24];
         snprintf(small, sizeof small, "%u of 5", (unsigned)seen_);
         face.message("Drive!", small);
+        screenUntil_ = now + 60000;
+    }
+    if (id_ == MissionId::M1_4 && r.phase == Phase::RUNNING && (int32_t)(now - screenUntil_) >= 0)
+    {
+        face.message("Deliver!", "Drive, then stop");
+        screenUntil_ = now + 60000;
+    }
+    if (id_ == MissionId::M1_3 && r.phase == Phase::RUNNING && (int32_t)(now - screenUntil_) >= 0)
+    {
+        face.message("Park!", "Go in slowly");
         screenUntil_ = now + 60000;
     }
     if (!done_ && (r.phase == Phase::COMPLETED || r.phase == Phase::CANCELLED || r.phase == Phase::FAILED))

@@ -34,6 +34,8 @@ private:
     void drawCarousel();
     void setFaceOwner(bool on);
     bool inMenuScreens() const;
+    bool missionsOn() const;
+    uint8_t gameCount() const;
     void wake();
     void selectCurrentItem();
     void goBack();

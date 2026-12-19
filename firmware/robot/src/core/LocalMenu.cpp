@@ -16,8 +16,14 @@ static const uint8_t MAIN_MENU_ICONS[] = {homeicon::GAMES, homeicon::FREE_RIDE, 
                                           homeicon::CARD_CODING};
 static const uint8_t MAIN_MENU_COUNT = 4;
 
-// No games yet: the Games list shows one non-selectable placeholder until new games are added.
-static const uint8_t GAME_COUNT = 1;
+struct GameEntry { const char* label; mission::MissionId id; };
+static constexpr GameEntry GAME_ENTRIES[] = {
+    {"1.1 Zoom Zoom", mission::MissionId::M1_1},
+    {"1.2 Go & Stop", mission::MissionId::M1_2},
+    {"1.3 Park in Garage", mission::MissionId::M1_3},
+    {"1.4 Special Delivery", mission::MissionId::M1_4}
+};
+static constexpr uint8_t GAME_ENTRY_COUNT = sizeof GAME_ENTRIES / sizeof GAME_ENTRIES[0];
 
 static const unsigned long HOME_MENU_TIMEOUT_MS = 15000; // back to the eyes after this without input
 static const uint8_t EYES_NEUTRAL = 0;                   // = elx::enums::face::NEUTRAL
@@ -33,6 +39,16 @@ void LocalMenu::reset()
 {
     currentScreen = MenuScreen::MAIN_MENU;
     selectedIndex = 0;
+}
+
+bool LocalMenu::missionsOn() const
+{
+    return pRobotController && pRobotController->missionsAvailable();
+}
+
+uint8_t LocalMenu::gameCount() const
+{
+    return missionsOn() ? GAME_ENTRY_COUNT : 1;
 }
 
 bool LocalMenu::inMenuScreens() const
@@ -185,8 +201,8 @@ void LocalMenu::drawCarousel()
         break;
     case MenuScreen::GAME_SELECT:
         face.carousel("Games", homeicon::GAMES,
-                      pRobotController && pRobotController->missionsAvailable() ? "1.1 Zoom Zoom" : "Coming soon",
-                      selectedIndex, GAME_COUNT);
+                      missionsOn() ? GAME_ENTRIES[selectedIndex % GAME_ENTRY_COUNT].label : "Select a profile",
+                      selectedIndex % gameCount(), gameCount());
         break;
     default:
         break;
@@ -295,7 +311,7 @@ void LocalMenu::handleInput(const InputEvent &event)
     if (event.type == InputEventType::JOYSTICK && inMenuScreens())
     {
         const int16_t x = event.data.joystick.x;
-        const uint8_t count = currentScreen == MenuScreen::MAIN_MENU ? MAIN_MENU_COUNT : GAME_COUNT;
+        const uint8_t count = currentScreen == MenuScreen::MAIN_MENU ? MAIN_MENU_COUNT : gameCount();
         if (!navLatched && (x > 80 || x < -80))
         {
             navLatched = true;
@@ -342,13 +358,12 @@ void LocalMenu::selectCurrentItem()
         break;
 
     case MenuScreen::GAME_SELECT:
-        // The one mission there is: start it (the controller refuses if there is no child, it is locked, ...)
-        if (pRobotController && pRobotController->missionsAvailable())
+        if (missionsOn())
         {
             RobotCommand cmd;
             cmd.type = CommandType::START_MISSION;
             cmd.source = InputSource::ESP_NOW;
-            cmd.mission.id = (uint8_t)mission::MissionId::M1_1;
+            cmd.mission.id = static_cast<uint8_t>(GAME_ENTRIES[selectedIndex % GAME_ENTRY_COUNT].id);
             pRobotController->handleCommand(cmd);
             if (pRobotController->getState().mode == TopLevelState::GAME)
                 currentScreen = MenuScreen::GAME_ACTIVE;
