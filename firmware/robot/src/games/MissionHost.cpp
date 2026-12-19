@@ -108,8 +108,7 @@ void MissionHost::present(const StepResult &r)
         case FeedbackKind::ACTION_SEEN:
             seen_++;
             snprintf(small, sizeof small, "%u of 5", (unsigned)seen_);
-            say(actionName(f.arg), small, REACTION_MS);
-            face.show(1); // happy
+            say(actionName(f.arg), small, REACTION_MS); // the text stays; a face change would replace it
             if (buzzer_)
                 buzzer_->playTone(1200 + 100 * f.arg, 80);
             if (leds_)
