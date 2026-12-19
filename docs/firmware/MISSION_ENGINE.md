@@ -4,6 +4,12 @@ Status: **internal proposal, 2026-12-19, accepted by the profile/storage develop
 
 The mission engine (`firmware/robot/src/games/missions/`) is portable C++17 with no Arduino, transport, filesystem or motor access. It reaches profiles and storage only through two interfaces in `Ports.h`, so it can be built and tested before the durable store exists, and the same traces run against both.
 
+## Layout
+
+- `games/missions/`: the engine (`MissionRunner`, `MissionTypes`, `Mission`, `Ports`, `Progression`, `MotionClassifier`) and `MissionConfig.h` with the values every mission shares.
+- `games/missions/adventure<N>/`: one folder per adventure with its missions (`Mission<id><Name>`), its own `Adventure<N>Config.h` (same `mission::cfg` namespace) and `Adventure<N>.h/.cpp`, which builds a mission by id and declares the adventure's `Storage`.
+- The runner keeps one storage block, sized for the largest mission of any adventure, and builds the mission of the current attempt in it (only one attempt runs at a time; no heap). To add an adventure: add its folder, add its `Storage` to the runner's `storage_` and its `create` to `MissionRunner::find`, and add its test file.
+
 ## What the engine does
 
 - `MissionRunner::startAttempt` → `step` (every loop, with an `Observation`) → commit → `COMPLETED`, or `cancel`. One attempt at a time.
@@ -122,4 +128,4 @@ Not yet: Adventure 2, the robot's own mission invitation (Games menu for now), t
 
 ## Tests
 
-`bash firmware/robot/test_host/missions/run.sh` (sanitizers). Fakes: two in-memory children and a store that can delay, lose a reply, fail, or conflict. Covers the happy path, short and weak input, hints, the spin bonus, cancel, switching child during play and during saving, a generation change, commit trouble, begin rules, unlocks and totals.
+`bash firmware/robot/test_host/missions/run.sh` (sanitizers). `test_engine.cpp` holds the engine tests, `test_adventure<N>.cpp` each adventure's missions, `test_common.h` the shared fakes. Fakes: two in-memory children and a store that can delay, lose a reply, fail, or conflict. Covers the happy path, short and weak input, hints, the spin bonus, cancel, switching child during play and during saving, a generation change, commit trouble, begin rules, unlocks and totals.

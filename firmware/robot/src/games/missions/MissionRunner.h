@@ -2,10 +2,7 @@
 #define MISSION_RUNNER_H
 
 #include "Mission.h"
-#include "Mission11ZoomZoom.h"
-#include "Mission12GoStop.h"
-#include "Mission13Park.h"
-#include "Mission14Delivery.h"
+#include "adventure1/Adventure1.h"
 #include "Ports.h"
 
 namespace mission
@@ -18,6 +15,11 @@ class MissionRunner
 {
 public:
     enum class BeginResult : uint8_t { OK, NO_PROFILE, UNKNOWN_MISSION, LOCKED, BUSY, STORE_ERROR };
+
+    MissionRunner() = default;
+    MissionRunner(const MissionRunner &) = delete; // the mission object lives inside this one
+    MissionRunner &operator=(const MissionRunner &) = delete;
+    ~MissionRunner() { release(); }
 
     void begin(ProfilePort *profile, ProgressPort *progress);
 
@@ -33,16 +35,17 @@ public:
     bool busy() const { return phase_ == Phase::PREPARING || phase_ == Phase::RUNNING || phase_ == Phase::EVALUATING; }
 
 private:
-    Mission *find(MissionId id);
+    Mission *find(MissionId id); // builds the mission (only while no attempt is active)
+    void release();
     StepResult result(bool stop = false) const;
     StepResult evaluate(Ms now);
 
     ProfilePort *profile_ = nullptr;
     ProgressPort *progress_ = nullptr;
-    Mission11ZoomZoom m11_;
-    Mission12GoStop m12_;
-    Mission13Park m13_;
-    Mission14Delivery m14_;
+    // The mission of the current attempt lives here: one block, large enough for the biggest
+    // mission of any adventure (add each adventure's Storage to this list as it is written).
+    std::aligned_union_t<1, adventure1::Storage> storage_;
+    Mission *live_ = nullptr; // the object built in storage_, if any
 
     Phase phase_ = Phase::IDLE;
     Mission *mission_ = nullptr;

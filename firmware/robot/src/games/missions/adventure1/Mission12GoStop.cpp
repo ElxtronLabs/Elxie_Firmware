@@ -1,6 +1,6 @@
 #include "Mission12GoStop.h"
 
-#include "MissionConfig.h"
+#include "Adventure1Config.h"
 
 namespace mission
 {

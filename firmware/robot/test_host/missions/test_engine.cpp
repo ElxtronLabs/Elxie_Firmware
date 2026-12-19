@@ -1,0 +1,218 @@
+// Mission engine: lifecycle, attribution, commit handling, two children, begin rules, unlocks and the
+// development store. Mission 1.1 is the vehicle for the engine checks; each adventure's own rules are
+// tested in test_adventure<N>.cpp.
+#include "test_common.h"
+
+static void cancel_leaves_no_trace()
+{
+    Sim s; s.intro();
+    s.hold(400, 150, 150); s.hold(400, -150, -150); s.hold(400, -150, 150); s.hold(400, 150, -150); // not stopped yet
+    CHECK(s.run.phase() == Phase::RUNNING);
+    StepResult r = s.run.cancel(s.now);
+    CHECK(r.phase == Phase::CANCELLED && r.stopMotion && !r.manualDriveAllowed);
+    s.hold(1000, 0, 0);
+    CHECK(s.run.phase() == Phase::CANCELLED && s.store.commits == 0);
+    CHECK(s.store.awards(101, MissionId::M1_1) == 0);
+    // a new attempt gets a new identity
+    const uint32_t first = s.run.key().attemptId;
+    CHECK(s.run.startAttempt(MissionId::M1_1, s.now) == MissionRunner::BeginResult::OK);
+    CHECK(s.run.key().attemptId != first);
+}
+
+static void switching_child()
+{
+    {   // during play: the attempt is cancelled; nobody gets anything
+        Sim s; s.intro();
+        s.hold(400, 150, 150);
+        s.prof.active_ = 1;
+        s.tick(150, 150);
+        CHECK(s.run.phase() == Phase::CANCELLED && s.last.stopMotion);
+        s.hold(400, 0, 0);
+        CHECK(s.store.commits == 0);
+        // B starts fresh and gets only B's result
+        CHECK(s.run.startAttempt(MissionId::M1_1, s.now) == MissionRunner::BeginResult::OK);
+        CHECK(s.run.key().profileId == 102);
+        s.hold(1200, 0, 0); s.fiveActions(); s.hold(200, 0, 0);
+        CHECK(s.run.phase() == Phase::COMPLETED);
+        CHECK(s.store.awards(102, MissionId::M1_1) == 1 && s.store.awards(101, MissionId::M1_1) == 0);
+        CHECK(s.store.kids[101].best[0] == 0);
+    }
+    {   // while A's result is being saved: it still lands on A only, B hears nothing, B waits
+        Sim s; s.store.pendingCalls = 40; s.intro(); s.fiveActions();
+        CHECK(s.run.phase() == Phase::EVALUATING);
+        s.prof.active_ = 1;
+        s.tick(0, 0);
+        CHECK(s.run.startAttempt(MissionId::M1_1, s.now) == MissionRunner::BeginResult::BUSY);
+        s.hold(1200, 0, 0);
+        CHECK(s.run.phase() == Phase::COMPLETED);
+        CHECK(s.store.awards(101, MissionId::M1_1) == 1 && s.store.kids[102].applied.empty());
+        CHECK(s.count(FeedbackKind::CELEBRATE) == 0); // not announced to the other child
+        CHECK(s.run.startAttempt(MissionId::M1_1, s.now) == MissionRunner::BeginResult::OK);
+        CHECK(s.run.key().profileId == 102);
+    }
+    {   // the generation changing (reset, transfer) invalidates the attempt too
+        Sim s; s.intro(); s.hold(400, 150, 150);
+        s.prof.generation = 2;
+        s.tick(150, 150);
+        CHECK(s.run.phase() == Phase::CANCELLED);
+    }
+    {   // the child is removed
+        Sim s; s.intro(); s.prof.active_ = -1; s.tick(0, 0);
+        CHECK(s.run.phase() == Phase::CANCELLED);
+        CHECK(s.run.startAttempt(MissionId::M1_1, s.now) == MissionRunner::BeginResult::NO_PROFILE);
+    }
+}
+
+static void commit_trouble()
+{
+    {   // the write succeeded but the reply was lost: the same key is reconciled, one award
+        Sim s; s.store.lostReply = true; s.intro(); s.fiveActions(); s.hold(1000, 0, 0);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.store.awards(101, MissionId::M1_1) == 1);
+        CHECK(s.count(FeedbackKind::CELEBRATE) == 1);
+    }
+    {   // a long wait for the store: the child is told about the save problem once, no success meanwhile
+        Sim s; s.store.pendingCalls = 100000; s.intro(); s.fiveActions(); s.hold(8000, 0, 0);
+        CHECK(s.run.phase() == Phase::EVALUATING && s.count(FeedbackKind::SAVE_PROBLEM) == 1 && s.count(FeedbackKind::CELEBRATE) == 0);
+        CHECK(s.last.stopMotion);
+    }
+    {   // a failed save: no stars, a retry is a new attempt and can succeed
+        Sim s; s.store.failNext = 1; s.intro(); s.fiveActions(); s.hold(200, 0, 0);
+        CHECK(s.run.phase() == Phase::FAILED && s.count(FeedbackKind::SAVE_PROBLEM) == 1);
+        CHECK(s.store.awards(101, MissionId::M1_1) == 0 && s.store.kids[101].best[0] == 0);
+        const uint32_t first = s.run.key().attemptId;
+        s.intro(); s.fiveActions(); s.hold(200, 0, 0);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.run.key().attemptId != first);
+        CHECK(s.store.awards(101, MissionId::M1_1) == 1);
+    }
+    {   // the child changed elsewhere meanwhile: re-read the revision and submit again
+        Sim s; s.store.bumpRevision = true; s.intro(); s.fiveActions(); s.hold(300, 0, 0);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.store.awards(101, MissionId::M1_1) == 1);
+    }
+    {   // progress that cannot be read: the attempt does not start / fails safely
+        Sim s; s.store.readFails = true;
+        CHECK(s.run.startAttempt(MissionId::M1_1, s.now) == MissionRunner::BeginResult::STORE_ERROR);
+        Sim t; t.prof.failAlloc = true;
+        CHECK(t.run.startAttempt(MissionId::M1_1, t.now) == MissionRunner::BeginResult::STORE_ERROR);
+    }
+}
+
+static void begin_rules()
+{
+    Sim s;
+    CHECK(s.run.startAttempt(MissionId::M1_1, s.now) == MissionRunner::BeginResult::OK);
+    CHECK(s.run.startAttempt(MissionId::M1_1, s.now) == MissionRunner::BeginResult::BUSY);
+    CHECK(s.run.startAttempt(MissionId::NONE, s.now) == MissionRunner::BeginResult::BUSY);
+    Sim t;
+    CHECK(t.run.startAttempt(MissionId::NONE, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
+    CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::LOCKED);    // adventure 2 is closed
+    t.store.kids[101].best[3] = 1;                                                              // 1.4 checkride passed
+    CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
+    // the other child's progress does not unlock anything for this one
+    Sim u; u.store.kids[102].best[3] = 3;
+    CHECK(u.run.startAttempt(MissionId::M2_1, u.now) == MissionRunner::BeginResult::LOCKED);
+    // while nothing is running the runner asks for nothing
+    Sim v; StepResult r = v.run.step(v.now, Observation());
+    CHECK(r.phase == Phase::IDLE && !r.manualDriveAllowed && r.feedbackCount == 0);
+    // replay never lowers the best result
+    Sim w; w.store.kids[101].best[0] = 3; w.intro(); w.fiveActions(); w.hold(200, 0, 0);
+    CHECK(w.run.phase() == Phase::COMPLETED && w.store.kids[101].best[0] == 3);
+}
+
+static void progression_rules()
+{
+    uint8_t best[MISSION_COUNT] = {};
+    using namespace progression;
+    CHECK(unlocked(MissionId::M1_3, best) && !unlocked(MissionId::M2_1, best) && !unlocked(MissionId::M4_1, best));
+    best[3] = 1;                                      // 1.4 with one star opens adventure 2 only
+    CHECK(unlocked(MissionId::M2_6, best) && !unlocked(MissionId::M3_1, best));
+    best[9] = 1; best[14] = 1; best[21] = 3;
+    CHECK(unlocked(MissionId::M3_5, best) && unlocked(MissionId::M4_7, best));
+    CHECK(isCheckride(MissionId::M1_4) && isCheckride(MissionId::M2_6) && !isCheckride(MissionId::M2_5));
+    uint8_t full[MISSION_COUNT];
+    for (auto &b : full) b = 3;
+    CHECK(totalStars(full) == 66 && totalStars(full, 10) == 30);
+    full[0] = 9;                                       // never above three per mission
+    CHECK(totalStars(full) == 66);
+    CHECK(adventureOf(MissionId::M2_6) == 2 && adventureOf(MissionId::M4_7) == 4 && adventureOf(MissionId::NONE) == 0);
+}
+
+static void drive_gating()
+{
+    Sim s;
+    CHECK(s.run.startAttempt(MissionId::M1_1, s.now) == MissionRunner::BeginResult::OK);
+    s.hold(500, 150, 150);                                 // introduction: no driving yet, nothing counted
+    CHECK(!s.last.manualDriveAllowed && s.count(FeedbackKind::ACTION_SEEN) == 0);
+    s.hold(1000, 0, 0);
+    CHECK(s.last.manualDriveAllowed);
+}
+
+static void sim_profiles_behave()
+{
+    // the development store used on the robot behaves like the real one must
+    SimProfiles sim;
+    MissionRunner run;
+    run.begin(&sim, &sim);
+    Ms now = 1000;
+    auto tick = [&](int16_t l, int16_t r) { Observation o; o.leftOut = l; o.rightOut = r; now += 20; return run.step(now, o); };
+    CHECK(run.startAttempt(MissionId::M1_1, now) == MissionRunner::BeginResult::OK);
+    for (int t = 0; t < 1200; t += 20) tick(0, 0);
+    for (int t = 0; t < 400; t += 20) tick(150, 150);
+    for (int t = 0; t < 400; t += 20) tick(-150, -150);
+    for (int t = 0; t < 400; t += 20) tick(-150, 150);
+    for (int t = 0; t < 400; t += 20) tick(150, -150);
+    StepResult r;
+    for (int t = 0; t < 400; t += 20) r = tick(0, 0);
+    CHECK(run.phase() == Phase::COMPLETED && r.stars == 1);
+    ProgressView v;
+    CHECK(sim.read(1, 1, v) && v.bestStars[0] == 1 && v.revision == 1);
+    const AttemptKey done = run.key();
+    Candidate c; c.key = done; c.stars = 1; c.expectedRevision = 1;
+    CHECK(sim.commit(c).status == CommitStatus::ALREADY_APPLIED);          // same key again: no second award
+    CHECK(sim.read(1, 1, v) && v.revision == 1);
+    c.key.attemptId = 99; c.stars = 3; c.expectedRevision = 0;
+    CHECK(sim.commit(c).status == CommitStatus::CONFLICT);                 // stale revision
+    c.expectedRevision = 1;
+    CHECK(sim.commit(c).status == CommitStatus::COMMITTED && sim.read(1, 1, v) && v.bestStars[0] == 3);
+    c.key.attemptId = 100; c.stars = 1; c.expectedRevision = 2;
+    CHECK(sim.commit(c).status == CommitStatus::COMMITTED && sim.read(1, 1, v) && v.bestStars[0] == 3); // never lowered
+    c.key.attemptId = 101; c.stars = 0; c.expectedRevision = 3;
+    CHECK(sim.commit(c).status == CommitStatus::FAILED);                   // nothing to award
+    CHECK(sim.allocateAttemptId() != sim.allocateAttemptId());
+}
+
+
+static void one_runner_many_missions()
+{
+    // the mission object is rebuilt in the runner's single storage block for each attempt:
+    // different missions in turn behave as themselves, with nothing left over from the last one
+    Sim s;
+    const MissionId order[] = {MissionId::M1_3, MissionId::M1_4, MissionId::M1_1, MissionId::M1_3, MissionId::M1_2, MissionId::M1_4};
+    for (MissionId m : order)
+    {
+        s.log.clear();
+        s.intro(m);
+        CHECK(s.run.phase() == Phase::RUNNING && s.run.key().missionId == m);
+        // only the parking mission asks for a closer collision stop
+        CHECK((s.last.obstacleStopCm != 0) == (m == MissionId::M1_3));
+        s.hold(400, 150, 150);
+        s.run.cancel(s.now);
+        CHECK(s.run.phase() == Phase::CANCELLED);
+    }
+    CHECK(s.store.commits == 0);
+}
+
+int main()
+{
+    cancel_leaves_no_trace();
+    switching_child();
+    commit_trouble();
+    begin_rules();
+    progression_rules();
+    drive_gating();
+    sim_profiles_behave();
+    one_runner_many_missions();
+    run_adventure1_tests();
+    if (fails) { printf("%d check(s) failed\n", fails); return 1; }
+    printf("mission engine tests passed\n");
+    return 0;
+}
