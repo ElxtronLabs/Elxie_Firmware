@@ -60,9 +60,14 @@ Store rules the engine relies on: keep the **best** stars per mission (a lower r
 
 Values live in `MissionConfig.h`. The yaw sign convention is positive = turning left.
 
-## Not in this step
+## Robot side (written, not yet run on hardware)
 
-Robot-side adapter (gate output and gyro to observations, feedback to face/LED/buzzer), the remote driving path during missions, the Games menu entry, the build-flagged volatile store, missions 1.2–1.4 and Adventure 2. Production wiring of the other missions waits until Mission 1.1 works offline against the real store (`GAME_MODES_AND_PROFILES.md`, delivery order).
+- `games/MissionHost`: shows ELXIE's reactions (face, LEDs, buzzer) for what the runner asks for; decides nothing about stars or motion.
+- `RobotController` (mode `GAME`): builds the observation each loop (wheel output from the motion gate, gyro yaw rate from `MotorController::yawRate`, touch), applies the runner's stop and drive permission, lets the remote drive only while the mission allows it (same gate, lease and collision stop as Free Ride), stops on head touch, cancels on leaving, and keeps resolving a result that was already submitted.
+- Games menu: "1.1 Zoom Zoom" starts the mission when profile and storage ports exist; otherwise it still says "Coming soon". Leave with a double press of B.
+- `SimProfiles`: one simulated child, RAM only, for development. Built only with `-DELXIE_SIM_PROFILES=1` (development environment in `platformio.ini`); a production environment must not define it. Without it, `MissionHost` gets no ports and missions are unavailable. Replace it by the real `ProfilePort`/`ProgressPort` in `main.cpp` when they exist.
+
+Not yet: missions 1.2–1.4 and Adventure 2, the robot's own mission invitation (Games menu for now), the app-side mission messages, and any physical tuning of the thresholds.
 
 ## Tests
 

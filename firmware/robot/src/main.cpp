@@ -10,6 +10,8 @@
 #include "core/PetMode.h"
 #include "core/RemotePairing.h"
 #include "games/GameManager.h"
+#include "games/MissionHost.h"
+#include "games/missions/SimProfiles.h"
 
 #include "hardware/MotorController.h"
 #include "hardware/SensorManager.h"
@@ -41,6 +43,10 @@ static ControllerManager controllerManager;
 static LocalMenu localMenu;
 static PetMode petMode;
 static GameManager gameManager;
+static MissionHost missionHost;
+#ifdef ELXIE_SIM_PROFILES
+static mission::SimProfiles simProfiles; // development only: one simulated child, progress in RAM
+#endif
 
 // Communication Instances
 static BleManager bleManager;
@@ -120,6 +126,13 @@ void setup()
     petMode.begin(&ledController, &buzzerController);
     robotController.begin(&motorController, &ledController, &displayController, &buzzerController, &localMenu, &gameManager);
     controllerManager.begin(&robotController);
+#ifdef ELXIE_SIM_PROFILES
+    Serial.println("[MISSIONS] SIMULATED profile and progress (RAM only, lost at reboot): development build");
+    missionHost.begin(&displayController, &ledController, &buzzerController, &simProfiles, &simProfiles);
+#else
+    missionHost.begin(&displayController, &ledController, &buzzerController, nullptr, nullptr); // until the profile service exists
+#endif
+    robotController.setMissionHost(&missionHost);
     robotApi.begin(robotController, controllerManager, sensorManager, ledController, buzzerController, productProtocol);
     productProtocol.begin(&robotApi, &bleSink);
 

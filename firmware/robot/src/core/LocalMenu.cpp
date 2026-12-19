@@ -76,14 +76,19 @@ void LocalMenu::update(bool batteryLow, bool remoteConnected, bool pairing, bool
         faceOwned = false; // the block engine owns the face (and gives it back when it leaves)
         return;
     }
-    if (mode == TopLevelState::RC || mode == TopLevelState::GAME)
+    if (mode == TopLevelState::GAME)
     {
-        setFaceOwner(false); // the game code draws its own screens
-        if (mode == TopLevelState::RC)
-        { // Free Ride started by the app too: the remote shows this screen, it does not navigate
-            currentScreen = MenuScreen::FREE_RIDE_ACTIVE;
-            drawFreeRideScreen(batteryLow);
-        }
+        setFaceOwner(true); // the mission host draws its reactions through the face engine
+        shownEyes = 0xFF;   // the eyes and menu are redrawn when the robot is idle again
+        dirty = true;
+        return;
+    }
+    if (mode == TopLevelState::RC)
+    {
+        // Free Ride, also when the app started it: the remote shows this screen, it does not navigate
+        setFaceOwner(false);
+        currentScreen = MenuScreen::FREE_RIDE_ACTIVE;
+        drawFreeRideScreen(batteryLow);
         return;
     }
 
@@ -133,7 +138,9 @@ void LocalMenu::drawCarousel()
                       MAIN_MENU_COUNT);
         break;
     case MenuScreen::GAME_SELECT:
-        face.carousel("Games", homeicon::GAMES, "Coming soon", selectedIndex, GAME_COUNT);
+        face.carousel("Games", homeicon::GAMES,
+                      pRobotController && pRobotController->missionsAvailable() ? "1.1 Zoom Zoom" : "Coming soon",
+                      selectedIndex, GAME_COUNT);
         break;
     default:
         break;
@@ -289,7 +296,17 @@ void LocalMenu::selectCurrentItem()
         break;
 
     case MenuScreen::GAME_SELECT:
-        break; // placeholder only: nothing to start yet
+        // The one mission there is: start it (the controller refuses if there is no child, it is locked, ...)
+        if (pRobotController && pRobotController->missionsAvailable())
+        {
+            currentScreen = MenuScreen::GAME_ACTIVE;
+            RobotCommand cmd;
+            cmd.type = CommandType::START_MISSION;
+            cmd.source = InputSource::ESP_NOW;
+            cmd.mission.id = (uint8_t)mission::MissionId::M1_1;
+            pRobotController->handleCommand(cmd);
+        }
+        break;
 
     default:
         break;

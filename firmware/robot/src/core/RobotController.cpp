@@ -42,6 +42,9 @@ void RobotController::begin(MotorController *motors, LedController *leds, Displa
 
 void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
 {
+    if (pMissions)
+        pMissions->service();
+
     // Free Ride lease: a held stick with no new input for a while counts as released, so the
     // robot can never keep driving on its own (lost radio packet, lost app "stop").
     const StopReason expired = gate.update(millis());
@@ -56,8 +59,8 @@ void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
         currentState.leftMotorSpeed = currentState.rightMotorSpeed = 0;
     }
 
-    // Head touch during Free Ride stops the robot (ARCHITECTURE: touch cancels movement).
-    if (currentState.mode == TopLevelState::RC)
+    // Head touch during Free Ride or a mission stops the robot (ARCHITECTURE: touch cancels movement).
+    if (currentState.mode == TopLevelState::RC || currentState.mode == TopLevelState::GAME)
     {
         if (sensors.touchActive && !touchWas && (gate.requested() || gate.moving()))
         {
@@ -81,7 +84,11 @@ void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
         rcObstacleUpdate(sensors); // stop forward driving near an obstacle (ultrasonic only)
         break;
     case TopLevelState::GAME:
-        if (pGameManager)
+        if (pMissions && pMissions->active())
+        {
+            missionUpdate(sensors);
+        }
+        else if (pGameManager)
         {
             pGameManager->update(sensors);
         }
@@ -97,6 +104,27 @@ void RobotController::stopAllMotion()
     gate.stop();
     currentState.leftMotorSpeed = 0;
     currentState.rightMotorSpeed = 0;
+}
+
+// A mission watches the child drive: it gets what the gate let through and the gyro, and tells
+// us when to stop and when the remote may drive. Collision protection applies as in Free Ride.
+void RobotController::missionUpdate(const SensorSnapshot &sensors)
+{
+    mission::Observation obs;
+    obs.leftOut = gate.leftOut();
+    obs.rightOut = gate.rightOut();
+    float dps = 0;
+    obs.yawValid = pMotors && pMotors->yawRate(dps);
+    obs.yawRateDps = obs.yawValid ? (int16_t)lroundf(constrain(dps, -2000.0f, 2000.0f)) : 0;
+    obs.touch = sensors.touchActive;
+
+    const mission::StepResult r = pMissions->update(obs);
+    if (r.stopMotion)
+        stopMotion();
+    if (r.manualDriveAllowed)
+        rcObstacleUpdate(sensors);
+    if (pMissions->finished())
+        transitionToState(TopLevelState::IDLE); // back to the Games menu
 }
 
 void RobotController::stopMotion()
@@ -209,9 +237,13 @@ void RobotController::transitionToState(TopLevelState newState)
         return;
 
     Serial.printf("[RobotController] State transition: %d -> %d\n", (int)currentState.mode, (int)newState);
-    if (currentState.mode == TopLevelState::GAME && pGameManager)
+    if (currentState.mode == TopLevelState::GAME)
     {
-        pGameManager->abortGame();
+        if (pGameManager)
+            pGameManager->abortGame();
+        if (pMissions)
+            pMissions->cancel(); // unfinished work is invalidated; a result being saved still resolves
+        stopAllMotion();
     }
 
     if (currentState.mode == TopLevelState::RC)
@@ -303,6 +335,15 @@ void RobotController::handleCommand(const RobotCommand &cmd)
         }
         break;
 
+    case CommandType::START_MISSION:
+        // From the idle home screen, by the current owner (the remote's Games menu)
+        if (currentState.activeOwner == cmd.source && currentState.mode == TopLevelState::IDLE && pMissions &&
+            pMissions->start((mission::MissionId)cmd.mission.id))
+        {
+            transitionToState(TopLevelState::GAME);
+        }
+        break;
+
     case CommandType::ABORT_GAME:
         if (currentState.mode == TopLevelState::GAME)
         {
@@ -326,9 +367,22 @@ void RobotController::handleInputEvent(const InputEvent &event)
     if (currentState.mode == TopLevelState::BLOCKS)
         return;
 
-    if (currentState.mode == TopLevelState::GAME && pGameManager)
+    if (currentState.mode == TopLevelState::GAME)
     {
-        pGameManager->handleInput(event);
+        if (pMissions && pMissions->active())
+        {
+            // the remote drives while the mission allows it; the mission only watches
+            if (pMissions->manualDriveAllowed() && event.type == InputEventType::JOYSTICK && pMotors)
+            {
+                int16_t left, right;
+                mixDrive(event.data.joystick.x, event.data.joystick.y, left, right);
+                rcRequest(event.source, left, right);
+            }
+        }
+        else if (pGameManager)
+        {
+            pGameManager->handleInput(event);
+        }
         return;
     }
 

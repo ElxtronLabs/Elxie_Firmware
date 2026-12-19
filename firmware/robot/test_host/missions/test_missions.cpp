@@ -4,6 +4,7 @@
 #include <vector>
 #include "MissionRunner.h"
 #include "Progression.h"
+#include "SimProfiles.h"
 
 using namespace mission;
 static int fails = 0;
@@ -362,6 +363,40 @@ static void drive_gating()
     CHECK(s.last.manualDriveAllowed);
 }
 
+static void sim_profiles_behave()
+{
+    // the development store used on the robot behaves like the real one must
+    SimProfiles sim;
+    MissionRunner run;
+    run.begin(&sim, &sim);
+    Ms now = 1000;
+    auto tick = [&](int16_t l, int16_t r) { Observation o; o.leftOut = l; o.rightOut = r; now += 20; return run.step(now, o); };
+    CHECK(run.startAttempt(MissionId::M1_1, now) == MissionRunner::BeginResult::OK);
+    for (int t = 0; t < 1200; t += 20) tick(0, 0);
+    for (int t = 0; t < 400; t += 20) tick(150, 150);
+    for (int t = 0; t < 400; t += 20) tick(-150, -150);
+    for (int t = 0; t < 400; t += 20) tick(-150, 150);
+    for (int t = 0; t < 400; t += 20) tick(150, -150);
+    StepResult r;
+    for (int t = 0; t < 400; t += 20) r = tick(0, 0);
+    CHECK(run.phase() == Phase::COMPLETED && r.stars == 1);
+    ProgressView v;
+    CHECK(sim.read(1, 1, v) && v.bestStars[0] == 1 && v.revision == 1);
+    const AttemptKey done = run.key();
+    Candidate c; c.key = done; c.stars = 1; c.expectedRevision = 1;
+    CHECK(sim.commit(c).status == CommitStatus::ALREADY_APPLIED);          // same key again: no second award
+    CHECK(sim.read(1, 1, v) && v.revision == 1);
+    c.key.attemptId = 99; c.stars = 3; c.expectedRevision = 0;
+    CHECK(sim.commit(c).status == CommitStatus::CONFLICT);                 // stale revision
+    c.expectedRevision = 1;
+    CHECK(sim.commit(c).status == CommitStatus::COMMITTED && sim.read(1, 1, v) && v.bestStars[0] == 3);
+    c.key.attemptId = 100; c.stars = 1; c.expectedRevision = 2;
+    CHECK(sim.commit(c).status == CommitStatus::COMMITTED && sim.read(1, 1, v) && v.bestStars[0] == 3); // never lowered
+    c.key.attemptId = 101; c.stars = 0; c.expectedRevision = 3;
+    CHECK(sim.commit(c).status == CommitStatus::FAILED);                   // nothing to award
+    CHECK(sim.allocateAttemptId() != sim.allocateAttemptId());
+}
+
 int main()
 {
     happy_path();
@@ -374,6 +409,7 @@ int main()
     begin_rules();
     progression_rules();
     drive_gating();
+    sim_profiles_behave();
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
     printf("mission engine tests passed\n");
     return 0;

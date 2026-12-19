@@ -15,7 +15,8 @@ enum class CommandType : uint8_t
     START_GAME,
     ABORT_GAME,
     START_RC,
-    EXIT_RC
+    EXIT_RC,
+    START_MISSION
 };
 
 struct RobotCommand
@@ -49,6 +50,11 @@ struct RobotCommand
         uint8_t level = 1;
         char reqId[64] = {0};
     } game;
+
+    struct MissionPayload
+    {
+        uint8_t id = 0; // mission number 1..22 (games/missions/MissionTypes.h)
+    } mission;
 };
 
 #endif // ROBOT_COMMAND_H
