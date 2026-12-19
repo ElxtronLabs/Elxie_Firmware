@@ -61,3 +61,36 @@
 - Added storage host coverage for the inactive child, stale generation, invalid score, write coalescing, changes during a checkpoint, mission overlap, failed save, forced retry and reboot isolation.
 - This is the first part of A5. Program slot isolation is next. The current pet animation does not change the persisted score. Pet reward and decay rules still need agreement, and A7 will supply the switch caller.
 - A5 checkpoint verification passed the storage, profile and mission host suites and both ESP32-S3 build environments.
+
+## A5 — Per-child saved program storage
+
+- Added [ProfilePrograms](../../firmware/robot/src/storage/ProfilePrograms.h) with list, load, save and delete operations for an authorized active child. File names include the robot ID, reset generation, profile ID, slot and copy. Each profile gets eight bounded slots using the canonical 4 KiB executable limit and VM validator.
+- Added a bank preparation step to [ProfileBanks](../../firmware/robot/src/storage/ProfileBanks.cpp). It invalidates the inactive bank, then writes, syncs and verifies the replacement executable before committing the child's new slot reference. Deletion commits an empty reference so an interrupted operation cannot expose a stale program. Two fixed copies per slot bound replacement storage for each linked profile.
+- Changed the VM validator's instruction boundary scratch buffer from shared static storage to invocation-local storage so future worker validation can coexist with legacy Blocks validation.
+- Extended the storage suite with two children using slot 0, list metadata, reopen and exact byte comparison, stale generation rejection, quota and malformed file rejection, partial write and failed readback recovery, commit acknowledgement loss and isolated deletion.
+- This is a worker-side storage backend. The existing Blocks menu and upload protocol still use their shared legacy slots. Connecting those entry points needs a profile-aware activity and session handoff, plus a refreshed mission store snapshot after program mutations. Editable sources, legacy import and cleanup of removed-profile files remain later work. Pet scoring rules and the switch-triggered checkpoint are still open.
+- Verification passed for both ESP32-S3 build environments and the storage, cards, profiles and missions host suites. An additional fault test checked that a failed bank invalidation leaves the older executable copy intact.
+
+## A5 — Connect per-child storage to the Blocks launcher
+
+- Added bounded list, load, save and delete requests to the existing storage worker in [MissionStore](../../firmware/robot/src/profiles/MissionStore.cpp). Each request carries the active child's ID and generation. The worker reloads the committed snapshot after a program operation so a later pet or mission save preserves program references.
+- Connected [My Programs](../../firmware/robot/src/blocks/app.cpp) to the active child's list and asynchronous loads. The launcher drains or discards completed requests after leaving and checks the Licence before running an unrestricted saved executable. Shared legacy slots remain available for unlinked operation. A protected store with no valid active child cannot fall back to those slots.
+- Limited the legacy Blocks BLE channel to handshake and ping on a protected robot. It cannot prove which child's session is authorized, so it cannot upload, list, delete, run or receive private program status. The storage worker supports writes for the future authorized app entry point.
+- Extended the host test to cover queued program operations, inactive-child rejection, pending replies, and preservation of a program save across a pet checkpoint. Physical launcher checks, editable source storage and app authorization remain open. The next section is A6, covering authorized registration and the child's stored display name.
+- Storage, mission ports, missions and cards host suites passed. Both ESP32-S3 environments built after loading the generated VM enum declarations before the OLED color macros.
+
+## A6 — Recoverable profile registration
+
+- Added the internal [ProfileRegistration](../../firmware/robot/src/storage/ProfileRegistration.h) service. It stages one child's local ID, app display name and physical card pattern in a pending transaction. It rejects invalid names, conflicting child IDs, duplicate cards, a third child, stale device generations and existing instruction card patterns.
+- Added bank format version 3 for the pending association and committed link IDs. Banks still read versions 1 and 2. A version 2 bank was reopened and converted to version 3 in a compatibility check.
+- Confirmation matches the original device, generation, child, transaction and card. It commits the association before returning a one-time greeting event. The first child becomes active when there is no selection. Registering the second child produces that child's greeting without changing the existing selection. A reissued confirmation returns the committed status without another greeting.
+- Added host tests for reboot before confirmation, duplicate submissions, missing and invalid cards, write failure, lost acknowledgement, second-child isolation and third-child rejection. A store with a pending registration keeps the legacy Blocks path out of the protected slots.
+- The service expects an already-authorized parent request, a fresh debounced insertion from its registration window, and a trusted backend confirmation. It remains internal because the current product contract supplies none of those app-facing operations. The test patterns do not establish the production card map. Production worker dispatch, backend reconciliation and OLED rendering remain to be connected.
+- Verification passed for the storage, profile and mission-port host suites and both ESP32-S3 build environments.
+
+## A6 — Connect the registration worker, card reader and greeting
+
+- Added trusted worker requests for initial profile-bank provisioning, arming a registration capture, and confirming a link. Arming requires an empty card slot, and the existing debounced reader routes one accepted insertion to the worker. The pending association is available for backend reconciliation after reboot.
+- Connected committed greeting events to the home OLED. The menu waits while the greeting is visible, long names scroll, and pairing, low battery and other activities take precedence. The screen event carries the registered child's name even if the second registration leaves the first child selected.
+- Verified initial setup, cancelled capture, stale generation rejection, instruction card rejection, durable confirmation and greeting deduplication in host tests. Both robot build environments passed.
+- Live enrollment still needs the reviewed parent-session/backend contract and physical pattern map. The default card mask is empty. Neither the old BLE protocol nor the local menu can authorize a registration. The OLED font supports a limited glyph set that must be checked when agreeing the mobile name field.
