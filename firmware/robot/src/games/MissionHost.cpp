@@ -98,7 +98,9 @@ void MissionHost::present(const StepResult &r)
         switch (f.kind)
         {
         case FeedbackKind::INVITE:
-            if (id_ == MissionId::M1_3)
+            if (id_ == MissionId::M1_4)
+                say("Delivery!", "Cup on my back", 1000);
+            else if (id_ == MissionId::M1_3)
                 say("Park it!", "Slow and gentle", 1000);
             else if (id_ == MissionId::M1_2)
                 say("Go & Stop!", "Watch me", 1000);
@@ -120,7 +122,9 @@ void MissionHost::present(const StepResult &r)
             }
             break;
         case FeedbackKind::HINT_NUDGE:
-            if (id_ == MissionId::M1_3)
+            if (id_ == MissionId::M1_4)
+                say("Drive", "then stop softly", 2500);
+            else if (id_ == MissionId::M1_3)
                 say(f.arg == 1 ? "Back up" : "Park", f.arg == 1 ? "a little" : "in the garage", 2500);
             else if (id_ == MissionId::M1_2)
                 say(f.arg == 0 ? "Green" : "Red", f.arg == 0 ? "means drive" : "means stop", 2500);
@@ -169,8 +173,25 @@ void MissionHost::present(const StepResult &r)
             if (buzzer_)
                 buzzer_->playTone(350, 250);
             break;
+        case FeedbackKind::DELIVERY_SHORT:
+            say("Not there yet", "Go a bit further", 2500);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
+            break;
+        case FeedbackKind::DELIVERY_LONG:
+            say("Too far", "Try a shorter drive", 2500);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
+            break;
+        case FeedbackKind::DELIVERY_OK:
+            say("Delivered!", f.arg ? "Soft stop!" : "Stop softer next time", 2500);
+            if (buzzer_)
+                buzzer_->playTone(1800, 150);
+            break;
         case FeedbackKind::HINT_EXAMPLE:
-            if (id_ == MissionId::M1_3)
+            if (id_ == MissionId::M1_4)
+                say("Like this", "Roll, then ease off", 3500);
+            else if (id_ == MissionId::M1_3)
                 say("Like this", "Roll in slowly", 3500);
             else
                 say("Like this", actionName(f.arg), 3500);
@@ -213,6 +234,11 @@ StepResult MissionHost::update(const Observation &obs)
         char small[24];
         snprintf(small, sizeof small, "%u of 5", (unsigned)seen_);
         face.message("Drive!", small);
+        screenUntil_ = now + 60000;
+    }
+    if (id_ == MissionId::M1_4 && r.phase == Phase::RUNNING && (int32_t)(now - screenUntil_) >= 0)
+    {
+        face.message("Deliver!", "Drive, then stop");
         screenUntil_ = now + 60000;
     }
     if (id_ == MissionId::M1_3 && r.phase == Phase::RUNNING && (int32_t)(now - screenUntil_) >= 0)

@@ -49,6 +49,14 @@ constexpr uint32_t PARK_LEAVE_WAIT_MS = 15000; // after the first park: time to 
 constexpr uint32_t PARK_SECOND_WAIT_MS = 45000; // after leaving: time to park again
 constexpr uint8_t PARK_STOP_CM = 6;            // collision stop while parking (Free Ride: 15)
 constexpr uint8_t PARK_CLEAR_CM = 9;
+
+// Mission 1.4 Special Delivery. Distance is dead-reckoned from accepted wheel output (no encoder).
+constexpr int32_t DELIVERY_FULL_SPEED_MM_S = 300; // assumed speed at output 255: NOT measured, calibrate
+constexpr int32_t DELIVERY_TARGET_MM = 600;       // the set distance
+constexpr int32_t DELIVERY_TOLERANCE_MM = 200;    // accepted: target +- this
+constexpr int32_t DELIVERY_MIN_DRIVE_MM = 100;    // a shorter drive is a tap: ignored silently
+constexpr uint32_t DELIVERY_CRUISE_WINDOW_MS = 1000; // cruise level = peak output in this window before the stop
+constexpr int32_t DELIVERY_GENTLE_MAX_DECEL = 400;   // output units/s from 80 % of cruise to rest, at most
 } // namespace cfg
 } // namespace mission
 

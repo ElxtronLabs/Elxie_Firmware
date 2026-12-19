@@ -324,7 +324,6 @@ static void begin_rules()
     Sim t;
     CHECK(t.run.startAttempt(MissionId::NONE, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
     CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::LOCKED);    // adventure 2 is closed
-    CHECK(t.run.startAttempt(MissionId::M1_4, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION); // open, not written yet
     t.store.kids[101].best[3] = 1;                                                              // 1.4 checkride passed
     CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
     // the other child's progress does not unlock anything for this one
@@ -689,6 +688,143 @@ static void parking()
     }
 }
 
+// ---- Mission 1.4 Special Delivery
+// At output 150 the assumed speed is 150/255 * 300 mm/s = 176 mm/s: 60 cm is about 3.4 s.
+static void d_roll(Sim &s, int ms, int16_t out = 150) { s.hold(ms, out, out); }
+static void d_ease(Sim &s, int from, int ms)   // ease off linearly to rest over ms
+{
+    const int n = ms / 20;
+    for (int i = 1; i <= n; i++) { const int16_t o = (int16_t)(from * (n - i) / n); s.tick(o, o); }
+}
+static void d_rest(Sim &s, int ms = 600) { s.hold(ms, 0, 0); }
+static int count14(Sim &s, FeedbackKind k, uint8_t arg) { int n = 0; for (auto &f : s.log) if (f.kind == k && f.arg == arg) n++; return n; }
+static void delivery()
+{
+    CHECK(Mission14Delivery::distanceMm(255LL * 1000) == 300);   // full output for a second = 30 cm
+    {   // a gentle stop in the window: three stars, only after the commit
+        Sim s; s.store.pendingCalls = 10; s.intro(MissionId::M1_4);
+        d_roll(s, 3000); d_ease(s, 150, 600); d_rest(s);
+        CHECK(s.count(FeedbackKind::DELIVERY_OK) == 1 && count14(s, FeedbackKind::DELIVERY_OK, 1) == 1);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
+        CHECK(s.store.kids[101].best[3] == 3 && s.store.awards(101, MissionId::M1_4) == 1);
+        CHECK(s.store.kids[101].evidence[3] == (Mission14Delivery::EVIDENCE_BASE | Mission14Delivery::EVIDENCE_GENTLE));
+        CHECK(s.count(FeedbackKind::CELEBRATE) == 1);
+        CHECK(s.last.obstacleStopCm == 0);                      // normal Free Ride collision stop
+    }
+    {   // a hard stop in the window still delivers, one star, and says how to do better
+        Sim s; s.intro(MissionId::M1_4);
+        d_roll(s, 3400); d_rest(s);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 1);
+        CHECK(count14(s, FeedbackKind::DELIVERY_OK, 0) == 1);
+        CHECK(s.store.kids[101].evidence[3] == Mission14Delivery::EVIDENCE_BASE);
+    }
+    {   // the gentleness boundary: about 300 ms of easing from 150 is the limit
+        Sim a; a.intro(MissionId::M1_4); d_roll(a, 3000); d_ease(a, 150, 100); d_rest(a);
+        CHECK(a.last.stars == 1);
+        Sim b; b.intro(MissionId::M1_4); d_roll(b, 3000); d_ease(b, 150, 200); d_rest(b);
+        CHECK(b.last.stars == 1);
+        Sim c; c.intro(MissionId::M1_4); d_roll(c, 3000); d_ease(c, 150, 500); d_rest(c);
+        CHECK(c.last.stars == 3);
+    }
+    {   // the ramp is timed from 80 % of the cruise level: 360 ms of easing from 150 is exactly the limit
+        Sim s; s.intro(MissionId::M1_4); d_roll(s, 3000); d_ease(s, 150, 360); d_rest(s);
+        CHECK(s.last.stars == 3);
+        // a two-step stop (hard drop to a creep, then off) is judged on the whole slowing from 80 %
+        Sim t; t.intro(MissionId::M1_4); d_roll(t, 3000); d_roll(t, 400, 40); d_rest(t);
+        CHECK(t.last.stars == 3);
+        // a hard stop to rest from a creep after reversing is not gentle: forward 90 cm, back 25 cm, then off
+        Sim u; u.intro(MissionId::M1_4); d_roll(u, 5100); d_roll(u, 1400, -150); d_rest(u);
+        CHECK(u.run.phase() == Phase::COMPLETED && u.last.stars == 1);
+    }
+    {   // a slow cruise and a short stop is gentle: the limit is a rate, not a time
+        Sim s; s.intro(MissionId::M1_4); d_roll(s, 5200, 100); d_ease(s, 100, 300); d_rest(s);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
+        Sim t; t.intro(MissionId::M1_4); d_roll(t, 5200, 100); d_ease(t, 100, 100); d_rest(t);
+        CHECK(t.run.phase() == Phase::COMPLETED && t.last.stars == 1);
+    }
+    {   // easing off early, then a hard stop from a creep, is judged on the last second
+        Sim s; s.intro(MissionId::M1_4); d_roll(s, 1500, 200); d_ease(s, 200, 1000); d_roll(s, 1000, 150); d_rest(s);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 1);
+    }
+    {   // too short, too long: told apart, nothing awarded, played again; then a good one counts
+        Sim s; s.intro(MissionId::M1_4);
+        d_roll(s, 1500); d_rest(s);                             // about 26 cm
+        CHECK(s.count(FeedbackKind::DELIVERY_SHORT) == 1 && s.run.phase() == Phase::RUNNING && s.store.commits == 0);
+        d_roll(s, 5500); d_rest(s);                             // about 97 cm
+        CHECK(s.count(FeedbackKind::DELIVERY_LONG) == 1 && s.run.phase() == Phase::RUNNING && s.store.commits == 0);
+        d_roll(s, 3400); d_ease(s, 150, 600); d_rest(s);
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3 && s.count(FeedbackKind::DELIVERY_OK) == 1);
+    }
+    {   // window edges (40 and 80 cm at output 150: 2.27 s and 4.55 s)
+        Sim a; a.intro(MissionId::M1_4); d_roll(a, 2200); d_rest(a);
+        CHECK(a.count(FeedbackKind::DELIVERY_SHORT) == 1);
+        Sim b; b.intro(MissionId::M1_4); d_roll(b, 2400); d_rest(b);
+        CHECK(b.count(FeedbackKind::DELIVERY_OK) == 1);
+        Sim c; c.intro(MissionId::M1_4); d_roll(c, 4400); d_rest(c);
+        CHECK(c.count(FeedbackKind::DELIVERY_OK) == 1);
+        Sim d; d.intro(MissionId::M1_4); d_roll(d, 4700); d_rest(d);
+        CHECK(d.count(FeedbackKind::DELIVERY_LONG) == 1);
+    }
+    {   // taps are ignored, turning on the spot and backing up are not distance
+        Sim s; s.intro(MissionId::M1_4);
+        d_roll(s, 300); d_rest(s);
+        s.hold(1500, -150, 150); d_rest(s);
+        d_roll(s, 3000, -150); d_rest(s);
+        CHECK(s.count(FeedbackKind::DELIVERY_SHORT) + s.count(FeedbackKind::DELIVERY_LONG) + s.count(FeedbackKind::DELIVERY_OK) == 0);
+        d_roll(s, 3400); d_ease(s, 150, 600); d_rest(s);       // a real drive still counts from zero
+        CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
+    }
+    {   // reversing during a drive takes distance back
+        Sim s; s.intro(MissionId::M1_4);
+        d_roll(s, 3400); d_roll(s, 1700, -150); d_rest(s);      // 60 cm forward, 30 cm back: 30 cm net
+        CHECK(s.count(FeedbackKind::DELIVERY_SHORT) == 1 && s.count(FeedbackKind::DELIVERY_OK) == 0);
+    }
+    {   // a short pause is not a stop: the drive goes on; a real stop ends it
+        Sim s; s.intro(MissionId::M1_4);
+        d_roll(s, 1500); d_rest(s, 200); d_roll(s, 1900); d_rest(s);
+        CHECK(s.count(FeedbackKind::DELIVERY_SHORT) == 0 && s.count(FeedbackKind::DELIVERY_OK) == 1);
+    }
+    {   // a stalled loop does not invent distance
+        Sim s; s.intro(MissionId::M1_4);
+        d_roll(s, 800); s.now += 60000; d_roll(s, 800); d_rest(s);
+        CHECK(s.count(FeedbackKind::DELIVERY_SHORT) + s.count(FeedbackKind::DELIVERY_OK) + s.count(FeedbackKind::DELIVERY_LONG) == 1);
+        CHECK(s.count(FeedbackKind::DELIVERY_SHORT) == 1);
+    }
+    {   // help: nudge at 20 s, example at 40 s, never the answer; driving restarts the ladder
+        Sim s; s.intro(MissionId::M1_4);
+        s.hold(19000, 0, 0);
+        CHECK(s.count(FeedbackKind::HINT_NUDGE) == 0);
+        s.hold(2000, 0, 0);
+        CHECK(s.count(FeedbackKind::HINT_NUDGE) == 1 && s.count(FeedbackKind::HINT_EXAMPLE) == 0);
+        s.hold(20000, 0, 0);
+        CHECK(s.count(FeedbackKind::HINT_EXAMPLE) == 1 && s.run.phase() == Phase::RUNNING);
+        d_roll(s, 300); d_rest(s);
+        s.hold(21000, 0, 0);
+        CHECK(s.count(FeedbackKind::HINT_NUDGE) == 2);
+        // a verdict (here "too far") is progress too: the ladder starts over from it
+        Sim t; t.intro(MissionId::M1_4); d_roll(t, 5500); d_rest(t);
+        CHECK(t.count(FeedbackKind::DELIVERY_LONG) == 1);
+        t.hold(19000, 0, 0);
+        CHECK(t.count(FeedbackKind::HINT_NUDGE) == 0);
+        t.hold(2000, 0, 0);
+        CHECK(t.count(FeedbackKind::HINT_NUDGE) == 1);
+    }
+    {   // checkride: the star opens Adventure 2; cancel and a child switch leave nothing
+        Sim s; s.intro(MissionId::M1_4);
+        d_roll(s, 2000);
+        const StepResult r = s.run.cancel(s.now);
+        CHECK(r.phase == Phase::CANCELLED && r.stopMotion);
+        s.hold(2000, 0, 0);
+        CHECK(s.store.commits == 0);
+        Sim t; t.intro(MissionId::M1_4);
+        d_roll(t, 3000); t.prof.active_ = 1; t.tick(0, 0);
+        CHECK(t.run.phase() == Phase::CANCELLED && t.store.commits == 0);
+        Sim u; u.intro(MissionId::M1_4); d_roll(u, 3400); d_rest(u);
+        ProgressView v; u.store.read(101, 1, v);
+        CHECK(progression::unlocked(MissionId::M2_1, v.bestStars));
+    }
+}
+
 static void sim_profiles_behave()
 {
     // the development store used on the robot behaves like the real one must
@@ -737,6 +873,7 @@ int main()
     drive_gating();
     go_and_stop();
     parking();
+    delivery();
     sim_profiles_behave();
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
     printf("mission engine tests passed\n");
