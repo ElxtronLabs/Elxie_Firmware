@@ -25,6 +25,7 @@ public:
     void handleInput(const InputEvent &event);
     void reset();
     void greetProfile(const char* name);
+    void profileSwitchFailed();
 
     MenuScreen getScreen() const { return currentScreen; }
 
@@ -52,6 +53,9 @@ private:
     unsigned long lastFreeRideDraw = 0;
     unsigned long greetingStarted = 0;
     unsigned long greetingDuration = 0;
+    bool showingProfileSwitch = false;
+    bool showingSlowProfileSwitch = false;
+    unsigned long switchMessageStarted = 0;
 };
 
 #endif // LOCAL_MENU_H

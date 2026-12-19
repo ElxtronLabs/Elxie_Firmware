@@ -34,6 +34,7 @@ constexpr int8_t INVALID = -2;
 void begin();                   // loads the saved thresholds (after storage::begin)
 void poll(uint32_t nowMs);      // every main-loop pass; reads the slot at 50 Hz
 int8_t takeEvent();             // a card just went in: its code 0..31, INVALID, or NONE
+bool initialScanReady();        // first pattern has settled or the initial read timed out
 bool slotEmpty();               // debounced: nothing in the slot
 const char* name(uint8_t code); // "Forward", ... ("?" for unused codes)
 bool serialCommand(const char* line);  // "cardtest", "calcards"

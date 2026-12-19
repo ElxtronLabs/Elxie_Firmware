@@ -24,6 +24,8 @@ void onBleMtu(uint16_t mtu);
 void onBleDisconnect();
 // Every Arduino loop().
 void loop();
+void pollCards();
+bool cardScanReady();
 void setProfileCardHandler(bool (*handler)(int8_t));
 bool active();      // true while the block engine owns the robot
 void deactivate();  // leave Blocks mode now (e.g. remote pairing starts)

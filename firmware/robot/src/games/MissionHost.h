@@ -28,6 +28,7 @@ public:
     void service();
 
     bool active() const { return active_; }
+    bool savePending() const { return runner_.phase() == mission::Phase::EVALUATING; }
     bool manualDriveAllowed() const { return active_ && last_.manualDriveAllowed; }
     bool finished() const { return active_ && done_ && static_cast<int32_t>(millis() - endScreenUntil_) >= 0; } // end screen shown
 

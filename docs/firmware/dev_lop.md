@@ -94,3 +94,20 @@
 - Connected committed greeting events to the home OLED. The menu waits while the greeting is visible, long names scroll, and pairing, low battery and other activities take precedence. The screen event carries the registered child's name even if the second registration leaves the first child selected.
 - Verified initial setup, cancelled capture, stale generation rejection, instruction card rejection, durable confirmation and greeting deduplication in host tests. Both robot build environments passed.
 - Live enrollment still needs the reviewed parent-session/backend contract and physical pattern map. The default card mask is empty. Neither the old BLE protocol nor the local menu can authorize a registration. The OLED font supports a limited glyph set that must be checked when agreeing the mobile name field.
+
+## A7 — Durable selection transaction
+
+- Added a storage-worker request for selecting a linked card. It refuses an unknown card, leaves the already active child unchanged, and waits while a previous write is in flight. The controller must stop and settle the old activity before submitting this request.
+- The selection commits the previous child's latest RAM pet score and the new active ID in one metadata write. The previous child remains selected during the write. A failed selection retains the previous child and produces no greeting. Only verified commit publishes the new selection and a greeting from its saved name.
+- Added tests for a card arriving during a mission save, a failed selection, a lost acknowledgement, correct two-child attribution, and reboot into the committed child. Passive reboot does not create a greeting.
+- The live card handler still needs to stop the controller and VM, revoke control, block fresh starts while settling the mission, and submit the selection after that handoff. This is the next A7 step.
+- The storage, profile and mission-port host suites passed. Both ESP32-S3 environments built successfully.
+
+## A7 — Route physical cards through the control handoff
+
+- Poll the existing debounced reader before app or remote input. A different linked card stops the Blocks VM and wheel output, ends the current activity, revokes app control and holds new start requests during the switch. The same card leaves play unchanged. An unassigned pattern does not select a child.
+- Drain queued and partial BLE input while the switch is in progress. Discard remote input until the switch settles, then require a centered stick with all buttons released before a later packet can navigate or drive. Old app control frames cannot use the revoked session.
+- Finish any already-submitted mission save silently for the original child before queuing the selection transaction. Success shows the new child's saved name after commit. A failed switch stays stopped on the previous child and shows an error. An unresolved write keeps controls blocked and shows a waiting message.
+- Wait for the first card-reader debounce on startup of a profiled robot so a card already in the slot can select its child before controls are accepted. With an empty slot, use the stored selection without a greeting.
+- Added host checks for the initial insertion, an unchanged remote owner still requiring neutral input, mission-save ordering and rebinding after reboot. Hardware motion, OLED timing and power loss remain to be checked on a supervised board. App profile-mismatch handling needs the future authorized app profile protocol.
+- Verification passed for both ESP32-S3 builds and the cards, motion, control, transport, missions and storage host suites.

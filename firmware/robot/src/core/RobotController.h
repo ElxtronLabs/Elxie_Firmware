@@ -37,6 +37,9 @@ public:
     // Elxie Blocks (src/blocks/blocks.cpp)
     void enterBlocks();
     void exitBlocks();
+    void beginProfileSwitch();
+    void finishProfileSwitch();
+    bool profileSwitching() const { return profileSwitching_; }
     void goIdle(); // remote pairing: end RC / games and stop
 
     // ---- App side of the product protocol (communication/RobotApi.cpp)
@@ -82,6 +85,7 @@ private:
     product::Starter rcStarter = product::Starter::NONE; // who started the running Free Ride
     StopReason stopEvent = StopReason::NONE;
     bool touchWas = false;
+    bool profileSwitching_ = false;
 
     // The one path to the wheels for manual driving (see MotionGate.h)
     MotorSink motorSink;

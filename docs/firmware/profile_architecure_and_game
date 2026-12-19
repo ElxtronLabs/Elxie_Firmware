@@ -25,3 +25,5 @@
 - Connected the A5 program worker and local Blocks launcher. Protected per-child BLE access remains gated on the authorized app session planned in A6.
 - Started A6 with durable pending profile registration, exact confirmation matching and one-time greeting events. Kept enrollment off the unauthenticated BLE channel and verified version 2 migration.
 - Connected A6 provisioning, card capture, worker confirmation and OLED greeting hooks. Live app authorization and the production card map remain open.
+- Started A7 with durable linked-card selection and an atomic checkpoint for the previous child. Live stop, revocation and card routing remain open.
+- Wired A7 physical cards into the stop, revoke, settle, select and greet flow. Added boot debounce and stale input handling. App profile mismatch waits for the authorized profile protocol.

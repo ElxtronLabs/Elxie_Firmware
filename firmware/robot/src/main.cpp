@@ -54,6 +54,7 @@ static LocalMenu localMenu;
 static PetMode petMode;
 static GameManager gameManager;
 static MissionHost missionHost;
+static bool remoteNeedsNeutral = false;
 #ifdef ELXIE_SIM_PROFILES
 static mission::SimProfiles simProfiles;
 #else
@@ -91,7 +92,60 @@ static BleFrameSink bleSink(bleManager);
 static RobotApi robotApi;
 static product::Protocol productProtocol;
 
-// The messages that stay in the legacy format until P3 (pairing, device info). True if handled.
+#ifndef ELXIE_SIM_PROFILES
+enum class SwitchPhase { Idle, Settling, Saving };
+static SwitchPhase profileSwitch = SwitchPhase::Idle;
+static uint8_t switchCard = 0;
+
+static bool routeProfileCard(int8_t card)
+{
+    if (profileSwitch != SwitchPhase::Idle) return true;
+    if (missionStore.consumeLinkCard(card)) return true;
+    if (card < 0) return false;
+    const auto id = missionStore.linkedProfileForCard(static_cast<uint8_t>(card));
+    if (!id) return false;
+    if (id == missionStore.active().profileId) return true;
+
+    switchCard = static_cast<uint8_t>(card);
+    profileSwitch = SwitchPhase::Settling;
+    remoteNeedsNeutral = true;
+    profile_storage::ProfileGreeting obsolete;
+    missionStore.takeGreeting(obsolete);
+    blocks::deactivate();
+    robotController.beginProfileSwitch();
+    controllerManager.revokeApp();
+    localMenu.reset();
+    return true;
+}
+
+static void serviceProfileSwitch()
+{
+    if (profileSwitch == SwitchPhase::Idle) return;
+    using Selection = profiles::MissionStore::Selection;
+    Selection result = Selection::Pending;
+    if (profileSwitch == SwitchPhase::Settling)
+    {
+        // Cancelling the host hides its feedback. A submitted result still runs to completion.
+        missionHost.service();
+        if (missionHost.savePending()) return;
+        result = missionStore.selectLinkedCard(switchCard);
+        if (result == Selection::Busy) return;
+        if (result == Selection::Pending)
+        {
+            profileSwitch = SwitchPhase::Saving;
+            return;
+        }
+    }
+    else if (!missionStore.takeSelectionResult(result)) return;
+
+    profileSwitch = SwitchPhase::Idle;
+    robotController.finishProfileSwitch();
+    if (result != Selection::Selected && result != Selection::Unchanged)
+        localMenu.profileSwitchFailed();
+}
+#endif
+
+// Pairing and device info stay in the legacy format until P3.
 static bool handleLegacyFrame(const char *frame, bool bleConnected, bool espNowConnected)
 {
     JsonDocument filter;
@@ -179,7 +233,7 @@ void setup()
         Serial.println("[MISSIONS] Profile storage unavailable. Check setup or recovery.");
     auto* store = profileWorkerReady ? &missionStore : nullptr;
     if (profileWorkerReady)
-        blocks::setProfileCardHandler([](int8_t card) { return missionStore.consumeLinkCard(card); });
+        blocks::setProfileCardHandler(routeProfileCard);
     app::configureProfilePrograms(missionStore.protectsPrograms(), store);
     missionHost.begin(&displayController, &ledController, &buzzerController, store, store);
 #endif
@@ -227,9 +281,23 @@ void loop()
         robotApi.onAppDisconnected();
     }
 
+    // Handle physical profile input before accepting app or remote controls.
+    bool awaitingBootCard = false;
+#ifndef ELXIE_SIM_PROFILES
+    awaitingBootCard = profileWorkerReady && missionStore.protectsPrograms() && !blocks::cardScanReady();
+#endif
+    const bool wasSwitching = robotController.profileSwitching();
+    blocks::pollCards();
+#ifndef ELXIE_SIM_PROFILES
+    if (profileWorkerReady) serviceProfileSwitch();
+#endif
+    const bool discardInput = awaitingBootCard || wasSwitching || robotController.profileSwitching();
+    if (discardInput) bleManager.discardReceivedFrames();
+
     // 4. Petting at home (hold the touch pad), then the home screen: idle eyes (blushing
     //    while petted), or the icon menu once the remote is used; Free Ride screen
-    const bool atHome = !blocksMode && !pairingMode && robotController.getState().mode == TopLevelState::IDLE;
+    const bool atHome = !blocksMode && !pairingMode && !robotController.profileSwitching() &&
+                        robotController.getState().mode == TopLevelState::IDLE;
 #ifndef ELXIE_SIM_PROFILES
     if (profileWorkerReady)
     {
@@ -252,21 +320,30 @@ void loop()
     // 5. Process incoming BLE frames (at most the 6 the receive queue can hold)
     char frame[RxFrameAssembler::MAX_FRAME + 1];
     size_t frameLen = 0;
-    for (uint8_t n = 0; n < 6 && bleManager.popFrame(frame, sizeof frame, frameLen); n++)
+    for (uint8_t n = 0; !discardInput && n < 6 && bleManager.popFrame(frame, sizeof frame, frameLen); n++)
     {
         if (!handleLegacyFrame(frame, bleConnected, espNowConnected))
             productProtocol.onFrame(frame, millis());
     }
 
     // 6. Process incoming ESP-NOW messages
-    InputEvent espNowEvent;
-    if (espNowManager.getLatestInputEvent(espNowEvent))
+    LegacyRemoteCommandPacket packet;
+    if (espNowManager.getLatestLegacyCommand(packet))
     {
-        if (controllerManager.getActiveOwner() == InputSource::ESP_NOW && !blocksMode && !pairingMode)
+        const auto event = EspNowProtocol::normalizeLegacyInput(packet);
+        if (!discardInput && remoteNeedsNeutral)
         {
-            localMenu.handleInput(espNowEvent);
+            // Discard this packet too. Navigation and drive need a later fresh packet.
+            if (event.type == InputEventType::JOYSTICK && !packet.sw && !packet.btn1 && !packet.btn2 &&
+                !event.data.joystick.x && !event.data.joystick.y)
+                remoteNeedsNeutral = false;
         }
-        controllerManager.processInputEvent(espNowEvent);
+        else if (!discardInput)
+        {
+            if (controllerManager.getActiveOwner() == InputSource::ESP_NOW && !blocksMode && !pairingMode)
+                localMenu.handleInput(event);
+            controllerManager.processInputEvent(event);
+        }
     }
 
     // 7. Update Robot Controller state machine

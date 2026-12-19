@@ -274,12 +274,25 @@ static void no_sink_is_safe()
     CHECK(g.update(0) == StopReason::NONE);
 }
 
+static void profile_switch_requires_neutral_with_same_owner()
+{
+    Rig t(MotionOwner::REMOTE);
+    CHECK(t.g.drive(MotionSource::REMOTE, 100, 100, 10, 300));
+    t.g.stop();
+    t.g.requireRemoteCentre();
+    CHECK(t.g.owner() == MotionOwner::REMOTE && !t.g.moving());
+    CHECK(!t.g.drive(MotionSource::REMOTE, 100, 100, 20, 300));
+    CHECK(t.g.drive(MotionSource::REMOTE, 0, 0, 30, 300));
+    CHECK(t.g.drive(MotionSource::REMOTE, 100, 100, 40, 300));
+}
+
 int main()
 {
     lease_expires(); lease_renewed_by_next_request(); no_lease_when_zero_ms(); zero_drive_stops_and_clears_lease();
     blocked_removes_forward_keeps_turn(); unblocking_applies_the_standing_request();
     stale_request_expires_even_while_blocked(); blocked_does_not_move_a_parked_robot();
     lease_survives_clock_wrap(); non_owner_cannot_drive(); stop_overrides_any_owner();
+    profile_switch_requires_neutral_with_same_owner();
     safety_drive_ignores_owner_and_lease(); app_takes_control_from_remote(); acquire_again_keeps_session();
     new_session_each_acquire(); sequence_rules(); sequence_wraps(); frames_rejected_when_not_app_owner();
     release_hands_back_with_fresh_input_rule(); remote_connect_normal_has_no_centre_rule();

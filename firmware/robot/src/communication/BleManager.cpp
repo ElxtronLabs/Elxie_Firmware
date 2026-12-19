@@ -127,6 +127,13 @@ bool BleManager::popFrame(char *out, size_t cap, size_t &len)
     return have;
 }
 
+void BleManager::discardReceivedFrames()
+{
+    portENTER_CRITICAL(&rxMux);
+    rx.reset();
+    portEXIT_CRITICAL(&rxMux);
+}
+
 void BleManager::sendTx(const String &data)
 {
     if (!deviceConnected)

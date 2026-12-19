@@ -42,7 +42,7 @@ void RobotController::begin(MotorController *motors, LedController *leds, Displa
 
 void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
 {
-    if (pMissions)
+    if (pMissions && !profileSwitching_)
         pMissions->service();
 
     // Free Ride lease: a held stick with no new input for a while counts as released, so the
@@ -152,6 +152,7 @@ void RobotController::stopMotion()
 
 bool RobotController::appStartFreeRide()
 {
+    if (profileSwitching_) return false;
     if (currentState.mode == TopLevelState::RC)
         return true;
     if (currentState.mode != TopLevelState::IDLE)
@@ -163,7 +164,7 @@ bool RobotController::appStartFreeRide()
 
 void RobotController::appDrive(uint16_t sessionId, uint16_t seq, int16_t x, int16_t y)
 {
-    if (currentState.mode != TopLevelState::RC || gate.owner() != MotionOwner::APP)
+    if (profileSwitching_ || currentState.mode != TopLevelState::RC || gate.owner() != MotionOwner::APP)
         return;
     if (!gate.acceptAppFrame(sessionId, seq, millis()))
         return;
@@ -226,6 +227,7 @@ void RobotController::onOwnershipChanged(InputSource previousOwner, InputSource 
 
 void RobotController::enterBlocks()
 {
+    if (profileSwitching_) return;
     if (pBuzzer)
         pBuzzer->stop();
     transitionToState(TopLevelState::BLOCKS); // aborts a running game
@@ -238,6 +240,20 @@ void RobotController::exitBlocks()
         return;
     stopAllMotion();
     transitionToState(TopLevelState::IDLE);
+}
+
+void RobotController::beginProfileSwitch()
+{
+    profileSwitching_ = true;
+    goIdle();
+    stopEvent = StopReason::STOP;
+}
+
+void RobotController::finishProfileSwitch()
+{
+    stopAllMotion();
+    gate.requireRemoteCentre();
+    profileSwitching_ = false;
 }
 
 void RobotController::goIdle()
@@ -289,6 +305,7 @@ void RobotController::transitionToState(TopLevelState newState)
 
 void RobotController::handleCommand(const RobotCommand &cmd)
 {
+    if (profileSwitching_ && cmd.type != CommandType::STOP_MOTORS) return;
     switch (cmd.type)
     {
     case CommandType::STOP_MOTORS:
@@ -383,6 +400,7 @@ void RobotController::handleCommand(const RobotCommand &cmd)
 
 void RobotController::handleInputEvent(const InputEvent &event)
 {
+    if (profileSwitching_) return;
     // In Blocks mode the joystick and buttons belong to the block program.
     if (currentState.mode == TopLevelState::BLOCKS)
         return;
@@ -523,7 +541,7 @@ bool RobotController::motorSerialCommand(const char *line)
         return false;
     if (!pMotors)
         return true;
-    if (currentState.mode == TopLevelState::BLOCKS || currentState.mode == TopLevelState::GAME)
+    if (profileSwitching_ || currentState.mode == TopLevelState::BLOCKS || currentState.mode == TopLevelState::GAME)
     {
         Serial.println("Leave Blocks / the game first (robot on the home screen), then try again");
         return true;

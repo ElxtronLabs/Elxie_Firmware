@@ -473,6 +473,59 @@ static void testRegistrationWorker() {
     assert(!store.takeGreeting(greeting));
 }
 
+static void testProfileSelection(const profiles::ProfileState& initial) {
+    using Selection = profiles::MissionStore::Selection;
+    using mission::CommitStatus;
+    FaultFiles files;
+    ProfileBanks banks(files);
+    assert(banks.initialize(initial));
+    profiles::MissionStore store(banks);
+    assert(store.begin());
+    store.service();
+
+    const auto maya = store.active();
+    assert(store.selectLinkedCard(12) == Selection::Unchanged);
+    assert(store.selectLinkedCard(31) == Selection::UnknownCard);
+    assert(store.setPetScore(maya, 17));
+    const auto attempt = store.allocateAttemptId();
+    assert(attempt != 0);
+    const mission::Candidate result{{maya.robotId, maya.generation, maya.profileId, attempt,
+                                    mission::MissionId::M1_1}, 1, 1, 0};
+    assert(store.commit(result).status == CommitStatus::PENDING);
+    assert(store.selectLinkedCard(13) == Selection::Busy);
+    store.service();
+    assert(store.commit(result).status == CommitStatus::COMMITTED);
+
+    assert(store.selectLinkedCard(13) == Selection::Pending);
+    assert(store.active().profileId == maya.profileId && !store.allocateAttemptId());
+    ProfileGreeting greeting;
+    assert(!store.takeGreeting(greeting));
+    files.failWrite = files.writes + 2;
+    store.service();
+    Selection reply;
+    assert(store.takeSelectionResult(reply) && reply == Selection::Failed);
+    assert(store.active().profileId == maya.profileId && !store.takeGreeting(greeting));
+    uint8_t score = 0;
+    assert(store.readPetScore(maya, score) && score == 17);
+
+    assert(store.selectLinkedCard(13) == Selection::Pending);
+    files.failWrite = files.writes + 3;
+    files.writeBeforeFailure = true;
+    store.service();
+    assert(store.takeSelectionResult(reply) && reply == Selection::Selected);
+    assert(store.active().profileId == 22);
+    assert(store.takeGreeting(greeting) && greeting.profileId == 22);
+    assert(strcmp(greeting.displayName, "Arun") == 0 && !store.takeGreeting(greeting));
+
+    ProfileBanks rebooted(files);
+    profiles::ProfileState state;
+    assert(rebooted.load(state) == LoadResult::Ready);
+    assert(state.activeId == 22 && state.children[0].petScore == 17 && state.children[1].petScore == 0);
+    assert(state.children[0].progress.bestStars[0] == 1 && state.children[1].progress.bestStars[0] == 0);
+    profiles::MissionStore restored(rebooted);
+    assert(restored.begin() && restored.active().profileId == 22 && !restored.takeGreeting(greeting));
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     profiles::ProfileDirectory directory;
@@ -487,6 +540,7 @@ int main(int argc, char** argv) {
     testProgramWorker(old, argv[1]);
     testRegistration();
     testRegistrationWorker();
+    testProfileSelection(old);
     auto next = old;
     next.activeId = 22;
     next.children[0].progress.bestStars[0] = 2;

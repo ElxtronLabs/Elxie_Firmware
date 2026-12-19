@@ -47,6 +47,7 @@ public:
     // Becoming APP starts a new session; leaving APP for REMOTE makes the remote show a
     // centred stick and then fresh input before it can drive. Setting the same owner is a no-op.
     void setOwner(MotionOwner owner, uint32_t now, bool stopMotion = true);
+    void requireRemoteCentre() { remoteNeedsCentre_ = true; }
     MotionOwner owner() const { return owner_; }
     uint16_t sessionId() const { return sessionId_; } // 0 = no app session
 

@@ -147,6 +147,7 @@ Err RobotApi::stopFreeRide(Activity &now)
 
 Err RobotApi::acquireControl(AcquireResult &out)
 {
+    if (robot_->profileSwitching()) return Err::BUSY;
     const Facts f = facts();
     const Err e = checkAcquire(f);
     if (e != Err::OK)

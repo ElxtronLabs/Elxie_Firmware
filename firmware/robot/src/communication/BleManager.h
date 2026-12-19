@@ -23,6 +23,7 @@ public:
 
     // Next complete frame received from the app, as a NUL-terminated string (false: none waiting)
     bool popFrame(char *out, size_t cap, size_t &len);
+    void discardReceivedFrames();
     // Queue a frame for the app; never blocks. The chunks go out from update(), paced.
     void sendTx(const String &data);                     // responses and events: kept in order
     void sendStream(uint8_t key, const String &data);    // telemetry: only the latest per key is kept

@@ -75,15 +75,46 @@ void LocalMenu::greetProfile(const char* name)
     dirty = true;
 }
 
+void LocalMenu::profileSwitchFailed()
+{
+    setFaceOwner(true);
+    face.message("Can't switch", "Try the card again");
+    greetingStarted = millis();
+    greetingDuration = 2500;
+    shownEyes = 0xFF;
+    dirty = true;
+}
+
 void LocalMenu::update(bool batteryLow, bool remoteConnected, bool pairing, bool blush)
 {
     const TopLevelState mode = pRobotController ? pRobotController->getState().mode : TopLevelState::IDLE;
     if (pairing || batteryLow || mode != TopLevelState::IDLE) greetingDuration = 0;
     if (pairing)
     {
+        showingProfileSwitch = false;
         setFaceOwner(false); // the pairing screen draws directly
         return;
     }
+    if (pRobotController && pRobotController->profileSwitching())
+    {
+        if (!showingProfileSwitch)
+        {
+            setFaceOwner(true);
+            face.message("Switching", "Please wait");
+            showingProfileSwitch = true;
+            showingSlowProfileSwitch = false;
+            switchMessageStarted = millis();
+            shownEyes = 0xFF;
+            dirty = true;
+        }
+        if (!showingSlowProfileSwitch && millis() - switchMessageStarted >= 5000)
+        {
+            face.message("Still saving", "Robot is stopped");
+            showingSlowProfileSwitch = true;
+        }
+        return;
+    }
+    showingProfileSwitch = false;
     if (mode == TopLevelState::BLOCKS)
     {
         faceOwned = false; // the block engine owns the face (and gives it back when it leaves)

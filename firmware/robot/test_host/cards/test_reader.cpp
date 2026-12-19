@@ -16,6 +16,9 @@ void showCard(int code){ for(int i=0;i<16;i++) adc[i]=3500; if(code<0) return; u
 int run(int ms){int ev=cards::NONE; for(int i=0;i<ms;i++){t++; cards::poll(t); int e=cards::takeEvent(); if(e!=cards::NONE){assert(ev==cards::NONE); ev=e;}} return ev;}
 int main(){
   cards::begin();
+  assert(!cards::initialScanReady());
+  showCard(12); assert(run(100)==cards::NONE); assert(!cards::initialScanReady());
+  assert(run(200)==12); assert(cards::initialScanReady());
   showCard(-1); assert(run(500)==cards::NONE);
   showCard(11); assert(run(100)==cards::NONE); assert(run(200)==11);   // debounce ~150 ms
   assert(run(2000)==cards::NONE);                                      // held in: counted once

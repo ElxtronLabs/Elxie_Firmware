@@ -29,6 +29,9 @@ static uint8_t g_stable = 0;        // debounced pattern (0 = empty slot)
 static bool g_armed = true;         // slot was empty since the last card
 static int8_t g_event = NONE;
 static uint32_t g_nextPoll = 0;
+static bool g_initialScanReady = false;
+static bool g_sampled = false;
+static uint32_t g_firstPoll = 0;
 static bool g_badReported = false;  // INVALID already sent for the pattern in the slot
 
 // Calibration: measure the empty slot, the all-white card and the all-black card (1 s each),
@@ -76,6 +79,8 @@ static bool isWhite(uint8_t i, uint16_t raw) {
 }
 
 void begin() {
+  g_initialScanReady = false;
+  g_sampled = false;
   for (uint8_t i = 0; i < NUM_CELLS; ++i) g_cal.threshold[i] = CARD_DEFAULT_THRESHOLD;
   Cal c;
   const bool loaded = storage::loadBlob("/cardcal.bin", &c, sizeof c) && c.magic == 0xC7;
@@ -167,6 +172,11 @@ void poll(uint32_t now) {
   }
   g_cells = cells;
 
+  if (!g_sampled) {
+    g_sampled = true;
+    g_firstPoll = now;
+    g_candidateAt = now;
+  }
   if (cells != g_candidate) {
     g_candidate = cells;
     g_candidateAt = now;
@@ -185,6 +195,9 @@ void poll(uint32_t now) {
       logCells(cells, ok, code);
     }
   }
+  if (now - g_candidateAt >= CARD_DEBOUNCE_MS || now - g_firstPoll >= CARD_BAD_READ_MS)
+    g_initialScanReady = true;
+
   // A card that still reads wrong after a while: tell the child once (try again)
   if (g_armed && g_stable != 0 && g_stable == g_candidate && !g_badReported && !calibrating() &&
       now - g_candidateAt >= CARD_BAD_READ_MS) {
@@ -230,6 +243,8 @@ int8_t takeEvent() {
   g_event = NONE;
   return e;
 }
+
+bool initialScanReady() { return g_initialScanReady; }
 
 bool slotEmpty() { return g_stable == 0; }
 

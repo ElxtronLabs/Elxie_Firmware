@@ -47,7 +47,7 @@ static const uint32_t kTiltStepMs = 6000;    // time per pose
 static const uint32_t kTiltSampleMs = 2000;  // averaged over the last 2 s of each pose
 
 static void enter() {
-  if (g_active) return;
+  if (g_active || g_robot->profileSwitching()) return;
   Serial.println("[Blocks] Blocks mode on");
   g_robot->enterBlocks();  // ends a running game / RC drive, stops the motors
   g_active = true;
@@ -80,6 +80,7 @@ static void leave() {
 static void onCommand(uint8_t) {
   if (EspNowManager::getInstance().isPairing()) return;  // the pairing screen keeps the robot
   enter();
+  if (!g_active) return;
   g_local = false;  // the app's Blocks page is talking: it is the app's session now
   if (cardcode::active()) {
     app::stopProgram();
@@ -178,6 +179,7 @@ static void serialChecksTick(uint32_t now) {
 }
 
 bool serialCommand(const char* line) {
+  if (g_robot && g_robot->profileSwitching()) return false;
   if (cards::serialCommand(line)) return true;  // cardtest, calcards
   const bool known = !strcmp(line, "calmag") || !strcmp(line, "compass?") || !strcmp(line, "tilttest") ||
                      !strcmp(line, "tilt");
@@ -238,22 +240,29 @@ bool active() { return g_active; }
 void openPrograms() {
   if (EspNowManager::getInstance().isPairing()) return;
   enter();
+  if (!g_active) return;
   g_local = true;  // back to the menu after LAUNCHER_TIMEOUT_MS without input, or remote B
 }
 void openCardCoding() {
   if (EspNowManager::getInstance().isPairing()) return;
   enter();
+  if (!g_active) return;
   g_local = true;
   remote.update();  // fresh buttons: the menu's select press must not also start a run
   cardcode::start();
 }
 void deactivate() { leave(); }
 
-void loop() {
-  vmlink::poll();  // may call enter()
+bool cardScanReady() { return cards::initialScanReady(); }
+
+void pollCards() {
   cards::poll(millis());
   const int8_t card = cards::takeEvent();
   if (card != cards::NONE) onCard(card);
+}
+
+void loop() {
+  vmlink::poll();  // may call enter()
   if (!g_active) {
     app::pollProfilePrograms(false);
     return;

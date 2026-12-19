@@ -47,6 +47,12 @@ public:
     bool readPendingLink(uint32_t robotId, uint32_t generation, PendingLink& pending);
     bool takeGreeting(profile_storage::ProfileGreeting& greeting);
 
+    enum class Selection { UnknownCard, Unchanged, Busy, Pending, Selected, Failed };
+    // Only after the controller stops motion and settles the previous activity.
+    uint32_t linkedProfileForCard(uint8_t card);
+    Selection selectLinkedCard(uint8_t card);
+    bool takeSelectionResult(Selection& result);
+
     mission::ProfileInfo active() override;
     uint32_t allocateAttemptId() override;
     bool read(uint32_t profileId, uint32_t generation, mission::ProgressView& out) override;
@@ -60,7 +66,7 @@ public:
 
 private:
     enum class Mailbox : uint8_t { Idle, Queued, Reconciling, Saved, Unapplied, ProgramDone, LinkDone };
-    enum class Job : uint8_t { Reserve, Result, Pet, Program, Link, Provision };
+    enum class Job : uint8_t { Reserve, Result, Pet, Program, Link, Provision, Switch };
 
     void collect();
     void serviceProgram();
@@ -114,6 +120,8 @@ private:
     bool linkReplyReady_ = false;
     profile_storage::LinkReply linkReply_{profile_storage::LinkResult::Empty};
     profile_storage::ProfileGreeting greeting_{};
+    Selection selectionResult_ = Selection::Pending;
+    bool selectionReplyReady_ = false;
 };
 
 }  // namespace profiles

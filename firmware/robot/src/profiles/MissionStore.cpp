@@ -260,6 +260,44 @@ void MissionStore::serviceLink() {
     mailbox_.store(Mailbox::LinkDone, std::memory_order_release);
 }
 
+uint32_t MissionStore::linkedProfileForCard(uint8_t card) {
+    collect();
+    if (ready_)
+        for (const auto& child : state_.children)
+            if (child.id && child.card == card) return child.id;
+    return 0;
+}
+
+MissionStore::Selection MissionStore::selectLinkedCard(uint8_t card) {
+    collect();
+    if (!ready_) return Selection::Failed;
+    const auto selected = linkedProfileForCard(card);
+    if (!selected) return Selection::UnknownCard;
+    if (linkArmed_ || selectionReplyReady_ ||
+        mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return Selection::Busy;
+    if (state_.activeId == selected) return Selection::Unchanged;
+    if (state_.syncRevision == UINT64_MAX) return Selection::Failed;
+
+    writeState_ = state_;
+    for (auto& child : writeState_.children)
+        if (child.id && child.id == state_.activeId && petOwner_ == child.id)
+            child.petScore = desiredPetScore_;
+    writeState_.activeId = selected;
+    ++writeState_.syncRevision;
+    issuedAttempt_ = 0;
+    job_ = Job::Switch;
+    mailbox_.store(Mailbox::Queued, std::memory_order_release);
+    return Selection::Pending;
+}
+
+bool MissionStore::takeSelectionResult(Selection& result) {
+    collect();
+    if (!selectionReplyReady_) return false;
+    result = selectionResult_;
+    selectionReplyReady_ = false;
+    return true;
+}
+
 void MissionStore::requestReservation() {
     if (state_.reservedThrough == UINT32_MAX) return;
     const uint32_t left = UINT32_MAX - state_.reservedThrough;
@@ -296,8 +334,9 @@ void MissionStore::service() {
     bool applied;
     if (job_ == Job::Reserve) {
         applied = recovered.reservedThrough == writeState_.reservedThrough;
-    } else if (job_ == Job::Pet) {
-        applied = recovered.syncRevision == writeState_.syncRevision;
+    } else if (job_ == Job::Pet || job_ == Job::Switch) {
+        applied = recovered.syncRevision == writeState_.syncRevision &&
+                  recovered.activeId == writeState_.activeId;
     } else {
         const auto& submitted = writeState_.missionJournal[writeState_.missionJournalSize - 1];
         applied = recovered.missionJournalSize &&
@@ -343,6 +382,20 @@ void MissionStore::collect() {
     if (stage == Mailbox::Saved && job_ == Job::Result)
         acknowledgedAttempt_ = state_.missionJournal[state_.missionJournalSize - 1].attemptId;
     if (stage == Mailbox::Unapplied && job_ == Job::Pet) petWriteFailed_ = true;
+    if (job_ == Job::Switch) {
+        selectionReplyReady_ = true;
+        selectionResult_ = stage == Mailbox::Saved ? Selection::Selected : Selection::Failed;
+        if (stage == Mailbox::Saved) {
+            petOwner_ = 0;
+            petWriteFailed_ = false;
+            acknowledgedAttempt_ = 0;
+            greeting_ = {};
+            if (const auto* child = activeChild()) {
+                greeting_.profileId = child->id;
+                memcpy(greeting_.displayName, child->displayName, sizeof greeting_.displayName);
+            }
+        }
+    }
     mailbox_.store(Mailbox::Idle, std::memory_order_release);
 }
 
