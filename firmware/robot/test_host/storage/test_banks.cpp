@@ -1,5 +1,6 @@
 #include "storage/ProfileBankFiles.h"
 #include "profiles/MissionStore.h"
+#include "games/missions/MissionRunner.h"
 
 #include <assert.h>
 #include <string.h>
@@ -104,6 +105,47 @@ static void testMissionStore(const profiles::ProfileState& initial) {
     assert(recovered.syncRevision == 1 + profiles::kMissionJournalCapacity);
 }
 
+static void testZoomZoom(const profiles::ProfileState& initial) {
+    FaultFiles files;
+    ProfileBanks banks(files);
+    assert(banks.initialize(initial));
+    profiles::MissionStore store(banks);
+    assert(store.begin());
+    store.service();
+
+    mission::MissionRunner runner;
+    runner.begin(&store, &store);
+    mission::Ms now = 1000;
+    unsigned celebrations = 0;
+    mission::StepResult last;
+    const auto hold = [&](unsigned duration, int16_t left, int16_t right) {
+        for (unsigned tick = 0; tick < duration; tick += 20) {
+            now += 20;
+            last = runner.step(now, {left, right});
+            for (unsigned i = 0; i < last.feedbackCount; ++i)
+                if (last.feedback[i].kind == mission::FeedbackKind::CELEBRATE) ++celebrations;
+        }
+    };
+    assert(runner.startAttempt(mission::MissionId::M1_1, now) ==
+           mission::MissionRunner::BeginResult::OK);
+    hold(1200, 0, 0);
+    hold(400, 150, 150);
+    hold(400, -150, -150);
+    hold(400, -150, 150);
+    hold(400, 150, -150);
+    hold(400, 0, 0);
+    assert(runner.phase() == mission::Phase::EVALUATING && last.stopMotion && !celebrations);
+    store.service();
+    hold(400, 0, 0);
+    assert(runner.phase() == mission::Phase::COMPLETED && celebrations == 1);
+
+    ProfileBanks reopened(files);
+    profiles::ProfileState saved;
+    assert(reopened.load(saved) == LoadResult::Ready);
+    assert(saved.missionJournalSize == 1 && saved.children[0].progress.bestStars[0] == 1);
+    assert(saved.children[1].progress.bestStars[0] == 0);
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     profiles::ProfileDirectory directory;
@@ -112,6 +154,7 @@ int main(int argc, char** argv) {
     assert(directory.selectCard(12));
     auto old = directory.snapshot();
     testMissionStore(old);
+    testZoomZoom(old);
     auto next = old;
     next.activeId = 22;
     next.children[0].progress.bestStars[0] = 2;

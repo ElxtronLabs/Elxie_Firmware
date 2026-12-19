@@ -19,3 +19,4 @@
 - Implemented the A1–A3 profile model, safe FFat and legacy saves, recoverable profile banks and attempt ID reservations. Detailed changes and verification are in dev_lop.md.
 - Started A4 by aligning the shared headers and profile IDs with the game branch. Preserved version 1 bank compatibility and recorded the switch and simulation decisions in the baseline and dev_lop.md.
 - Added the A4 MissionStore adapter and version 2 mission journal. Verified host recovery and a Zoom Zoom result using the game branch runner. Worker and controller hookup remain open.
+- Wired Zoom Zoom and the mission storage worker into robot firmware, added the explicit simulator build, and extended the durable runner regression test. See dev_lop.md for checks and remaining registration and switching work.

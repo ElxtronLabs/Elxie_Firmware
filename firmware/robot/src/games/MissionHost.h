@@ -1,0 +1,54 @@
+#ifndef MISSION_HOST_H
+#define MISSION_HOST_H
+
+#include <Arduino.h>
+#include "missions/MissionRunner.h"
+#include "../hardware/DisplayController.h"
+#include "../hardware/LedController.h"
+#include "../hardware/BuzzerController.h"
+
+// Robot side of the mission engine: shows ELXIE's reactions (face, lights, sound) for what the
+// runner asks for. It decides nothing about stars or motion: the runner and the store do, and the
+// RobotController applies the stop and drive permissions (everything still goes through the
+// motion gate).
+class MissionHost
+{
+public:
+    // Without ports (no profile/storage code in this build) missions are not available.
+    void begin(DisplayController *display, LedController *leds, BuzzerController *buzzer,
+               mission::ProfilePort *profile, mission::ProgressPort *progress);
+    bool available() const { return profile_ && progress_ && profile_->active().valid; }
+
+    // Begin an attempt for the active child. False: not started (no child, locked, unknown, busy).
+    bool start(mission::MissionId id);
+    // Every loop pass while active.
+    mission::StepResult update(const mission::Observation &obs);
+    void cancel();
+    // Every loop pass: a result that was already submitted when the mission was left still has to be saved.
+    void service();
+
+    bool active() const { return active_; }
+    bool manualDriveAllowed() const { return active_ && last_.manualDriveAllowed; }
+    bool finished() const { return active_ && done_ && static_cast<int32_t>(millis() - endScreenUntil_) >= 0; } // end screen shown
+
+private:
+    void present(const mission::StepResult &r);
+    void say(const char *big, const char *small, uint32_t ms);
+
+    DisplayController *display_ = nullptr;
+    LedController *leds_ = nullptr;
+    BuzzerController *buzzer_ = nullptr;
+    mission::ProfilePort *profile_ = nullptr;
+    mission::ProgressPort *progress_ = nullptr;
+    mission::MissionRunner runner_;
+
+    bool active_ = false;
+    bool done_ = false;
+    mission::StepResult last_;
+    uint8_t seen_ = 0;
+    uint32_t screenUntil_ = 0;   // a reaction is on the screen until then
+    uint32_t endScreenUntil_ = 0;
+    uint32_t ledOffAt_ = 0;
+};
+
+#endif // MISSION_HOST_H

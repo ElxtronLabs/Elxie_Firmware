@@ -10,6 +10,15 @@
 #include "core/PetMode.h"
 #include "core/RemotePairing.h"
 #include "games/GameManager.h"
+#include "games/MissionHost.h"
+#ifdef ELXIE_SIM_PROFILES
+#include "games/missions/SimProfiles.h"
+#else
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include "profiles/MissionStore.h"
+#include "storage/ProfileBankFiles.h"
+#endif
 
 #include "hardware/MotorController.h"
 #include "hardware/SensorManager.h"
@@ -41,6 +50,25 @@ static ControllerManager controllerManager;
 static LocalMenu localMenu;
 static PetMode petMode;
 static GameManager gameManager;
+static MissionHost missionHost;
+#ifdef ELXIE_SIM_PROFILES
+static mission::SimProfiles simProfiles;
+#else
+static profile_storage::ProfileBankFiles missionBankFiles;
+static profile_storage::ProfileBanks missionBanks(missionBankFiles);
+static profiles::MissionStore missionStore(missionBanks);
+
+static void serviceMissionStorage(void *context)
+{
+    auto& store = *static_cast<profiles::MissionStore*>(context);
+    constexpr uint32_t pollMs = 20;
+    for (;;)
+    {
+        store.service();
+        vTaskDelay(pdMS_TO_TICKS(pollMs));
+    }
+}
+#endif
 
 // Communication Instances
 static BleManager bleManager;
@@ -125,6 +153,22 @@ void setup()
 
     // Elxie Blocks engine (needs the HAL above; adds its BLE service in bleManager.begin)
     blocks::begin(ledController, displayController, robotController);
+    // Blocks mounts FFat before the mission store tries to open its banks.
+#ifdef ELXIE_SIM_PROFILES
+    Serial.println("[MISSIONS] Simulated child, RAM-only progress");
+    missionHost.begin(&displayController, &ledController, &buzzerController, &simProfiles, &simProfiles);
+#else
+    constexpr uint32_t storageStackBytes = 6144;
+    const bool ready = missionStore.begin() &&
+        xTaskCreate(serviceMissionStorage, "missionStorage", storageStackBytes, &missionStore,
+                    tskIDLE_PRIORITY + 1, nullptr) == pdPASS;
+    if (!ready)
+        Serial.println("[MISSIONS] Profile storage unavailable. Check setup or recovery.");
+    auto* store = ready ? &missionStore : nullptr;
+    missionHost.begin(&displayController, &ledController, &buzzerController, store, store);
+#endif
+    robotController.setMissionHost(&missionHost);
+
     // Gyro straight-line hold for Free Ride and app driving (MPU set up by now)
     motorController.beginGyro(sensorManager.isMpu6050Present());
 

@@ -19,7 +19,7 @@ The profile branch uses the game developer's [Ports.h](../../firmware/robot/src/
 - Zoom Zoom uses mission ID 1. The base evidence bit is `0x01` and the spin bit is `0x02`. The current game provides one or three stars.
 - On a card switch, stop motion and block new starts immediately. Keep the original child selected internally for any submitted save, including a conflict reread. Suppress old mission feedback. Switch and greet only after the result has a definite outcome.
 
-Run `bash firmware/robot/test_host/mission_contract/run.sh` from the repository root. The [host example](../../firmware/robot/test_host/mission_contract/test_ports.cpp) exercises the shared interface against a RAM fake. The game branch's Zoom Zoom tests also run against these headers. The durable adapter now passes a host run with the game branch’s Zoom Zoom runner. Wiring its service entry point to an ESP32 worker and the mission host remains open.
+Run `bash firmware/robot/test_host/mission_contract/run.sh` from the repository root. The [host example](../../firmware/robot/test_host/mission_contract/test_ports.cpp) exercises the shared interface against a RAM fake. The game branch's Zoom Zoom tests also run against these headers. The durable adapter now passes a host run with the game branch’s Zoom Zoom runner. The normal ESP32 build now connects the mission host to the durable adapter and its worker. It requires existing linked profile banks. App registration and card switching still need implementation. Use `esp32s3_sim_profiles` for RAM-only game development.
 
 ## What belongs in storage
 

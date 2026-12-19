@@ -28,6 +28,10 @@ public:
     // Returns true if the line was one of them.
     bool serialCommand(const char *line);
 
+    // Turn rate in degrees per second, + = turning left, from the gyro sample of the last update().
+    // False without a gyro or when the sample is older than 100 ms.
+    bool yawRate(float &dps) const;
+
 private:
     void apply();
     void writeWheel(bool left, int spd);
@@ -50,6 +54,9 @@ private:
     bool holding = false;
     bool gaveUp = false;
     float yaw = 0; // degrees turned since the hold started, + = left
+
+    float lastRateDps = 0;
+    uint32_t lastRateMs = 0;
 
     bool debug = false;
     uint32_t lastDebugMs = 0;

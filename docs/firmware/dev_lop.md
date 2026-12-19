@@ -41,3 +41,14 @@
 - Added version 2 encoding for the journal while retaining version 1 decoding. A version 1 bank was converted and reopened with version 2. Older firmware must enter recovery if rolled back after the first new-format write.
 - Extended storage tests for pending polls, revision conflicts, lost acknowledgements, failed writes, restart, lower-scoring replays and journal rollover. The profile, storage and mission port suites and ESP32-S3 build passed. A separate host integration ran the game branch's real Zoom Zoom runner through one committed result and rebooted the file-backed store to check both children.
 - The ESP32 worker task and controller hookup remain open. The host integration drives the worker entry point explicitly. It does not exercise the physical card switch, OLED greeting, FAT power loss or the simulator build flag.
+
+## A4 — Wire the storage worker and mission host
+
+- Imported the Zoom Zoom runner, robot adapter and host suite from `feature/p5-mission-engine` at `0f9bdad`. Kept the shared port headers already present on this branch.
+- Normal robot setup loads the profile banks after Blocks mounts FFat. It starts one FreeRTOS worker to service the mission store and passes the store to the mission host. Setup opens existing profile banks and leaves the mission unavailable when there is no usable linked child. Authorized registration and initial bank creation remain separate work.
+- Made `esp32s3_dev` the default build using real storage. Added `esp32s3_sim_profiles` for the simulated child and RAM-only progress.
+- Mission driving still goes through the motion gate. The controller requires a centered stick at start, stops when drive permission ends, and ends the active mission on input expiry, owner change, low battery or head touch during movement. An obstacle cancels a mission with forward input blocked. Automatic obstacle back-off stays in Free Ride.
+- Added the Zoom Zoom trace to the storage suite. It drives the actual mission runner through a pending save, checks that celebration follows the commit, and reopens the store to verify attribution and isolation.
+- Robot host suites, contracts and generated opcode checks passed. The Blocks editor sync check reports a difference in the sibling app's `js/compiler.js`. No UI or generated compiler files were edited as part of this work.
+- Card-driven switching, registration and greeting remain open. The agreed sequence stops motion before resolving the previous child's save and changes the display only after the new selection commits. Physical power-loss behavior and control timing still require supervised board testing.
+- Both robot environments and the ESP8266 remote built successfully. The linked normal image contains the durable mission store, and only the simulator image links the simulated profile. The Blocks baseline passed in a temporary checkout with locked dependencies.
