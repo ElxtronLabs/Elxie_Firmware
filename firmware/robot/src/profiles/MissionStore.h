@@ -4,6 +4,7 @@
 
 #include "../storage/ProfilePrograms.h"
 #include "../storage/ProfileRegistration.h"
+#include "ProfileSync.h"
 
 namespace profiles {
 
@@ -53,6 +54,17 @@ public:
     Selection selectLinkedCard(uint8_t card);
     bool takeSelectionResult(Selection& result);
 
+    // Internal read-only sync API. Only the verified parent/session adapter may call
+    // these device-wide methods. The robot ID here scopes a request, not authorization.
+    SyncRead syncHead(uint32_t robotId, SyncCursor& out);
+    SyncRead syncChanges(SyncCursor since, MissionChanges& out);
+    SyncRead syncSnapshot(uint32_t robotId, uint32_t generation, SyncSnapshot& out);
+
+    enum class CloudAck { Confirmed, AlreadyConfirmed, Pending, Busy, Rejected, Failed };
+    // Trusted app/backend adapter only, once backend persistence is verified.
+    CloudAck confirmCloudSync(SyncCursor cursor);
+    SyncRead syncCloudHead(uint32_t robotId, SyncCursor& out);
+
     mission::ProfileInfo active() override;
     uint32_t allocateAttemptId() override;
     bool read(uint32_t profileId, uint32_t generation, mission::ProgressView& out) override;
@@ -66,7 +78,7 @@ public:
 
 private:
     enum class Mailbox : uint8_t { Idle, Queued, Reconciling, Saved, Unapplied, ProgramDone, LinkDone };
-    enum class Job : uint8_t { Reserve, Result, Pet, Program, Link, Provision, Switch };
+    enum class Job : uint8_t { Reserve, Result, Pet, Program, Link, Provision, Switch, CloudAck };
 
     void collect();
     void serviceProgram();
@@ -122,6 +134,9 @@ private:
     profile_storage::ProfileGreeting greeting_{};
     Selection selectionResult_ = Selection::Pending;
     bool selectionReplyReady_ = false;
+    uint64_t requestedCloudRevision_ = 0;
+    bool cloudAckReplyReady_ = false;
+    CloudAck cloudAckReply_ = CloudAck::Pending;
 };
 
 }  // namespace profiles

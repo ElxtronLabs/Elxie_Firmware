@@ -27,3 +27,5 @@
 - Connected A6 provisioning, card capture, worker confirmation and OLED greeting hooks. Live app authorization and the production card map remain open.
 - Started A7 with durable linked-card selection and an atomic checkpoint for the previous child. Live stop, revocation and card routing remain open.
 - Wired A7 physical cards into the stop, revoke, settle, select and greet flow. Added boot debounce and stale input handling. App profile mismatch waits for the authorized profile protocol.
+- Started A8 with generation-scoped committed sync cursors, replayable mission deltas and a two-child snapshot fallback. No app-facing protocol was changed.
+- Extended A8 with pinned sync pages, local receipt tracking and a durable monotonic cloud watermark. Documented the remaining authorized app and backend handoff.

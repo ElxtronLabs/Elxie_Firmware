@@ -39,6 +39,8 @@ private:
     uint32_t robotId_ = 0;
     uint32_t generation_ = 0;
     uint32_t reservedThrough_ = 0;
+    uint64_t syncRevision_ = 0;
+    uint64_t cloudAckRevision_ = 0;
 };
 
 }  // namespace profile_storage

@@ -28,7 +28,7 @@ bool validName(const char* name) {
 }  // namespace
 
 bool ProfileState::valid() const {
-    if (!robotId || !generation) return false;
+    if (!robotId || !generation || cloudAckRevision > syncRevision) return false;
     bool activeFound = !activeId;
     for (const auto& child : children) {
         if (!child.id) continue;

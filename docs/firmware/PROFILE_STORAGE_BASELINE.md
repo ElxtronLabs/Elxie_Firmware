@@ -85,3 +85,17 @@ Run B's identical Zoom Zoom traces against both fake and durable adapters. Start
 ### Suggested handoff to the game developer
 
 > I can start the two-child storage model and recovery work now. Please share Ports.h, Progression.h, the fake implementations and mission traces. Let's agree on revision scope, evidence rules, duplicate detection and the switch handshake before A4. Our first joint test will run Zoom Zoom against the persistent host store with two simulated linked children.
+
+## A8 handoff to the app and backend
+
+The firmware exposes an internal [sync session](../../firmware/robot/src/profiles/OfflineSyncSession.h). The product protocol must authorize the parent and robot before opening it, assign a fresh session epoch, and close it on disconnect, expiry, or revocation. These C++ types do not specify a BLE payload.
+
+| Step | App and backend behavior |
+|---|---|
+| Resume | Use a cursor keyed by robot ID, reset generation and revision. A stale generation requires an explicitly authorized new snapshot. Discard pending uploads from a removed or transferred generation. |
+| Read | Request pages from one transfer. Pages are pinned to one revision and may be fetched again. A journal gap falls back to a snapshot. Apply the full snapshot as the current authorized local view so absent children are removed from that view. |
+| Save locally | Store the new local cursor and pending upload in one app database transaction. Send local acknowledgement after that succeeds. It does not change flash state or the cloud watermark. |
+| Save to cloud | Deduplicate attempts by device, generation and attempt ID. Guard updates by generation and revision. A backend-verified acknowledgement can advance the robot's durable watermark. The robot retains its state and bounded journal after either acknowledgement. |
+| Remove or reset | Agree who authorizes the operation, how the backend persists a deletion marker, and when that marker is reconciled on the robot. Backend checks must prevent a stale upload from restoring removed data. Snapshot replacement removes an absent record from the app's current view and cannot serve as proof that backend deletion completed. |
+
+Review the app contract and shared fixtures with firmware, UI and game owners. Include repeated delivery, expired sessions, journal gaps, a switch during sync, tombstone reconciliation, and fresh-generation recovery in the acceptance tests. The current firmware keeps only a bounded set of recent mission receipts. A requirement for complete historical uploads needs a separate retention design.

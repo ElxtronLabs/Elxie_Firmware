@@ -53,6 +53,7 @@ struct ProfileState {
     uint8_t missionJournalSize = 0;
     MissionReceipt missionJournal[kMissionJournalCapacity]{};
     PendingLink pendingLink{};
+    uint64_t cloudAckRevision = 0;
 
     bool valid() const;
 };

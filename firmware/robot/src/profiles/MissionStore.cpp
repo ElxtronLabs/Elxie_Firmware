@@ -334,6 +334,8 @@ void MissionStore::service() {
     bool applied;
     if (job_ == Job::Reserve) {
         applied = recovered.reservedThrough == writeState_.reservedThrough;
+    } else if (job_ == Job::CloudAck) {
+        applied = recovered.cloudAckRevision == writeState_.cloudAckRevision;
     } else if (job_ == Job::Pet || job_ == Job::Switch) {
         applied = recovered.syncRevision == writeState_.syncRevision &&
                   recovered.activeId == writeState_.activeId;
@@ -382,6 +384,10 @@ void MissionStore::collect() {
     if (stage == Mailbox::Saved && job_ == Job::Result)
         acknowledgedAttempt_ = state_.missionJournal[state_.missionJournalSize - 1].attemptId;
     if (stage == Mailbox::Unapplied && job_ == Job::Pet) petWriteFailed_ = true;
+    if (job_ == Job::CloudAck) {
+        cloudAckReplyReady_ = true;
+        cloudAckReply_ = stage == Mailbox::Saved ? CloudAck::Confirmed : CloudAck::Failed;
+    }
     if (job_ == Job::Switch) {
         selectionReplyReady_ = true;
         selectionResult_ = stage == Mailbox::Saved ? Selection::Selected : Selection::Failed;
@@ -397,6 +403,100 @@ void MissionStore::collect() {
         }
     }
     mailbox_.store(Mailbox::Idle, std::memory_order_release);
+}
+
+SyncRead MissionStore::syncHead(uint32_t robotId, SyncCursor& out) {
+    out = {};
+    collect();
+    if (!ready_ || mailbox_.load(std::memory_order_acquire) == Mailbox::Reconciling)
+        return SyncRead::Unavailable;
+    if (!robotId || robotId != state_.robotId) return SyncRead::InvalidCursor;
+    out = {state_.robotId, state_.generation, state_.syncRevision};
+    return SyncRead::Ok;
+}
+
+SyncRead MissionStore::syncChanges(SyncCursor since, MissionChanges& out) {
+    out = {};
+    SyncCursor head;
+    const auto status = syncHead(since.robotId, head);
+    if (status != SyncRead::Ok) return status;
+    if (since.generation != head.generation) return SyncRead::GenerationChanged;
+    if (since.revision > head.revision) return SyncRead::InvalidCursor;
+    uint64_t reached = since.revision;
+    for (unsigned i = 0; i < state_.missionJournalSize; ++i) {
+        const auto& entry = state_.missionJournal[i];
+        if (entry.syncRevision <= reached) continue;
+        if (entry.syncRevision - reached != 1) {
+            out = {};
+            return SyncRead::SnapshotRequired;
+        }
+        out.entries[out.count++] = entry;
+        reached = entry.syncRevision;
+    }
+    // A pet checkpoint, profile change or program edit can advance the head
+    // without a mission receipt. Never advance a delta past that missing revision.
+    if (reached != head.revision) {
+        out = {};
+        return SyncRead::SnapshotRequired;
+    }
+    out.through = head;
+    return SyncRead::Ok;
+}
+
+SyncRead MissionStore::syncSnapshot(uint32_t robotId, uint32_t generation, SyncSnapshot& out) {
+    out = {};
+    SyncCursor head;
+    const auto status = syncHead(robotId, head);
+    if (status != SyncRead::Ok) return status;
+    if (generation != head.generation) return SyncRead::GenerationChanged;
+
+    // Copy immediately on the activity thread. The worker can publish a newer
+    // snapshot into its mailbox, but only this thread installs it in state_.
+    out.cursor = head;
+    out.activeProfileId = state_.activeId;
+    for (const auto& child : state_.children) {
+        if (!child.id) continue;
+        auto& synced = out.children[out.childCount++];
+        synced.profileId = child.id;
+        synced.progress = child.progress;
+        memcpy(synced.evidence, child.evidence, sizeof synced.evidence);
+        synced.petScore = child.petScore;
+        synced.rewards = child.rewards;
+        for (unsigned slot = 0; slot < kProgramSlots; ++slot)
+            if (child.programIds[slot]) synced.occupiedPrograms |= static_cast<uint8_t>(1u << slot);
+    }
+    out.recentMissionCount = state_.missionJournalSize;
+    for (unsigned i = 0; i < out.recentMissionCount; ++i)
+        out.recentMissions[i] = state_.missionJournal[i];
+    return SyncRead::Ok;
+}
+
+MissionStore::CloudAck MissionStore::confirmCloudSync(SyncCursor cursor) {
+    collect();
+    if (!ready_ || cursor.robotId != state_.robotId || cursor.generation != state_.generation ||
+        !cursor.revision || cursor.revision > state_.syncRevision) return CloudAck::Rejected;
+    if (cloudAckReplyReady_ && requestedCloudRevision_ == cursor.revision) {
+        cloudAckReplyReady_ = false;
+        return cloudAckReply_;
+    }
+    if (cursor.revision <= state_.cloudAckRevision) return CloudAck::AlreadyConfirmed;
+    if (mailbox_.load(std::memory_order_acquire) != Mailbox::Idle)
+        return job_ == Job::CloudAck && requestedCloudRevision_ == cursor.revision
+            ? CloudAck::Pending : CloudAck::Busy;
+
+    cloudAckReplyReady_ = false;
+    requestedCloudRevision_ = cursor.revision;
+    writeState_ = state_;
+    writeState_.cloudAckRevision = cursor.revision;
+    job_ = Job::CloudAck;
+    mailbox_.store(Mailbox::Queued, std::memory_order_release);
+    return CloudAck::Pending;
+}
+
+SyncRead MissionStore::syncCloudHead(uint32_t robotId, SyncCursor& out) {
+    const auto result = syncHead(robotId, out);
+    if (result == SyncRead::Ok) out.revision = state_.cloudAckRevision;
+    return result;
 }
 
 mission::ProfileInfo MissionStore::active() {
@@ -449,7 +549,7 @@ mission::CommitReply MissionStore::commit(const mission::Candidate& candidate) {
             pending_.evidence == candidate.evidence &&
             pending_.expectedRevision == candidate.expectedRevision) return {CommitStatus::PENDING};
         const auto* child = activeChild();
-        if ((job_ == Job::Pet || job_ == Job::Program || job_ == Job::Link) && child && child->id == key.profileId &&
+        if ((job_ == Job::Pet || job_ == Job::Program || job_ == Job::Link || job_ == Job::CloudAck) && child && child->id == key.profileId &&
             key.attemptId == issuedAttempt_) return {CommitStatus::PENDING};
         return {};
     }

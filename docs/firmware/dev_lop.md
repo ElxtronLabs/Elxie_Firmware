@@ -111,3 +111,20 @@
 - Wait for the first card-reader debounce on startup of a profiled robot so a card already in the slot can select its child before controls are accepted. With an empty slot, use the stored selection without a greeting.
 - Added host checks for the initial insertion, an unchanged remote owner still requiring neutral input, mission-save ordering and rebinding after reboot. Hardware motion, OLED timing and power loss remain to be checked on a supervised board. App profile-mismatch handling needs the future authorized app profile protocol.
 - Verification passed for both ESP32-S3 builds and the cards, motion, control, transport, missions and storage host suites.
+
+## A8 — Offline sync reads
+
+- Added [ProfileSync.h](../../firmware/robot/src/profiles/ProfileSync.h) and read-only methods on the profile store. A cursor is scoped to robot ID, reset generation and committed revision. The trusted parent-session adapter can request the current cursor, a bounded mission batch, or a consistent copy of both linked children's committed progress.
+- Delta reads return the same attempt IDs and revisions when retried. If the journal has rolled over or a pet, program or profile update created a gap, the reader returns no partial batch and requests a full snapshot. A stale generation or future cursor also yields no child records.
+- Snapshots carry the active child, linked IDs, best stars, evidence, pet score, rewards, program-slot occupancy and recent mission receipts at one revision. They omit names, physical card patterns, pending links and executable bytes. The receiver can replace its authorized local view at that boundary. The copied snapshot stays fixed if the worker commits another update.
+- Host tests cover pending vs committed results, repeated reads, missed revisions, rollover, captured snapshot consistency, two-child isolation, restart and old-generation rejection against a new empty store. Existing mission and shared-port host tests also passed.
+- The firmware core exposes no BLE sync command. App pagination, local and cloud acknowledgements, deletion tombstones and reset/unlink reconciliation still need the approved profile contract and lifecycle implementation. A snapshot reports current authoritative state and the bounded recent receipts, without promising a complete play history.
+- Both ESP32-S3 build environments passed after the A8 sync read changes.
+
+## A8 — Paginated transfers and cloud acknowledgement
+
+- Added [OfflineSyncSession](../../firmware/robot/src/profiles/OfflineSyncSession.h) for an authorized session adapter. It serves a fixed snapshot or mission batch, permits page retries, rejects stale session and transfer IDs, and acknowledges local receipt only after all pages have been served.
+- Added a separate durable cloud watermark to bank format version 4. The storage worker accepts it only from a trusted backend-verification caller, checks the robot, generation and revision, and refuses rollback. Acknowledgements preserve progress and the journal and never increment the sync revision. Older bank formats remain readable. A version 3 bank was migrated and reopened with the new watermark.
+- Added tests for a write during pagination, lost pages and replies, incomplete local acknowledgement, stale generations, interrupted cloud acknowledgement, reboot persistence and acknowledgement rollback. The storage suite passed.
+- Added the app/backend handoff to the baseline. Product BLE authorization, verified backend receipts, and unlink/reset tombstone reconciliation still require a shared implementation with the app and backend.
+- Both ESP32-S3 firmware builds passed after the transfer and acknowledgement changes.

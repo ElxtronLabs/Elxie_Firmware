@@ -2,6 +2,7 @@
 #include "storage/ProfilePrograms.h"
 #include "storage/ProfileRegistration.h"
 #include "profiles/MissionStore.h"
+#include "profiles/OfflineSyncSession.h"
 #include "games/missions/MissionRunner.h"
 
 #include <assert.h>
@@ -526,6 +527,185 @@ static void testProfileSelection(const profiles::ProfileState& initial) {
     assert(restored.begin() && restored.active().profileId == 22 && !restored.takeGreeting(greeting));
 }
 
+static void testOfflineSync(const profiles::ProfileState& initial) {
+    using profiles::SyncRead;
+    FaultFiles files;
+    ProfileBanks banks(files);
+    assert(banks.initialize(initial));
+    profiles::MissionStore store(banks);
+    assert(store.begin());
+    store.service();
+    const auto owner = store.active();
+
+    profiles::SyncCursor head;
+    assert(store.syncHead(owner.robotId + 1, head) == SyncRead::InvalidCursor && !head.robotId);
+    assert(store.syncHead(owner.robotId, head) == SyncRead::Ok && head.revision == 0);
+    const auto start = head;
+    profiles::MissionChanges changes;
+    profiles::SyncSnapshot snapshot;
+    assert(store.syncChanges(start, changes) == SyncRead::Ok && !changes.count);
+    auto stale = start;
+    ++stale.generation;
+    assert(store.syncChanges(stale, changes) == SyncRead::GenerationChanged && !changes.count);
+    assert(store.syncSnapshot(stale.robotId, stale.generation, snapshot) == SyncRead::GenerationChanged);
+    assert(!snapshot.childCount && !snapshot.cursor.robotId);
+    const profiles::SyncCursor future{owner.robotId, owner.generation, 1};
+    assert(store.syncChanges(future, changes) == SyncRead::InvalidCursor);
+
+    const auto submit = [&](uint32_t revision, uint8_t stars, uint8_t evidence) {
+        const uint32_t attempt = store.allocateAttemptId();
+        assert(attempt);
+        const mission::Candidate result{{owner.robotId, owner.generation, owner.profileId, attempt,
+                                        mission::MissionId::M1_1}, stars, evidence, revision};
+        assert(store.commit(result).status == mission::CommitStatus::PENDING);
+        return result;
+    };
+    const auto first = submit(0, 3, 3);
+    assert(store.syncChanges(start, changes) == SyncRead::Ok && !changes.count);
+    store.service();
+    assert(store.syncChanges(start, changes) == SyncRead::Ok && changes.count == 1);
+    assert(changes.entries[0].attemptId == first.key.attemptId && changes.entries[0].bestStars == 3);
+    assert(changes.through.revision == 1);
+    assert(store.syncChanges(start, changes) == SyncRead::Ok && changes.count == 1);
+    assert(changes.entries[0].attemptId == first.key.attemptId); // Lost response can be replayed.
+    assert(store.syncSnapshot(owner.robotId, owner.generation, snapshot) == SyncRead::Ok);
+    assert(snapshot.cursor.revision == 1 && snapshot.childCount == 2);
+    assert(snapshot.children[0].profileId == 11 && snapshot.children[0].progress.bestStars[0] == 3);
+    assert(snapshot.children[1].profileId == 22 && snapshot.children[1].progress.bestStars[0] == 0);
+
+    assert(store.setPetScore(owner, 31));
+    assert(store.checkpointPet(100, true) == profiles::MissionStore::PetCheckpoint::Pending);
+    store.service();
+    assert(store.syncChanges(start, changes) == SyncRead::SnapshotRequired);
+    assert(!changes.count && !changes.through.robotId); // Never return a partial batch over a gap.
+    assert(snapshot.cursor.revision == 1 && snapshot.children[0].petScore == 0);
+    assert(store.syncSnapshot(owner.robotId, owner.generation, snapshot) == SyncRead::Ok);
+    assert(snapshot.cursor.revision == 2 && snapshot.children[0].petScore == 31);
+
+    const auto checkpoint = snapshot.cursor;
+    for (unsigned i = 0; i < profiles::kMissionJournalCapacity; ++i) {
+        submit(1 + i, 1, 1);
+        store.service();
+    }
+    assert(store.syncChanges(checkpoint, changes) == SyncRead::Ok);
+    assert(changes.count == profiles::kMissionJournalCapacity && changes.entries[0].syncRevision == 3);
+    assert(changes.entries[changes.count - 1].bestStars == 3);
+    const auto caughtUp = changes.through;
+    submit(1 + profiles::kMissionJournalCapacity, 1, 1);
+    store.service();
+    assert(store.syncChanges(checkpoint, changes) == SyncRead::SnapshotRequired);
+    assert(store.syncChanges(caughtUp, changes) == SyncRead::Ok && changes.count == 1);
+    const auto latest = changes.through;
+    assert(store.syncChanges(changes.through, changes) == SyncRead::Ok && !changes.count);
+    assert(changes.through.revision == latest.revision);
+
+    ProfileBanks reopened(files);
+    profiles::MissionStore afterRestart(reopened);
+    assert(afterRestart.begin());
+    assert(afterRestart.syncChanges(caughtUp, changes) == SyncRead::Ok && changes.count == 1);
+    assert(changes.through.revision == latest.revision);
+    assert(afterRestart.syncSnapshot(owner.robotId, owner.generation, snapshot) == SyncRead::Ok);
+    assert(snapshot.recentMissionCount == profiles::kMissionJournalCapacity);
+    assert(snapshot.children[0].progress.bestStars[0] == 3 && snapshot.children[0].petScore == 31);
+
+    // A separate store represents the authority after a reset, not a reset implementation.
+    FaultFiles resetFiles;
+    ProfileBanks resetBanks(resetFiles);
+    assert(resetBanks.initialize({owner.robotId, owner.generation + 1}));
+    profiles::MissionStore resetStore(resetBanks);
+    assert(resetStore.begin());
+    assert(resetStore.syncChanges(latest, changes) == SyncRead::GenerationChanged);
+    assert(resetStore.syncSnapshot(owner.robotId, owner.generation + 1, snapshot) == SyncRead::Ok);
+    assert(snapshot.childCount == 0 && snapshot.recentMissionCount == 0 && !snapshot.activeProfileId);
+}
+
+static void testSyncTransfer(const profiles::ProfileState& initial) {
+    using profiles::SyncRead;
+    using Ack = profiles::MissionStore::CloudAck;
+    using PageKind = profiles::SyncPage::Kind;
+    FaultFiles files;
+    ProfileBanks banks(files);
+    assert(banks.initialize(initial));
+    profiles::MissionStore worker(banks);
+    assert(worker.begin());
+    worker.service();
+
+    const auto child = worker.active();
+    const mission::Candidate outcome{{child.robotId, child.generation, child.profileId,
+                                      worker.allocateAttemptId(), mission::MissionId::M1_1}, 1, 1, 0};
+    assert(worker.commit(outcome).status == mission::CommitStatus::PENDING);
+    worker.service();
+
+    profiles::OfflineSyncSession session(worker);
+    profiles::SyncTransfer transfer;
+    profiles::SyncPage page;
+    profiles::SyncCursor receipt, cloud;
+    assert(session.open(0, child.robotId) == SyncRead::InvalidCursor);
+    assert(session.open(55, child.robotId) == SyncRead::Ok);
+    assert(session.start(54, nullptr, transfer) == SyncRead::InvalidCursor);
+    assert(session.start(55, nullptr, transfer) == SyncRead::Ok);
+    assert(transfer.snapshot && transfer.cursor.revision == 1 && transfer.pageCount == 3);
+    const auto firstTransfer = transfer.id;
+    assert(!session.acknowledgeLocal(55, firstTransfer, receipt));
+    assert(session.page(55, firstTransfer, 1, page) == SyncRead::InvalidCursor);
+    assert(session.page(55, firstTransfer, 0, page) == SyncRead::Ok);
+    assert(page.kind == PageKind::Child && page.child.profileId == 11);
+    assert(session.page(55, firstTransfer, 0, page) == SyncRead::Ok); // lost page response
+
+    assert(worker.setPetScore(child, 45));
+    assert(worker.checkpointPet(100, true) == profiles::MissionStore::PetCheckpoint::Pending);
+    worker.service();
+    assert(worker.checkpointPet(101, true) == profiles::MissionStore::PetCheckpoint::Clean);
+
+    assert(session.page(55, firstTransfer, 1, page) == SyncRead::Ok);
+    assert(page.kind == PageKind::Child && page.child.profileId == 22);
+    assert(session.page(55, firstTransfer, 2, page) == SyncRead::Ok);
+    assert(page.kind == PageKind::Mission && page.mission.attemptId == outcome.key.attemptId);
+    const auto beforeAck = files.writes;
+    assert(session.acknowledgeLocal(55, firstTransfer, receipt) && receipt.revision == 1);
+    assert(worker.syncCloudHead(child.robotId, cloud) == SyncRead::Ok && cloud.revision == 0);
+    assert(files.writes == beforeAck);
+
+    assert(session.start(55, &receipt, transfer) == SyncRead::Ok && transfer.snapshot);
+    assert(transfer.cursor.revision == 2);
+    assert(session.page(55, firstTransfer, 0, page) == SyncRead::InvalidCursor);
+    assert(session.page(55, transfer.id, 0, page) == SyncRead::Ok && page.child.petScore == 45);
+    session.close();
+    assert(session.page(55, transfer.id, 1, page) == SyncRead::InvalidCursor);
+
+    auto stale = receipt;
+    ++stale.generation;
+    assert(worker.confirmCloudSync(stale) == Ack::Rejected);
+    const profiles::SyncCursor future{child.robotId, child.generation, 3};
+    assert(worker.confirmCloudSync(future) == Ack::Rejected);
+    assert(worker.confirmCloudSync(receipt) == Ack::Pending);
+    assert(worker.confirmCloudSync(receipt) == Ack::Pending && files.writes == beforeAck);
+    files.failWrite = files.writes + 2;
+    worker.service();
+    assert(worker.confirmCloudSync(receipt) == Ack::Failed);
+    assert(worker.syncCloudHead(child.robotId, cloud) == SyncRead::Ok && cloud.revision == 0);
+    assert(worker.confirmCloudSync(receipt) == Ack::Pending);
+    files.failWrite = files.writes + 3;
+    files.writeBeforeFailure = true;
+    worker.service();
+    assert(worker.confirmCloudSync(receipt) == Ack::Confirmed);
+    assert(worker.confirmCloudSync(receipt) == Ack::AlreadyConfirmed);
+
+    ProfileBanks rebooted(files);
+    profiles::MissionStore restored(rebooted);
+    assert(restored.begin());
+    assert(restored.syncCloudHead(child.robotId, cloud) == SyncRead::Ok && cloud.revision == 1);
+    profiles::SyncSnapshot snapshot;
+    assert(restored.syncSnapshot(child.robotId, child.generation, snapshot) == SyncRead::Ok);
+    assert(snapshot.cursor.revision == 2 && snapshot.recentMissionCount == 1);
+    assert(snapshot.children[0].progress.bestStars[0] == 1 && snapshot.children[0].petScore == 45);
+    ProfileBanks rollbackCheck(files);
+    profiles::ProfileState staleBank;
+    assert(rollbackCheck.load(staleBank) == LoadResult::Ready);
+    staleBank.cloudAckRevision = 0;
+    assert(!rollbackCheck.save(staleBank));
+}
+
 int main(int argc, char** argv) {
     assert(argc == 2);
     profiles::ProfileDirectory directory;
@@ -541,6 +721,8 @@ int main(int argc, char** argv) {
     testRegistration();
     testRegistrationWorker();
     testProfileSelection(old);
+    testOfflineSync(old);
+    testSyncTransfer(old);
     auto next = old;
     next.activeId = 22;
     next.children[0].progress.bestStars[0] = 2;
