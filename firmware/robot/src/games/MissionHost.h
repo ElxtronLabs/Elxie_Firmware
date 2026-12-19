@@ -34,6 +34,7 @@ public:
 private:
     void present(const mission::StepResult &r);
     void say(const char *big, const char *small, uint32_t ms);
+    void light(uint8_t r, uint8_t g, uint8_t b); // steady colour until the next change
 
     DisplayController *display_ = nullptr;
     LedController *leds_ = nullptr;
@@ -43,6 +44,7 @@ private:
     mission::MissionRunner runner_;
 
     bool active_ = false;
+    mission::MissionId id_ = mission::MissionId::NONE;
     bool done_ = false;
     mission::StepResult last_;
     uint8_t seen_ = 0;

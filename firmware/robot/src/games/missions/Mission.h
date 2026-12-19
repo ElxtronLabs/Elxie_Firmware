@@ -31,7 +31,7 @@ class Mission
 public:
     virtual ~Mission() = default;
     virtual MissionId id() const = 0;
-    virtual void begin(Ms now) = 0;
+    virtual void begin(Ms now, uint32_t seed) = 0; // seed: differs per attempt, for missions that vary
     virtual MissionStep step(Ms now, const Observation &obs) = 0;
 };
 } // namespace mission

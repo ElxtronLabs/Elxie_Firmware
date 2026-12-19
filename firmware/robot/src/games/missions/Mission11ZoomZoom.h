@@ -24,7 +24,7 @@ public:
     static constexpr uint8_t EVIDENCE_SPIN = 2;
 
     MissionId id() const override { return MissionId::M1_1; }
-    void begin(Ms now) override;
+    void begin(Ms now, uint32_t seed) override;
     MissionStep step(Ms now, const Observation &obs) override;
 
 private:

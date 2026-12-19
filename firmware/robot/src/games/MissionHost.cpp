@@ -34,6 +34,13 @@ void MissionHost::begin(DisplayController *display, LedController *leds, BuzzerC
     active_ = false;
 }
 
+void MissionHost::light(uint8_t r, uint8_t g, uint8_t b)
+{
+    if (leds_)
+        leds_->setStripColor(r, g, b);
+    ledOffAt_ = 0;
+}
+
 void MissionHost::say(const char *big, const char *small, uint32_t ms)
 {
     face.message(big, small);
@@ -54,6 +61,7 @@ bool MissionHost::start(MissionId id)
     }
     Serial.printf("[MISSION] %d started, attempt %lu\n", (int)id, (unsigned long)runner_.key().attemptId);
     active_ = true;
+    id_ = id;
     done_ = false;
     seen_ = 0;
     last_ = StepResult();
@@ -70,6 +78,7 @@ void MissionHost::cancel()
     Serial.println("[MISSION] cancelled");
     if (leds_)
         leds_->setStripColor(0, 0, 0);
+    ledOffAt_ = 0;
     active_ = false;
     done_ = false;
 }
@@ -89,7 +98,10 @@ void MissionHost::present(const StepResult &r)
         switch (f.kind)
         {
         case FeedbackKind::INVITE:
-            say("Zoom Zoom!", "Drive me", 1000);
+            if (id_ == MissionId::M1_2)
+                say("Go & Stop!", "Watch me", 1000);
+            else
+                say("Zoom Zoom!", "Drive me", 1000);
             if (buzzer_)
                 buzzer_->playTone(900, 120);
             break;
@@ -107,7 +119,41 @@ void MissionHost::present(const StepResult &r)
             }
             break;
         case FeedbackKind::HINT_NUDGE:
-            say("Try", actionName(f.arg), 2500);
+            if (id_ == MissionId::M1_2)
+                say(f.arg == 0 ? "Green" : "Red", f.arg == 0 ? "means drive" : "means stop", 2500);
+            else
+                say("Try", actionName(f.arg), 2500);
+            break;
+        case FeedbackKind::SIGNAL_GO:
+            say("GO!", "Drive!", 60000);
+            light(0, 200, 0);
+            if (buzzer_)
+                buzzer_->playTone(1400, 120);
+            break;
+        case FeedbackKind::SIGNAL_STOP:
+            say("STOP!", "Let go", 60000);
+            light(220, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(500, 200);
+            break;
+        case FeedbackKind::ROUND_CLEAN:
+            snprintf(small, sizeof small, "%u of 5", (unsigned)f.arg);
+            say("Nice!", small, 1500);
+            light(0, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(1800, 150);
+            break;
+        case FeedbackKind::ROUND_MISS_GO:
+            say("Oops", "Go on green", 1800);
+            light(0, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
+            break;
+        case FeedbackKind::ROUND_MISS_STOP:
+            say("Oops", "Stop on red", 1800);
+            light(0, 0, 0);
+            if (buzzer_)
+                buzzer_->playTone(350, 250);
             break;
         case FeedbackKind::HINT_EXAMPLE:
             say("Like this", actionName(f.arg), 3500);
@@ -145,7 +191,7 @@ StepResult MissionHost::update(const Observation &obs)
             leds_->setStripColor(0, 0, 0);
     }
     // between reactions the screen asks the child to drive
-    if (r.phase == Phase::RUNNING && (int32_t)(now - screenUntil_) >= 0)
+    if (id_ == MissionId::M1_1 && r.phase == Phase::RUNNING && (int32_t)(now - screenUntil_) >= 0)
     {
         char small[24];
         snprintf(small, sizeof small, "%u of 5", (unsigned)seen_);

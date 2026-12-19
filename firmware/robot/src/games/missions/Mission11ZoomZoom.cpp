@@ -4,7 +4,7 @@
 
 namespace mission
 {
-void Mission11ZoomZoom::begin(Ms now)
+void Mission11ZoomZoom::begin(Ms now, uint32_t)
 {
     seen_ = 0;
     current_ = Motion::REST;
