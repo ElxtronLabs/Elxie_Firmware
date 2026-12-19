@@ -79,7 +79,10 @@ enum class FeedbackKind : uint8_t
     ROUND_MISS_GO,    // 1.2: did not drive on GO; arg = clean rounds so far
     ROUND_MISS_STOP,  // 1.2: did not stop on STOP; arg = clean rounds so far
     PARK_OK,          // 1.3: a clean park; arg = parks so far (1 or 2)
-    PARK_BUMP         // 1.3: bumped the wall; park again gently
+    PARK_BUMP,        // 1.3: bumped the wall; park again gently
+    DELIVERY_SHORT,   // 1.4: stopped before the set distance
+    DELIVERY_LONG,    // 1.4: went past the set distance
+    DELIVERY_OK       // 1.4: delivered; arg = 1 for a gentle stop, 0 otherwise
 };
 
 struct Feedback

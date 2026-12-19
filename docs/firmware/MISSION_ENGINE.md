@@ -93,14 +93,32 @@ Judged on the front distance sensor ("Bat Ears", `Observation.distanceCm`, ≤ 0
 
 Open for hardware: sensor offset from the front bumper, whether `suddenMotion` (threshold 200000000 on raw accel magnitude change) fires on a gentle wall touch and not on normal driving, braking distance at Free Ride speed, and the garage size the zone must fit.
 
-## Robot side (written; 1.1 and 1.2 verified on the robot by the firmware developer, 1.3 not yet)
+## Mission 1.4 Special Delivery rules (starting values, none validated)
+
+The Adventure 1 checkride: a light cup on ELXIE's back; drive the set distance and stop. Judged only on the wheel output the gate accepted (no new observation fields). **There is no odometry on the robot** (the encoder pins are defined but unread), so distance is dead-reckoned and is a travel estimate, not a measurement; the cup is not sensed.
+
+| Item | Rule |
+|---|---|
+| Travel estimate | Net average wheel output integrated over time (reversing takes distance back; turning on the spot adds none; a gap in the loop counts at most 100 ms), scaled by an **assumed** 300 mm/s at output 255 (`DELIVERY_FULL_SPEED_MM_S`, to be calibrated on the robot) |
+| A delivery | One drive from rest to rest (rest confirmed after 300 ms). Under 10 cm = a tap, ignored silently |
+| In the window | 60 cm ± 20 cm: delivered. Shorter / longer: told apart, kindly, counts for nothing, played again. No game over |
+| ★ | A delivery in the window |
+| ★★ | Not defined (open item); never awarded |
+| ★★★ | That delivery also ended with a gentle stop |
+| Gentle stop | Cruise = peak output in the last 1 s before rest; time from the last sample at 80 % of cruise to the first sample at rest gives the rate; gentle if it is at most 400 output units/s (150 → 0 takes about 300 ms or more). Judged on accepted output, as neither the gate nor the motor driver ramps. The IMU bump is not used |
+| Help | 20 s without progress: nudge; 40 s: example (never the answer); a drive or a verdict restarts the ladder |
+| Unlock | One star on 1.4 opens Adventure 2 (`Progression.h`) |
+
+Open for hardware: the real speed at each output (calibration), whether a delivery window of 40–80 cm suits the room, and whether the 400 output/s limit really keeps the cup on the robot.
+
+## Robot side (written; 1.1 and 1.2 verified on the robot by the firmware developer, 1.3 and 1.4 not yet)
 
 - `games/MissionHost`: shows ELXIE's reactions (face, LEDs, buzzer) for what the runner asks for; decides nothing about stars or motion.
 - `RobotController` (mode `GAME`): builds the observation each loop (wheel output from the motion gate, gyro yaw rate from `MotorController::yawRate`, touch), applies the runner's stop and drive permission, lets the remote drive only while the mission allows it (same gate, lease and collision stop as Free Ride), stops on head touch, cancels on leaving, and keeps resolving a result that was already submitted.
-- Games menu: "1.1 Zoom Zoom", "1.2 Go & Stop" and "1.3 Park in Garage" start the mission when profile and storage ports exist; otherwise it still says "Coming soon". Leave with a double press of B.
+- Games menu: "1.1 Zoom Zoom", "1.2 Go & Stop" and "1.3 Park in Garage" and "1.4 Special Delivery" start the mission when profile and storage ports exist; otherwise it still says "Coming soon". Leave with a double press of B.
 - `SimProfiles`: one simulated child, RAM only, for development. Built only with `-DELXIE_SIM_PROFILES=1` (development environment in `platformio.ini`); a production environment must not define it. Without it, `MissionHost` gets no ports and missions are unavailable. Replace it by the real `ProfilePort`/`ProgressPort` in `main.cpp` when they exist.
 
-Not yet: mission 1.4 and Adventure 2, the robot's own mission invitation (Games menu for now), the app-side mission messages, and any physical tuning of the thresholds.
+Not yet: Adventure 2, the robot's own mission invitation (Games menu for now), the app-side mission messages, and any physical tuning of the thresholds.
 
 ## Tests
 
