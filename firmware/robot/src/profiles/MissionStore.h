@@ -19,6 +19,9 @@ public:
     // Boot-time load. Call before either thread starts.
     bool begin();
     void service();
+#ifdef ELXIE_SYNC_FIXTURE
+    bool requestFixtureAdvance();
+#endif
     bool canProvision() const { return canProvision_; }
     // Trusted claim/factory adapter only. The worker verifies both metadata banks are absent.
     bool requestProvision(uint32_t robotId, uint32_t generation,
@@ -78,7 +81,11 @@ public:
 
 private:
     enum class Mailbox : uint8_t { Idle, Queued, Reconciling, Saved, Unapplied, ProgramDone, LinkDone };
-    enum class Job : uint8_t { Reserve, Result, Pet, Program, Link, Provision, Switch, CloudAck };
+    enum class Job : uint8_t { Reserve, Result, Pet, Program, Link, Provision, Switch, CloudAck
+#ifdef ELXIE_SYNC_FIXTURE
+        , FixtureAdvance
+#endif
+    };
 
     void collect();
     void serviceProgram();

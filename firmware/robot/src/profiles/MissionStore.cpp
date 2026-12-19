@@ -2,6 +2,10 @@
 
 #include <string.h>
 
+#ifdef ELXIE_SYNC_FIXTURE
+#include "../fixture/FixtureData.h"
+#endif
+
 #include "../games/missions/Progression.h"
 
 namespace profiles {
@@ -30,7 +34,11 @@ bool MissionStore::begin() {
                         state_.pendingLink.transactionId != 0;
     for (const auto& child : state_.children)
         protectsPrograms_ = protectsPrograms_ || child.id != 0;
+#ifdef ELXIE_SYNC_FIXTURE
+    ready_ = ready_ && fixture::matches(state_);
+#else
     if (ready_ && state_.activeId) requestReservation();
+#endif
     return ready_;
 }
 
@@ -298,6 +306,21 @@ bool MissionStore::takeSelectionResult(Selection& result) {
     return true;
 }
 
+#ifdef ELXIE_SYNC_FIXTURE
+bool MissionStore::requestFixtureAdvance() {
+    collect();
+    if (!ready_ || !fixture::matches(state_) || state_.syncRevision != fixture::kSeedRevision ||
+        mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return false;
+    writeState_ = state_;
+    writeState_.children[0].progress.bestStars[0] = 2;
+    ++writeState_.children[0].progress.revision;
+    ++writeState_.syncRevision;
+    job_ = Job::FixtureAdvance;
+    mailbox_.store(Mailbox::Queued, std::memory_order_release);
+    return true;
+}
+#endif
+
 void MissionStore::requestReservation() {
     if (state_.reservedThrough == UINT32_MAX) return;
     const uint32_t left = UINT32_MAX - state_.reservedThrough;
@@ -334,6 +357,10 @@ void MissionStore::service() {
     bool applied;
     if (job_ == Job::Reserve) {
         applied = recovered.reservedThrough == writeState_.reservedThrough;
+#ifdef ELXIE_SYNC_FIXTURE
+    } else if (job_ == Job::FixtureAdvance) {
+        applied = fixture::matches(recovered) && recovered.syncRevision == writeState_.syncRevision;
+#endif
     } else if (job_ == Job::CloudAck) {
         applied = recovered.cloudAckRevision == writeState_.cloudAckRevision;
     } else if (job_ == Job::Pet || job_ == Job::Switch) {

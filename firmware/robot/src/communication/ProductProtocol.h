@@ -9,6 +9,10 @@
 // No Arduino or BLE here, so it is tested on the host with the contract fixtures.
 // Not connected to the robot yet: P2.4 supplies the real Api and replaces the legacy handlers.
 
+#ifdef ELXIE_SYNC_FIXTURE
+namespace fixture { class FixtureSync; }
+#endif
+
 namespace product
 {
 
@@ -84,6 +88,9 @@ public:
     static constexpr uint32_t SENSORS_PERIOD_MS = 200;
 
     void begin(Api *api, Sink *sink);
+#ifdef ELXIE_SYNC_FIXTURE
+    void attachFixture(fixture::FixtureSync* sync) { fixture_ = sync; }
+#endif
     void onDisconnect(); // forget the handshake and the subscriptions
     void onFrame(const char *text, uint32_t now);
     void tick(uint32_t now); // telemetry; call every loop pass
@@ -96,6 +103,9 @@ public:
     bool handshakeDone() const { return helloDone_; }
 
 private:
+#ifdef ELXIE_SYNC_FIXTURE
+    fixture::FixtureSync* fixture_ = nullptr;
+#endif
     Api *api_ = nullptr;
     Sink *sink_ = nullptr;
     bool helloDone_ = false;

@@ -1,4 +1,8 @@
 #include "ProductProtocol.h"
+#ifdef ELXIE_SYNC_FIXTURE
+#include "../fixture/FixtureSync.h"
+#include "FrameQueue.h"
+#endif
 
 #include <ArduinoJson.h>
 #include <stdlib.h>
@@ -192,6 +196,9 @@ void Protocol::begin(Api *api, Sink *sink)
 
 void Protocol::onDisconnect()
 {
+#ifdef ELXIE_SYNC_FIXTURE
+    if (fixture_) fixture_->close();
+#endif
     helloDone_ = false;
     subStatus_ = subSensors_ = false;
     statusStarted_ = sensorsStarted_ = sensorsWasOn_ = false;
@@ -261,6 +268,37 @@ void Protocol::onFrame(const char *text, uint32_t now)
     else if (!strcmp(name, "telemetry.subscribe")) op = SUB;
     else if (!strcmp(name, "telemetry.unsubscribe")) op = UNSUB;
 
+#ifdef ELXIE_SYNC_FIXTURE
+    const bool fixtureAck = !strcmp(name, "sync.fixture.ackLocal");
+    const bool fixtureRead = !strcmp(name, "sync.fixture.begin") || !strcmp(name, "sync.fixture.page");
+    if (fixture_ && (fixtureAck || fixtureRead))
+    {
+        if (!id || (fixtureAck ? !isCmd : !isQuery) || !doc["data"].is<JsonObjectConst>())
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        if (!helloDone_)
+        {
+            fail("INVALID_STATE");
+            return;
+        }
+        JsonDocument out;
+        auto response = out["data"].to<JsonObject>();
+        const auto* error = fixture_->handle(name, doc["data"].as<JsonObjectConst>(), response, now);
+        if (error) fail(error);
+        else
+        {
+            out["v"] = 1;
+            out["type"] = "res";
+            out["id"] = id;
+            out["ok"] = true;
+            if (measureJson(out) + 1 <= TxFrameQueue::MAX_FRAME) sink_->sendControl(dump(out));
+            else fail("INVALID_STATE");
+        }
+        return;
+    }
+#endif
     if (op == NONE)
     {
         if (!isStream)
@@ -290,6 +328,13 @@ void Protocol::onFrame(const char *text, uint32_t now)
         return;
     }
 
+#ifdef ELXIE_SYNC_FIXTURE
+    if (op != HELLO && op != GET_STATE && op != STOP)
+    {
+        if (!isStream) fail("CONTROL_DENIED");
+        return;
+    }
+#endif
     switch (op)
     {
     case HELLO:
@@ -316,12 +361,20 @@ void Protocol::onFrame(const char *text, uint32_t now)
         p["minor"] = VERSION_MINOR;
         d["firmware"] = api_->firmwareVersion();
         JsonArray caps = d["capabilities"].to<JsonArray>();
+#ifdef ELXIE_SYNC_FIXTURE
+        if (fixture_)
+        {
+            fixture_->hello();
+            caps.add(fixture::kCapability);
+        }
+#else
         caps.add("activity.freeRide");
         caps.add("control.app");
         caps.add("telemetry.status");
         caps.add("telemetry.sensors");
         caps.add("feedback.honk");
         caps.add("feedback.led");
+#endif
         reply(true, out);
         return;
     }

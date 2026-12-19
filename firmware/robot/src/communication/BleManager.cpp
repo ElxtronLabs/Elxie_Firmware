@@ -30,12 +30,20 @@ void BleManager::begin(const char *deviceName)
     pService->start();
 
     // Elxie Blocks VM service on the same connection (src/blocks/ble_transport.cpp)
+#ifndef ELXIE_SYNC_FIXTURE
     blocks::attachBle(pServer);
+#endif
 
     BLEAdvertising *pAdvertising = BLEDevice::getAdvertising();
     pAdvertising->addServiceUUID(NUS_SERVICE_UUID);
     pAdvertising->setScanResponse(true);
+#ifndef ELXIE_SYNC_FIXTURE
     blocks::configureAdvertising(pAdvertising, deviceName);
+#else
+    BLEAdvertisementData scanResponse;
+    scanResponse.setName(deviceName);
+    pAdvertising->setScanResponseData(scanResponse);
+#endif
     pAdvertising->setMinPreferred(0x06);
     pAdvertising->setMinPreferred(0x12);
     BLEDevice::startAdvertising();
@@ -63,14 +71,18 @@ void BleManager::onDisconnect(BLEServer *server)
     portEXIT_CRITICAL(&rxMux);
     txResetRequested = true;
     Serial.println("BLE Client disconnected.");
+#ifndef ELXIE_SYNC_FIXTURE
     blocks::onBleDisconnect();
+#endif
     BLEDevice::startAdvertising();
 }
 
 void BleManager::onMtuChanged(BLEServer *server, esp_ble_gatts_cb_param_t *param)
 {
     mtu = param->mtu.mtu;
+#ifndef ELXIE_SYNC_FIXTURE
     blocks::onBleMtu(param->mtu.mtu);
+#endif
 }
 
 // A notification carries at most MTU-3 bytes. Until the MTU is reported the old fixed size is
@@ -79,7 +91,11 @@ uint8_t BleManager::txChunkBytes() const
 {
     const uint16_t m = mtu;
     if (m == 0)
+#ifdef ELXIE_SYNC_FIXTURE
+        return 20;
+#else
         return TX_CHUNK_MAX;
+#endif
     const int usable = (int)m - 3;
     if (usable < 20)
         return 20;

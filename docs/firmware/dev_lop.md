@@ -132,3 +132,11 @@
 ## Implementation and test reports
 
 - Added PROFILE_SYSTEM_REPORT.md and PROFILE_SYSTEM_TEST_REPORT.md. Updated the documentation index and reran the firmware host checks used in the report. Physical and app/backend acceptance remain pending.
+
+## A8 — Cardless Bluetooth fixture for app integration
+
+- Added the explicit `esp32s3_sync_fixture` build. It uses a separate FFat directory, seeds fictional profiles only on an empty fixture store and retains updates across reboot. The fixture does not initialize actuators or advertise the Blocks BLE service.
+- Added the fixture-only capability and begin, page and local acknowledgement operations over the existing product envelope. The adapter reuses pinned offline sync, invalidates transfers on disconnect or revocation, and expires idle transfers. Acknowledgements leave the cloud watermark and journal alone.
+- Added USB commands to update only Maya's score, inspect the committed revision and revoke a transfer. The fixture update is a bench operation rather than a Zoom Zoom scoring change.
+- Added the [versioned fixture contract](../../contracts/product/SYNC_FIXTURE.md), example frames and host tests covering actual protocol responses, retries, expiry, a pinned view during a flash update, and restored data after reopening the banks. The physical registration contract remains a proposal until parent authorization, backend confirmation and card mapping are agreed.
+- Normal and fixture ESP32-S3 builds passed. The normal linked image contains none of the fixture capability, USB mutation command or fixture storage path. Fixture, storage and existing product protocol host tests passed. Physical BLE and power-cycle testing remain pending.

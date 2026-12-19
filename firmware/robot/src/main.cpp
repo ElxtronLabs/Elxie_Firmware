@@ -1,3 +1,4 @@
+#ifndef ELXIE_SYNC_FIXTURE
 #include <Arduino.h>
 // Load generated VM enums before the OLED library defines its color macros.
 #include "blocks/app.h"
@@ -361,3 +362,5 @@ void loop()
     robotApi.loop(pairingMode);
     productProtocol.tick(millis());
 }
+
+#endif  // ELXIE_SYNC_FIXTURE
