@@ -3,6 +3,6 @@
 # Run from anywhere: firmware/robot/test_host/missions/run.sh
 set -euo pipefail
 H="$(cd "$(dirname "$0")" && pwd)"; S="$H/../../src/games/missions"; B="$H/build"; mkdir -p "$B"; cd "$B"
-g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$S" "$H/test_missions.cpp" \
-    "$S/MissionRunner.cpp" "$S/Mission11ZoomZoom.cpp" "$S/Mission12GoStop.cpp" "$S/Mission13Park.cpp" "$S/Mission14Delivery.cpp" -o test_missions
+g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$S" "$H/test_engine.cpp" "$H/test_adventure1.cpp" \
+    "$S/MissionRunner.cpp" "$S/adventure1/Adventure1.cpp" "$S/adventure1/Mission11ZoomZoom.cpp" "$S/adventure1/Mission12GoStop.cpp" "$S/adventure1/Mission13Park.cpp" "$S/adventure1/Mission14Delivery.cpp" -o test_missions
 ./test_missions

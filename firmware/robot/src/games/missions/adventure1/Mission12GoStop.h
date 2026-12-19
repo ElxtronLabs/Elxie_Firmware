@@ -1,8 +1,8 @@
 #ifndef MISSION_12_GO_STOP_H
 #define MISSION_12_GO_STOP_H
 
-#include "Mission.h"
-#include "MotionClassifier.h"
+#include "../Mission.h"
+#include "../MotionClassifier.h"
 
 namespace mission
 {

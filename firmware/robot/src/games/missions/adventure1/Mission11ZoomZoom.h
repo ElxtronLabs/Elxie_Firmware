@@ -1,8 +1,8 @@
 #ifndef MISSION_11_ZOOM_ZOOM_H
 #define MISSION_11_ZOOM_ZOOM_H
 
-#include "Mission.h"
-#include "MotionClassifier.h"
+#include "../Mission.h"
+#include "../MotionClassifier.h"
 
 namespace mission
 {

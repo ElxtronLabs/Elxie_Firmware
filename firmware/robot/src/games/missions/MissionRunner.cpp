@@ -7,23 +7,30 @@ namespace mission
 {
 void MissionRunner::begin(ProfilePort *profile, ProgressPort *progress)
 {
+    release();
     profile_ = profile;
     progress_ = progress;
     phase_ = Phase::IDLE;
-    mission_ = nullptr;
     detached_ = false;
+}
+
+void MissionRunner::release()
+{
+    if (live_)
+        live_->~Mission();
+    live_ = nullptr;
+    mission_ = nullptr;
 }
 
 Mission *MissionRunner::find(MissionId id)
 {
-    switch (id)
+    release();
+    switch (progression::adventureOf(id))
     {
-    case MissionId::M1_1: return &m11_;
-    case MissionId::M1_2: return &m12_;
-    case MissionId::M1_3: return &m13_;
-    case MissionId::M1_4: return &m14_;
-    default: return nullptr; // more missions are added here
+    case 1: live_ = adventure1::create(id, &storage_); break;
+    default: break; // more adventures are added here
     }
+    return live_;
 }
 
 StepResult MissionRunner::result(bool stop) const
