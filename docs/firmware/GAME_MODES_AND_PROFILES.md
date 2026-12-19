@@ -69,7 +69,7 @@ Example acceptance trace for 1.1 (illustrative order). Start A, observe forward,
 | Scope | Durable contents |
 |---|---|
 | Device | Robot ID, ownership generation, schema, transaction sequence, sync revision, two optional bindings, active profile ID or none, attempt allocator and pending administrative operations |
-| Binding | Stable profile ID, association ID, local card pattern, status and link transaction ID. Slot A/B is only a location. |
+| Binding | Stable profile ID, app-registered display name, association ID, local card pattern, status and link transaction ID. Slot A/B is only a location. |
 | Per child | Mission records for all 22 missions, best stars 0–3, approved method/bonus evidence, checkrides, unlocks, rewards, discoveries, pet score 0–100, pet checkpoint, program index and recent activity summaries |
 | Per program | Profile ID, program ID, version, source, executable, size, checksum and VM compatibility metadata |
 | Sync | Bounded ordered changes, deletion tombstones and snapshot boundary. Preserve earned Journal items in child state beyond change-log eviction. |
@@ -117,7 +117,7 @@ Reserve disjoint profile, challenge, instruction and control patterns through a 
 | Situation | Proposed robot behavior |
 |---|---|
 | No linked child | Enter setup. Allow authorized provisioning and diagnostics. Keep scored play disabled. |
-| Parent adds a child | Verify claim and parent session, reserve an empty slot and stable profile ID, prompt for a physical profile card, reject duplicate bindings and a third child. Persist a pending transaction. Confirm the association with the backend and commit locally before enabling play. Retry the same transaction after interruption. Require a card for the first child too. |
+| Parent adds a child | Verify claim and parent session, reserve an empty slot and stable profile ID, prompt for a physical profile card, reject duplicate bindings and a third child. Persist a pending transaction. Confirm the association with the backend, commit the binding and name locally, then greet the registered child before showing the menu. Retry the same transaction after interruption. Require a card for the first child too. |
 | Normal boot | Restore the last valid linked child offline. If none is selected, request a linked card. Process any newly inserted valid profile card before allowing play. |
 | Same card, unreadable card or unknown pattern | Same child is a no-op. Prompt retry on invalid input and leave bindings unchanged. For an unlinked profile card, stop and prompt for setup or a linked card before continuing. |
 | App selection differs | Show the active child and request the matching physical card. Reject mismatched writes and starts. |
@@ -127,8 +127,18 @@ Reserve disjoint profile, challenge, instruction and control patterns through a 
 
 1. Stop through the safety gate, revoke leases and invalidate queued inputs, uploads and callbacks. Cancel unfinished activity. Resolve any already submitted outcome against A only.
 2. Verify B's binding and load its state into a bounded staging buffer. Include A's dirty checkpoint and the new active ID in one transaction. Serialize other switch requests until resolved.
-3. On verified commit, clear A's temporary state, expose B, announce the change and return to idle. Require a new control session and fresh eligible input. Never resume the old run.
+3. On verified commit, clear A's temporary state, expose B, greet B on the OLED and then return to idle. Require a new control session and fresh eligible input. Never resume the old run.
 4. On a definite pre-commit failure, retain A stopped and show the error. On an uncertain commit, reload the durable selection before exposing either child. Test reboot at every boundary.
+
+### Personalized OLED greeting
+
+The first normal screen after successful registration or a card-driven profile change must greet the child by the name entered in the mobile app. For example, show **Hello,** above **Maya** before the eyes or menu appear. Safety alerts always take priority.
+
+1. The authorized app supplies the display name with the stable profile ID. Agree a bounded UTF-8 field, supported glyphs and validation with the app team before versioning the contract. Keep the name in the profile metadata budget. Use the ID for attribution even when names match.
+2. After the link commits, greet the newly registered child even when adding the second slot. Use the registration's profile ID to look up the name. If the same insertion also activates that child, show one greeting. A pending link or replayed acknowledgement must never trigger another greeting.
+3. After a successful card switch, read the new child's committed name locally, including with the phone offline. Discard stale greetings on another switch or unlink. A failed switch must never display the requested child's name. Proposed behavior preserves the same-card no-op and skips a greeting on passive boot restore.
+4. Give the existing [LocalMenu](../../firmware/robot/src/core/LocalMenu.cpp) and [face engine](../../firmware/robot/src/blocks/face.h) a timed greeting state. Prevent the menu from overwriting it on the next tick. Use a configurable nonblocking duration, then resume the appropriate screen. Test long names with pixel-aware wrapping or scrolling and verify supported scripts on the OLED. If a name cannot render, prompt for a compatible display name in the app before completing registration.
+5. Persist authorized name edits by profile ID so the next offline switch uses the updated name. Clear cached greetings on removal and keep names out of diagnostic logs.
 
 ## Delivery order and acceptance criteria
 

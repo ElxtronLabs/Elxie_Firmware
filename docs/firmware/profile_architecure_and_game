@@ -5,3 +5,8 @@
 - Added GAME_MODES_AND_PROFILES.md with the independent development decision, two-child architecture, flash budget, recovery design, delivery sequence and verification gates.
 - Linked the plan from docs/README.md.
 - Completed the recovery and switch procedures, offline reconciliation, ten-mission test backlog and phased acceptance checklist.
+- Added PARALLEL_DEVELOPMENT.md with separate numbered steps for the profile and game developers, shared interfaces, three integration checkpoints and acceptance tests.
+- Linked the two-developer guide from docs/README.md.
+- Clarified who connects and runs the durable host tests at the first checkpoint.
+- Updated GAME_MODES_AND_PROFILES.md with app-provided display names and greeting behavior on registration and offline card switches.
+- Updated PARALLEL_DEVELOPMENT.md with greeting ownership, event timing and two-child OLED acceptance tests.
