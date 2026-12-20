@@ -108,6 +108,8 @@ Two files share FAT metadata and wear-level storage. This design cannot guarante
 
 Keep a monotonic change revision within each reset generation. Include stable record and attempt IDs in committed changes. Permit retries only for a known pending attempt or return its existing result. Reject expired attempts even after journal rollover. An authorized app pulls changes after its cursor or requests a consistent snapshot if history expired. Pin the snapshot revision across pages or restart on change. Store the app's pending upload durably before advancing its local cursor. Deduplicate backend updates by generation, identity and revision. Keep cloud acknowledgement distinct from local receipt.
 
+The [Companion BLE contract](../../contracts/product/COMPANION.md) defines the connect-time pull for all authorized linked children. The robot starts vital status telemetry after the app finishes the complete local transfer.
+
 An expired cursor requires full replacement of the authorized local view, including removal of absent records. Retain unresolved deletion records separately until reconciled. Never let an old upload recreate a deleted child. A bounded log can reconstruct current progress but cannot promise a complete history of every play. Agree history retention before committing to the quota.
 
 ## Card registration and safe switching
@@ -120,7 +122,7 @@ Reserve disjoint profile, challenge, instruction and control patterns through a 
 | Parent adds a child | Verify claim and parent session, reserve an empty slot and stable profile ID, prompt for a physical profile card, reject duplicate bindings and a third child. Persist a pending transaction. Confirm the association with the backend, commit the binding and name locally, then greet the registered child before showing the menu. Retry the same transaction after interruption. Require a card for the first child too. |
 | Normal boot | Restore the last valid linked child offline. If none is selected, request a linked card. Process any newly inserted valid profile card before allowing play. |
 | Same card, unreadable card or unknown pattern | Same child is a no-op. Prompt retry on invalid input and leave bindings unchanged. For an unlinked profile card, stop and prompt for setup or a linked card before continuing. |
-| App selection differs | Show the active child and request the matching physical card. Reject mismatched writes and starts. |
+| App selection differs | The connected app follows the robot's committed active child. Reject mismatched writes and starts. |
 | Replacement, removal or transfer | Require parent authorization, stop play, invalidate sessions and persist the pending operation. Replacement preserves the child's ID. Removal unbinds the card and records deletion. Reuse a slot only with a fresh identity. Transfer or reset establishes a new generation and rejects stale sync. Reconcile interrupted operations before access. |
 
 **Switch A to B** even during a mission or VM run as follows.

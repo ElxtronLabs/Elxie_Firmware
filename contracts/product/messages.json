@@ -1,7 +1,7 @@
 {
   "contract": "elxie-product",
-  "version": "0.2.0",
-  "scope": "Free Ride: handshake, state, activity entry, control ownership and drive, honk, LED, telemetry",
+  "version": "0.3.0",
+  "scope": "Companion product BLE: device state, card linking, progress sync, Free Ride and telemetry",
   "limits": {
     "maxAppToRobotFrameBytes": 512
   },
@@ -24,7 +24,10 @@
       "telemetry.status",
       "telemetry.sensors",
       "feedback.honk",
-      "feedback.led"
+      "feedback.led",
+      "profile.active",
+      "profile.link",
+      "sync.progress"
     ],
     "telemetryGroup": [
       "status",
@@ -53,7 +56,20 @@
       "CONTROL_DENIED",
       "SESSION_EXPIRED",
       "SAFETY_RESTRICTED",
-      "RESOURCE_LIMIT"
+      "RESOURCE_LIMIT",
+      "UNAUTHORIZED",
+      "INVALID_PROFILE",
+      "CARD_NOT_PRESENT",
+      "CARD_IN_USE",
+      "CARD_CHANGED",
+      "PROFILE_LIMIT",
+      "LINK_EXPIRED",
+      "STORAGE_FAILURE",
+      "TRANSFER_EXPIRED"
+    ],
+    "syncMode": [
+      "delta",
+      "snapshot"
     ]
   },
   "messages": [
@@ -151,10 +167,45 @@
           "min": 0,
           "max": 100,
           "nullable": true
+        },
+        "companion": {
+          "type": "object",
+          "fields": {
+            "robotId": {
+              "type": "string",
+              "minLen": 1,
+              "maxLen": 64
+            },
+            "name": {
+              "type": "string",
+              "minLen": 1,
+              "maxLen": 48
+            },
+            "generation": {
+              "type": "string",
+              "minLen": 1,
+              "maxLen": 20,
+              "format": "uint64"
+            },
+            "selectionRevision": {
+              "type": "string",
+              "minLen": 1,
+              "maxLen": 20,
+              "format": "uint64"
+            },
+            "activeProfileId": {
+              "type": "string",
+              "minLen": 1,
+              "maxLen": 36,
+              "nullable": true
+            }
+          },
+          "optional": true
         }
       },
       "errors": [
-        "INVALID_STATE"
+        "INVALID_STATE",
+        "UNAUTHORIZED"
       ]
     },
     {
@@ -514,6 +565,347 @@
         },
         "motionValid": {
           "type": "bool"
+        }
+      }
+    },
+    {
+      "name": "profile.beginLink",
+      "type": "cmd",
+      "from": "app",
+      "data": {},
+      "res": {
+        "linkId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "cardId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 64
+        }
+      },
+      "errors": [
+        "INVALID_STATE",
+        "UNAUTHORIZED",
+        "BUSY",
+        "CARD_NOT_PRESENT",
+        "CARD_IN_USE",
+        "PROFILE_LIMIT"
+      ]
+    },
+    {
+      "name": "profile.link",
+      "type": "cmd",
+      "from": "app",
+      "data": {
+        "linkId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "profileId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "name": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 14
+        }
+      },
+      "res": {
+        "profileId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "cardId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 64
+        }
+      },
+      "errors": [
+        "INVALID_STATE",
+        "UNAUTHORIZED",
+        "BUSY",
+        "INVALID_PROFILE",
+        "CARD_CHANGED",
+        "CARD_IN_USE",
+        "LINK_EXPIRED",
+        "PROFILE_LIMIT",
+        "STORAGE_FAILURE"
+      ]
+    },
+    {
+      "name": "sync.begin",
+      "type": "query",
+      "from": "app",
+      "data": {
+        "generation": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 20,
+          "nullable": true,
+          "format": "uint64"
+        },
+        "cursors": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": {
+              "profileId": {
+                "type": "string",
+                "minLen": 1,
+                "maxLen": 36
+              },
+              "revision": {
+                "type": "string",
+                "minLen": 1,
+                "maxLen": 20,
+                "format": "uint64"
+              }
+            }
+          },
+          "maxItems": 2
+        }
+      },
+      "res": {
+        "syncId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "generation": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 20,
+          "format": "uint64"
+        },
+        "throughRevision": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 20,
+          "format": "uint64"
+        },
+        "profiles": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "fields": {
+              "profileId": {
+                "type": "string",
+                "minLen": 1,
+                "maxLen": 36
+              },
+              "mode": {
+                "type": "enum",
+                "enum": "syncMode"
+              },
+              "recordCount": {
+                "type": "int",
+                "min": 0,
+                "max": 65535
+              },
+              "unlockedAdventures": {
+                "type": "array",
+                "items": {
+                  "type": "int",
+                  "min": 1,
+                  "max": 4
+                },
+                "maxItems": 4
+              }
+            }
+          },
+          "maxItems": 2
+        }
+      },
+      "errors": [
+        "INVALID_STATE",
+        "UNAUTHORIZED",
+        "INVALID_PROFILE",
+        "BUSY",
+        "STORAGE_FAILURE"
+      ]
+    },
+    {
+      "name": "sync.page",
+      "type": "query",
+      "from": "app",
+      "data": {
+        "syncId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "profileId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "index": {
+          "type": "int",
+          "min": 0,
+          "max": 65534
+        }
+      },
+      "res": {
+        "syncId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "profileId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "index": {
+          "type": "int",
+          "min": 0,
+          "max": 65534
+        },
+        "record": {
+          "type": "object",
+          "fields": {
+            "missionId": {
+              "type": "string",
+              "minLen": 1,
+              "maxLen": 16
+            },
+            "revision": {
+              "type": "string",
+              "minLen": 1,
+              "maxLen": 20,
+              "format": "uint64"
+            },
+            "bestStars": {
+              "type": "int",
+              "min": 0,
+              "max": 3
+            },
+            "objectives": {
+              "type": "object",
+              "fields": {
+                "completion": {
+                  "type": "bool"
+                },
+                "anotherApproach": {
+                  "type": "bool"
+                },
+                "bonus": {
+                  "type": "bool"
+                }
+              }
+            }
+          }
+        }
+      },
+      "errors": [
+        "INVALID_STATE",
+        "UNAUTHORIZED",
+        "INVALID_PROFILE",
+        "TRANSFER_EXPIRED"
+      ]
+    },
+    {
+      "name": "sync.finish",
+      "type": "cmd",
+      "from": "app",
+      "data": {
+        "syncId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        }
+      },
+      "res": {
+        "statusStreaming": {
+          "type": "bool",
+          "const": true
+        }
+      },
+      "errors": [
+        "INVALID_STATE",
+        "UNAUTHORIZED",
+        "INVALID_PROFILE",
+        "TRANSFER_EXPIRED"
+      ]
+    },
+    {
+      "name": "sync.ackCloud",
+      "type": "cmd",
+      "from": "app",
+      "data": {
+        "generation": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 20,
+          "format": "uint64"
+        },
+        "profileId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "throughRevision": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 20,
+          "format": "uint64"
+        }
+      },
+      "res": {
+        "generation": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 20,
+          "format": "uint64"
+        },
+        "profileId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        },
+        "throughRevision": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 20,
+          "format": "uint64"
+        }
+      },
+      "errors": [
+        "INVALID_STATE",
+        "UNAUTHORIZED",
+        "INVALID_PROFILE",
+        "STORAGE_FAILURE"
+      ]
+    },
+    {
+      "name": "profile.changed",
+      "type": "event",
+      "from": "robot",
+      "data": {
+        "generation": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 20,
+          "format": "uint64"
+        },
+        "selectionRevision": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 20,
+          "format": "uint64"
+        },
+        "activeProfileId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36,
+          "nullable": true
         }
       }
     }

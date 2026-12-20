@@ -415,13 +415,16 @@ static void fixtures(const std::string &dir)
         return s;
     };
 
+    // This engine implements P2. The registry checker validates forward fixtures
+    // until the P3 handlers and authorization are wired into a runtime suite.
+    auto futureFixture = [](JsonObject fixture) { return fixture["since"].is<const char *>(); };
     int accepted = 0, rejected = 0;
     {
         // every valid frame the app can send is understood: no INVALID_MESSAGE / UNKNOWN_COMMAND
         Rig t;
         for (JsonObject it : valid.as<JsonArray>())
         {
-            if (it["to"].is<const char *>() || !fromApp(it["frame"]["name"] | ""))
+            if (futureFixture(it) || it["to"].is<const char *>() || !fromApp(it["frame"]["name"] | ""))
                 continue;
             const size_t before = t.rec.control.size();
             t.p.onFrame(frameText(it).c_str(), t.now);
@@ -442,7 +445,7 @@ static void fixtures(const std::string &dir)
         // every invalid frame is refused or dropped, and nothing reaches the robot
         for (JsonObject it : invalid.as<JsonArray>())
         {
-            if (it["to"].is<const char *>())
+            if (futureFixture(it) || it["to"].is<const char *>())
                 continue; // a response fixture, checked by the contract checker
             Rig t;
             t.p.onFrame(frameText(it).c_str(), t.now);

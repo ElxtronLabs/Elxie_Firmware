@@ -14,6 +14,7 @@ const TYPES = ["cmd", "query", "res", "event", "stream"];
 
 function checkField(spec, v, path, errs) {
   if (v === null) { if (!spec.nullable) errs.push(`${path}: null not allowed`); return; }
+  if (spec.const !== undefined && v !== spec.const) errs.push(`${path}: must equal ${spec.const}`);
   switch (spec.type) {
     case "int":
       if (!Number.isInteger(v)) return errs.push(`${path}: not an integer`);
@@ -25,6 +26,9 @@ function checkField(spec, v, path, errs) {
       if (typeof v !== "string") return errs.push(`${path}: not a string`);
       if (spec.minLen !== undefined && v.length < spec.minLen) errs.push(`${path}: too short`);
       if (spec.maxLen !== undefined && v.length > spec.maxLen) errs.push(`${path}: too long`);
+      if (spec.format === "uint64" && (!/^(0|[1-9][0-9]{0,19})$/.test(v) || BigInt(v) > 18446744073709551615n)) {
+        errs.push(`${path}: not a canonical uint64 string`);
+      }
       break;
     case "enum":
       if (!reg.enums[spec.enum].includes(v)) errs.push(`${path}: '${v}' not in ${spec.enum}`);
@@ -32,6 +36,7 @@ function checkField(spec, v, path, errs) {
     case "array":
       if (!Array.isArray(v)) return errs.push(`${path}: not an array`);
       if (spec.minItems !== undefined && v.length < spec.minItems) errs.push(`${path}: too few items`);
+      if (spec.maxItems !== undefined && v.length > spec.maxItems) errs.push(`${path}: too many items`);
       v.forEach((x, i) => checkField(spec.items, x, `${path}[${i}]`, errs));
       break;
     case "object":
@@ -43,6 +48,10 @@ function checkField(spec, v, path, errs) {
 }
 // Unknown fields in received data are ignored (minor-version additions are compatible).
 function checkFields(fields, obj, path, errs) {
+  if (obj === null || typeof obj !== "object" || Array.isArray(obj)) {
+    errs.push(`${path}: not an object`);
+    return;
+  }
   for (const [k, spec] of Object.entries(fields)) {
     if (obj[k] === undefined) { if (!spec.optional) errs.push(`${path}.${k}: missing`); continue; }
     checkField(spec, obj[k], `${path}.${k}`, errs);
@@ -58,6 +67,7 @@ function validate(item) {
     try { f = JSON.parse(text); } catch { return ["malformed JSON"]; }
   }
   if (f === null || typeof f !== "object" || Array.isArray(f)) return ["not an object"];
+  if (Buffer.byteLength(JSON.stringify(f) + "\n") > reg.limits.maxAppToRobotFrameBytes) return ["frame too large"];
   if (f.v !== 1) errs.push("v must be 1");
   if (!TYPES.includes(f.type)) errs.push("unknown type");
   if (errs.length) return errs;
