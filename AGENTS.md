@@ -1,15 +1,26 @@
 # ELXIE firmware — agent instructions
 
-Read shared workspace `../AGENTS.md` and relevant `../docs/` planning documents explicitly if not loaded automatically. In standalone checkout use the synchronized approved copies in `docs/`; if missing, request them. Nested instructions supplement, not override, approved architecture.
+Read `../AGENTS.md` when working in the parent workspace; in a standalone checkout, follow the same rules using local paths.
 
-## Boundaries
-- `firmware/robot`: ESP32-S3 Arduino/PlatformIO; `firmware/remote`: ESP8266; `firmware/testbench`: hardware tests; `blocks`: canonical language/VM/tooling; `tools`: factory and synchronization utilities. Inspect actual paths before edits.
-- Separate transport, orchestration, domain, services and HAL. One authoritative driver per peripheral; all actuation including VM/legacy routes through safety gate. No blocking control loop, unbounded queue or callback-owned mutable gameplay state. Centralize pins, calibration, timing and limits.
-- Remote supplies input/status; robot authorizes. Stop, revoke and require fresh input on loss/takeover/profile switch; never resume interrupted motion automatically. Preserve old data on failed writes; persist mission results before success events. No format-on-failure.
-- Keep VM opcode IDs stable; use canonical generated artifacts and fixtures. Contract edits require F/U/G review and versioning before integration. Preserve testbench/factory tools.
+## Subsystem map (start here instead of broad scans)
 
-## Verification (from firmware root)
-Use installed PlatformIO (`~/.platformio/penv/bin/pio` if not on PATH). Run relevant checks; full baseline before integration:
+- Robot ESP32-S3 source: `firmware/robot/src/{communication,core,fixture,games,hardware,profiles,storage}/`
+- Blocks runtime (guarded): `firmware/robot/src/blocks/` and `blocks/`
+- Remote ESP8266: `firmware/remote/src/`
+- Contracts & tools: `contracts/product/messages.json`, `contracts/fixtures/`, `contracts/tools/`
+- Docs (load only when needed): `docs/product/{ARCHITECTURE.md,ELXIE_CORE.md,PROTOCOLS.md}`, `docs/hardware/PINOUT.md`, `docs/firmware/{DEBUGGING.md,MISSION_ENGINE.md}`
+- Legacy/quarantined: `firmware/robot/legacy/sketch_elxie_firmware_legacy.cpp` (do not refactor without explicit approval)
+
+## Boundaries & safety
+
+- Separate transport (`communication/`), orchestration/safety (`core/`), hardware (`hardware/`), games (`games/`), profiles (`profiles/`), and storage (`storage/`).
+- Keep `config/BoardConfig.h` pin mappings and safety timeouts intact. Never format-on-failure or auto-resume interrupted motion.
+- Keep VM opcode IDs and `spec/opcodes.json` / `packages/protocol/src/opcodes.gen.ts` aligned.
+
+## Verification (from `elxie-firmware/`)
+
+Run only the checks relevant to your diff (full suite before integration):
+
 ```sh
 pio run -d firmware/robot
 pio run -d firmware/remote
@@ -18,10 +29,9 @@ bash firmware/robot/test_host/motion/run.sh
 bash firmware/robot/test_host/transport/run.sh
 bash firmware/robot/test_host/control/run.sh
 bash firmware/robot/test_host/missions/run.sh
-bash firmware/robot/test_host/protocol/run.sh   # needs ArduinoJson: run `pio run -d firmware/robot` once first
+bash firmware/robot/test_host/protocol/run.sh
 node contracts/tools/check-fixtures.mjs
 (cd blocks && npm test)
-python3 blocks/tools/gen_opcodes.py --check
+python3 tests/tools/gen_opcodes.py --check
 node tools/sync-blocks-editor.mjs --check
 ```
-Blocks dependencies: `(cd blocks && npm ci --ignore-scripts --no-audit --no-fund)` when needed and authorized. Editor sync supports `--ui-dir` for alternate checkout; coordinate writes with UI owner. Verify current script options before modifying generated files. Keep host tests deterministic and sanitizer-compatible. Do not flash or operate motors without explicit authorization and safe supervised setup. Report actual hardware timing separately from host results.
