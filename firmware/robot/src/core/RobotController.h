@@ -57,10 +57,11 @@ public:
 private:
     void transitionToState(TopLevelState newState);
     void stopAllMotion();
+    void stopMission(const char* title, const char* detail);
     // Free Ride: ask for wheel speeds from a source, with the collision stop applied
     static void mixDrive(float x, float y, int16_t &left, int16_t &right); // joystick units +-255
     void rcRequest(InputSource source, int16_t left, int16_t right);
-    void rcObstacleUpdate(const SensorSnapshot &sensors);
+    void rcObstacleUpdate(const SensorSnapshot &sensors, uint8_t stopCm = 0, uint8_t clearCm = 0);
     void missionUpdate(const SensorSnapshot &sensors);
 
     MotorController *pMotors = nullptr;

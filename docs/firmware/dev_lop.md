@@ -147,3 +147,40 @@
 - Added an end-to-end host test that plays all four missions through the storage worker, checks that success feedback waits for a commit, and reopens the banks to verify that only the child who played receives the scores and Special Delivery unlock. The runner can calculate the next adventure's unlock from that result. Playable missions in this merge cover Adventure 1.
 - Passed the three ESP32-S3 builds, ESP8266 remote build, firmware host suites, contract fixtures, Blocks tests and generated opcode checks. The editor sync check still reports an existing `js/compiler.js` mismatch with the separate UI checkout.
 - Garage retains the standard 15 cm obstacle stop, which can prevent reaching its 7–14 cm scoring window. Check safe stopping distance before approving a closer threshold. Special Delivery's distance estimate also needs hardware calibration. The integrated firmware has not been flashed or driven.
+
+## Robot build and flash guide
+
+- Added the [robot build and flash guide](ROBOT_BUILD_GUIDE.md) with the three PlatformIO environments, compile and upload commands, USB port troubleshooting, and steps for checking what booted.
+- Linked the guide from the [documentation index](../README.md).
+
+## Simulated-child bench flash
+
+- Built and uploaded `esp32s3_sim_profiles` over `/dev/ttyUSB0` on a supervised robot with the wheels clear. The uploader verified the flash writes. After reset, the USB boot log confirmed `[MISSIONS] Simulated child, RAM-only progress`. Verification covered upload and boot only.
+- Diagnosed a mission returning to the Games menu. The live log showed Zoom Zoom start, then cancel as the robot reading fell from 49% to 26%. The remote reported 0%. Added the battery check and `battery?` command to the [build guide troubleshooting table](ROBOT_BUILD_GUIDE.md#troubleshooting). A repeat with charged hardware is pending.
+
+## Mission start and stop feedback
+
+- Blocked new Games-menu attempts when the robot reports a low battery and added an OLED and USB serial notice. For an interrupted mission, report a low battery, remote input loss, loss or change of control, head touch, or a forward obstacle. Keep the selected mission visible after the notice. Existing motion and battery stop rules still apply.
+- Compiled all three ESP32-S3 environments. Mission, motion and control host suites passed with leak detection disabled for the sandbox.
+- Flashed the updated `esp32s3_sim_profiles` build and confirmed its startup over USB. The robot reported 48% at boot and 42% at the end of the check. The remote reported 0% when visible. The post-upload capture contained no mission attempt, so on-robot notice and gameplay checks remain pending.
+- The bench operator subsequently completed Zoom Zoom on the updated build and saw the **Low battery** notice when selecting other missions. The exact voltage at those selections and completion of the other missions remain unverified.
+
+## Return to the normal robot build
+
+- Flashed `esp32s3_dev` over `/dev/ttyUSB0` on the supervised robot. The uploader verified the flash writes, and the USB log confirmed normal startup through BLE and paired-remote initialization. Profile contents and gameplay were not checked.
+
+## Switch back to simulated profiles
+
+- Reflashed `esp32s3_sim_profiles` over `/dev/ttyUSB0`. The uploader verified the flash writes, and the startup log confirmed `[MISSIONS] Simulated child, RAM-only progress`. The updated mission-stop notices are included.
+
+## Diagnose intermittent mission exits
+
+- Captured two exits on the reconnected robot. Zoom Zoom returned to the menu at a reported 62% with no logged safety stop. The operator reported no Back-button press. Go & Stop logged a low-battery stop with a subsequent robot reading of 7.58 V and 31%. These readings come from the robot’s current calibration.
+- Changed the mission log to distinguish completion and its star count, cancellation and save failure. The mission host previously logged cancellation when the controller cleaned up a completed attempt. A Back-button exit now also has an explicit OLED and USB notice.
+- Compiled all three ESP32-S3 environments, passed the mission engine host suite with leak detection disabled for the sandbox, and uploaded the updated simulator with flash verification. The USB serial adapter returned an I/O error after flash and did not reopen during the retry window. A post-upload mission trace is pending.
+
+## Restore the earlier mission stop rules
+
+- Restored the `integration/adventures` (d2edfc2) mission behavior for these conditions. A low robot battery now only gives the battery warning and no longer blocks a start or ends a mission. An expired remote lease or a head touch stops the wheels but leaves the mission open. During a mission, an obstacle blocks forward driving at the mission's own distance. Garage uses `PARK_STOP_CM` / `PARK_CLEAR_CM`. The obstacle no longer ends the attempt. Automatic obstacle back-off applies only to Free Ride.
+- Kept the newer rules: a change or loss of control owner, a profile switch, or the Back button ends the mission with a notice. Missions start only from the remote.
+- Compiled `esp32s3_dev` and `esp32s3_sim_profiles` and passed the control, mission, motion and transport host suites. Uploaded `esp32s3_sim_profiles` over `/dev/ttyUSB0`, and the uploader verified the writes. After the upload, the robot printed only card-reader output. No mission was played, and Garage's stopping distance remains to be measured in a supervised test.

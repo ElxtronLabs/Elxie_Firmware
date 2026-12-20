@@ -57,12 +57,8 @@ void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
         if (!rcBackoffUntil)
             rcWaitRelease = false;
         currentState.leftMotorSpeed = currentState.rightMotorSpeed = 0;
-        if (pMissions && pMissions->active())
-            transitionToState(TopLevelState::IDLE);
+        // A mission stays open: the wheels stop and the child must drive again.
     }
-
-    if (batteryLow && pMissions && pMissions->active())
-        transitionToState(TopLevelState::IDLE);
 
     // Head touch during Free Ride or a mission stops the robot (ARCHITECTURE: touch cancels movement).
     if (currentState.mode == TopLevelState::RC || currentState.mode == TopLevelState::GAME)
@@ -71,9 +67,7 @@ void RobotController::update(const SensorSnapshot &sensors, bool batteryLow)
         {
             Serial.println("[RC] head touch: stopping");
             stopMotion();
-            stopEvent = StopReason::STOP;
-            if (pMissions && pMissions->active())
-                transitionToState(TopLevelState::IDLE);
+            stopEvent = StopReason::STOP; // a mission stays open; only the motion stops
         }
         touchWas = sensors.touchActive;
     }
@@ -113,20 +107,18 @@ void RobotController::stopAllMotion()
     currentState.rightMotorSpeed = 0;
 }
 
+void RobotController::stopMission(const char* title, const char* detail)
+{
+    transitionToState(TopLevelState::IDLE);
+    Serial.printf("[MISSION] %s: %s\n", title, detail);
+    if (pLocalMenu)
+        pLocalMenu->showMissionNotice(title, detail);
+}
+
 // A mission watches the child drive: it gets what the gate let through and the gyro, and tells
 // us when to stop and when the remote may drive. Collision protection applies as in Free Ride.
 void RobotController::missionUpdate(const SensorSnapshot &sensors)
 {
-    if (pMissions->manualDriveAllowed())
-    {
-        rcObstacleUpdate(sensors);
-        if (rcBlocked && (rcReqLeft + rcReqRight) > 0)
-        {
-            // A protective stop cannot count as the child's stop action.
-            transitionToState(TopLevelState::IDLE);
-            return;
-        }
-    }
     mission::Observation obs;
     obs.leftOut = gate.leftOut();
     obs.rightOut = gate.rightOut();
@@ -139,8 +131,12 @@ void RobotController::missionUpdate(const SensorSnapshot &sensors)
     obs.bump = sensors.suddenMotion;
 
     const mission::StepResult r = pMissions->update(obs);
-    if (r.stopMotion || !r.manualDriveAllowed)
+    if (r.stopMotion)
+        stopMotion();
+    else if (!r.manualDriveAllowed)
         stopAllMotion();
+    if (r.manualDriveAllowed)
+        rcObstacleUpdate(sensors, r.obstacleStopCm, r.obstacleClearCm); // mission may set a closer stop
     if (pMissions->finished())
         transitionToState(TopLevelState::IDLE); // back to the Games menu
 }
@@ -215,7 +211,7 @@ void RobotController::onOwnershipChanged(InputSource previousOwner, InputSource 
     if (pBuzzer)
         pBuzzer->stop();
     if (pMissions && pMissions->active())
-        transitionToState(TopLevelState::IDLE);
+        stopMission("Mission stopped", newOwner == InputSource::NONE ? "Remote disconnected" : "Control changed");
     else if (pGameManager && currentState.mode == TopLevelState::GAME)
         pGameManager->abortGame();
 
@@ -392,7 +388,10 @@ void RobotController::handleCommand(const RobotCommand &cmd)
                 pGameManager->abortGame();
             }
             stopAllMotion();
-            transitionToState(TopLevelState::IDLE);
+            if (pMissions && pMissions->active())
+                stopMission("Mission ended", "Back button pressed");
+            else
+                transitionToState(TopLevelState::IDLE);
         }
         break;
 
@@ -491,8 +490,13 @@ void RobotController::rcRequest(InputSource source, int16_t left, int16_t right)
     currentState.rightMotorSpeed = gate.rightOut();
 }
 
-void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
+// stopCm / clearCm: 0 = the Free Ride values. A mission may ask for a closer stop (e.g. parking);
+// Only Free Ride backs off by itself; a mission just loses forward driving. The gate still removes forward driving: nothing bypasses it.
+void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors, uint8_t stopCm, uint8_t clearCm)
 {
+    const int stopAt = stopCm ? stopCm : RC_OBSTACLE_STOP_CM;
+    const int clearAt = stopCm ? (clearCm > stopCm ? clearCm : stopCm + 1) : RC_OBSTACLE_CLEAR_CM;
+    const bool backoff = currentState.mode == TopLevelState::RC && RC_OBSTACLE_BACKOFF_MS > 0;
     if (rcBackoffUntil && (long)(millis() - rcBackoffUntil) >= 0)
     { // back-off done: stop and wait for the stick to be let go (then forward is still blocked)
         rcBackoffUntil = 0;
@@ -502,8 +506,8 @@ void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
     }
 
     const int d = sensors.frontDistanceCm; // -1 = no echo = nothing in range (clear)
-    const bool close = d > 0 && d <= RC_OBSTACLE_STOP_CM;
-    const bool clear = d <= 0 || d > RC_OBSTACLE_CLEAR_CM;
+    const bool close = d > 0 && d <= stopAt;
+    const bool clear = d <= 0 || d > clearAt;
     rcCloseCount = close ? (uint8_t)min(rcCloseCount + 1, 255) : 0;
     rcClearCount = clear ? (uint8_t)min(rcClearCount + 1, 255) : 0;
 
@@ -525,9 +529,9 @@ void RobotController::rcObstacleUpdate(const SensorSnapshot &sensors)
     gate.setForwardBlocked(blocked); // removes / restores the forward part of the standing request
     if (blocked)
         rcNeedRelease = true;
-    Serial.printf("[RC] obstacle %s (%d cm)\n", blocked ? "ahead: forward stopped" : "cleared", d);
+    Serial.printf("[RC] obstacle %s (%d cm)\n", !blocked ? "cleared" : backoff ? "ahead: backing off, forward stopped" : "ahead: forward stopped", d);
     EspNowManager::getInstance().sendFeedback(blocked ? 1 : 0); // remote: short buzz on 1
-    if (blocked && currentState.mode == TopLevelState::RC && pMotors && RC_OBSTACLE_BACKOFF_MS > 0)
+    if (blocked && pMotors && backoff)
     { // new obstacle: back up a little by itself, once
         gate.drive(MotionSource::SAFETY, -RC_OBSTACLE_BACKOFF_SPEED, -RC_OBSTACLE_BACKOFF_SPEED, millis(), 0);
         currentState.leftMotorSpeed = currentState.rightMotorSpeed = -RC_OBSTACLE_BACKOFF_SPEED;
