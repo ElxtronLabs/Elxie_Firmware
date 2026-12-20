@@ -14,3 +14,5 @@ Canonical, versioned contract between the app and the robot (firmware repository
 [Cardless sync fixture 0.1.0](product/SYNC_FIXTURE.md) is an isolated development extension. Its [example frames](product/sync-fixture-0.1.0.frames.json) are separate from the production registry.
 
 The product registry and fixtures are canonical here. Clients pin a reviewed version. The P3 fixtures are marked `since: "0.3.0"`; the registry checker validates them while the P2 runtime suite exercises the existing implementation. Passing schema fixtures alone does not establish P3 firmware support. The binary Blocks service has its own contract.
+
+To create the app's local npm artifact, run `node contracts/tools/pack-ui-contract.mjs <output-directory>` from the firmware repository. It checks the registry and fixtures, reads the version from `VERSION`, and packages the canonical JSON and the separate development fixture. The UI pins the resulting tarball and its npm lockfile integrity. For each reviewed contract version, generate a new artifact from this directory and update the UI's pin. Do not replace an existing version's artifact with different contents.
