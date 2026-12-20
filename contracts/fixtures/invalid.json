@@ -417,5 +417,137 @@
         "sampleAgeMs": 950
       }
     }
+  },
+  {
+    "note": "link without name",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "il",
+      "name": "profile.link",
+      "data": {
+        "linkId": "link-a",
+        "profileId": "child-a"
+      }
+    }
+  },
+  {
+    "note": "noncanonical generation",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "query",
+      "id": "ib",
+      "name": "sync.begin",
+      "data": {
+        "generation": "02",
+        "cursors": []
+      }
+    }
+  },
+  {
+    "note": "third child outside roster limit",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "query",
+      "id": "ic",
+      "name": "sync.begin",
+      "data": {
+        "generation": "2",
+        "cursors": [
+          {
+            "profileId": "child-0",
+            "revision": "0"
+          },
+          {
+            "profileId": "child-1",
+            "revision": "0"
+          },
+          {
+            "profileId": "child-2",
+            "revision": "0"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "note": "revision outside uint64",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "ia",
+      "name": "sync.ackCloud",
+      "data": {
+        "generation": "2",
+        "profileId": "child-a",
+        "throughRevision": "18446744073709551616"
+      }
+    }
+  },
+  {
+    "note": "finish without transfer",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "if",
+      "name": "sync.finish",
+      "data": {}
+    }
+  },
+  {
+    "note": "finish without status flag",
+    "since": "0.3.0",
+    "to": "sync.finish",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "if",
+      "ok": true,
+      "data": {}
+    }
+  },
+  {
+    "note": "profile change without selection revision",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "profile.changed",
+      "data": {
+        "generation": "2",
+        "activeProfileId": "child-a"
+      }
+    }
+  },
+  {
+    "note": "numeric revision loses integer precision",
+    "since": "0.3.0",
+    "to": "sync.page",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "ip",
+      "ok": true,
+      "data": {
+        "syncId": "transfer-1",
+        "profileId": "child-a",
+        "index": 0,
+        "record": {
+          "missionId": "1.1",
+          "revision": 9,
+          "bestStars": 1,
+          "objectives": {
+            "completion": true,
+            "anotherApproach": false,
+            "bonus": false
+          }
+        }
+      }
+    }
   }
 ]

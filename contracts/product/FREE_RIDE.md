@@ -64,6 +64,8 @@ The remote has no stop override while the app owns control (its input is ignored
 
 ## 7. Telemetry
 
+For P3 connections advertising `sync.progress`, [the Companion contract](COMPANION.md#4-start-vital-telemetry-after-successful-sync) defines automatic status activation after sync. The fields and sensor subscription rules below still apply. P2 clients use explicit status subscriptions.
+
 Groups are subscribed with `telemetry.subscribe` and dropped on disconnect. The reply says which groups are `granted` now and which are `pending`.
 
 | Group | Content | Available | Target rate (not validated) |
@@ -86,9 +88,9 @@ Freshness and validity (0.2.0, additive): `telemetry.status` carries `remoteBatt
 3. An obstacle in front removes forward motion for any owner (existing behaviour).
 4. Loss of the remote while the remote owns, or of the app while it owns, stops motion.
 
-## 10. Connect-time sync (requirement, not yet specified)
+## 10. Connect-time sync
 
-After the initial robot and profile setup, every connection sequence is: hello → state snapshot → **sync** → ready (PROTOCOLS §3, §9). On each connect the robot's records that the app has not yet confirmed (missions and their progress) are made available to the app, which pulls and acknowledges them. The robot stays authoritative and marks a record synced only on the app's confirmation of cloud persistence, not on receipt, so unconfirmed records are offered again on the next connect. Sync traffic is bounded and must never delay `control.stop`, drive frames or the lease. Free Ride works whether or not the sync has finished. The `sync` messages are not part of 0.1: they are defined with profiles and persistent mission storage (P3), when the robot has records to sync.
+The [P3 Companion contract](COMPANION.md#3-pull-both-childrens-mission-progress) defines the connect-time pull for the full authorized roster, local finish and separate cloud acknowledgement. P2 has no sync handlers. Sync traffic must never delay `control.stop`, drive frames or the lease. Free Ride may work while sync is pending.
 
 ## 11. Implementation status
 
@@ -125,6 +127,6 @@ Known gaps:
 - Until the MTU is reported the transmit chunk stays at the old fixed 150 bytes; it shrinks once the MTU is known. Check on a real phone that the MTU callback fires.
 - No authentication or authorization yet (P3). `device.getState` and control are open to any BLE client.
 - Lease, session timeout, rates and the 512-byte limit are unmeasured targets. Stop latency and braking distance must be measured on hardware.
-- Connect-time sync is a requirement only (§10).
+- The P3 connect-time sync contract has no P2 runtime implementation (§10).
 
 Open questions: none.

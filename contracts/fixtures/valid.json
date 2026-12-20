@@ -557,5 +557,483 @@
         "sampleAgeMs": 950
       }
     }
+  },
+  {
+    "note": "P3 handshake",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "h3",
+      "name": "device.hello",
+      "data": {
+        "client": {
+          "name": "elxie-pwa",
+          "version": "0.3.0"
+        },
+        "protocol": {
+          "major": 1,
+          "minor": 1
+        }
+      }
+    }
+  },
+  {
+    "note": "P3 capabilities",
+    "since": "0.3.0",
+    "to": "device.hello",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "h3",
+      "ok": true,
+      "data": {
+        "protocol": {
+          "major": 1,
+          "minor": 1
+        },
+        "firmware": "3.1.0",
+        "capabilities": [
+          "activity.freeRide",
+          "control.app",
+          "telemetry.status",
+          "telemetry.sensors",
+          "feedback.honk",
+          "feedback.led",
+          "profile.active",
+          "profile.link",
+          "sync.progress"
+        ]
+      }
+    }
+  },
+  {
+    "note": "protected device state",
+    "since": "0.3.0",
+    "to": "device.getState",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "s3",
+      "ok": true,
+      "data": {
+        "activity": "idle",
+        "owner": "remote",
+        "remoteConnected": true,
+        "robotBatteryPct": 74,
+        "remoteBatteryPct": 86,
+        "companion": {
+          "robotId": "robot-demo",
+          "name": "ELXIE",
+          "generation": "2",
+          "selectionRevision": "7",
+          "activeProfileId": "child-b"
+        }
+      }
+    }
+  },
+  {
+    "note": "card commits active child A",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "profile.changed",
+      "data": {
+        "generation": "2",
+        "selectionRevision": "8",
+        "activeProfileId": "child-a"
+      }
+    }
+  },
+  {
+    "note": "active selection absent",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "profile.changed",
+      "data": {
+        "generation": "2",
+        "selectionRevision": "9",
+        "activeProfileId": null
+      }
+    }
+  },
+  {
+    "note": "UNAUTHORIZED",
+    "since": "0.3.0",
+    "to": "device.getState",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "s4",
+      "ok": false,
+      "error": {
+        "code": "UNAUTHORIZED",
+        "retryable": false
+      }
+    }
+  },
+  {
+    "note": "profile.beginLink",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "l1",
+      "name": "profile.beginLink",
+      "data": {}
+    }
+  },
+  {
+    "note": "profile.beginLink reply",
+    "since": "0.3.0",
+    "to": "profile.beginLink",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "l1",
+      "ok": true,
+      "data": {
+        "linkId": "link-a",
+        "cardId": "card-a"
+      }
+    }
+  },
+  {
+    "note": "profile.link",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "l2",
+      "name": "profile.link",
+      "data": {
+        "linkId": "link-a",
+        "profileId": "child-a",
+        "name": "Maya"
+      }
+    }
+  },
+  {
+    "note": "profile.link reply",
+    "since": "0.3.0",
+    "to": "profile.link",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "l2",
+      "ok": true,
+      "data": {
+        "profileId": "child-a",
+        "cardId": "card-a"
+      }
+    }
+  },
+  {
+    "note": "CARD_CHANGED",
+    "since": "0.3.0",
+    "to": "profile.link",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "l3",
+      "ok": false,
+      "error": {
+        "code": "CARD_CHANGED",
+        "retryable": false
+      }
+    }
+  },
+  {
+    "note": "CARD_NOT_PRESENT",
+    "since": "0.3.0",
+    "to": "profile.beginLink",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "l4",
+      "ok": false,
+      "error": {
+        "code": "CARD_NOT_PRESENT",
+        "retryable": false
+      }
+    }
+  },
+  {
+    "note": "resume both children",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "query",
+      "id": "b1",
+      "name": "sync.begin",
+      "data": {
+        "generation": "2",
+        "cursors": [
+          {
+            "profileId": "child-a",
+            "revision": "9007199254740992"
+          },
+          {
+            "profileId": "child-b",
+            "revision": "7"
+          }
+        ]
+      }
+    }
+  },
+  {
+    "note": "first sync",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "query",
+      "id": "b2",
+      "name": "sync.begin",
+      "data": {
+        "generation": null,
+        "cursors": []
+      }
+    }
+  },
+  {
+    "note": "both children at one revision",
+    "since": "0.3.0",
+    "to": "sync.begin",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "b1",
+      "ok": true,
+      "data": {
+        "syncId": "transfer-1",
+        "generation": "2",
+        "throughRevision": "9007199254740994",
+        "profiles": [
+          {
+            "profileId": "child-a",
+            "mode": "delta",
+            "recordCount": 1,
+            "unlockedAdventures": [
+              1
+            ]
+          },
+          {
+            "profileId": "child-b",
+            "mode": "snapshot",
+            "recordCount": 1,
+            "unlockedAdventures": [
+              1
+            ]
+          }
+        ]
+      }
+    }
+  },
+  {
+    "note": "empty authorized roster",
+    "since": "0.3.0",
+    "to": "sync.begin",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "b2",
+      "ok": true,
+      "data": {
+        "syncId": "transfer-2",
+        "generation": "2",
+        "throughRevision": "0",
+        "profiles": []
+      }
+    }
+  },
+  {
+    "note": "sync.page",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "query",
+      "id": "p1",
+      "name": "sync.page",
+      "data": {
+        "syncId": "transfer-1",
+        "profileId": "child-a",
+        "index": 0
+      }
+    }
+  },
+  {
+    "note": "profile A earned completion and bonus",
+    "since": "0.3.0",
+    "to": "sync.page",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "p1",
+      "ok": true,
+      "data": {
+        "syncId": "transfer-1",
+        "profileId": "child-a",
+        "index": 0,
+        "record": {
+          "missionId": "1.1",
+          "revision": "9007199254740993",
+          "bestStars": 2,
+          "objectives": {
+            "completion": true,
+            "anotherApproach": false,
+            "bonus": true
+          }
+        }
+      }
+    }
+  },
+  {
+    "note": "sync.page",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "query",
+      "id": "p2",
+      "name": "sync.page",
+      "data": {
+        "syncId": "transfer-1",
+        "profileId": "child-b",
+        "index": 0
+      }
+    }
+  },
+  {
+    "note": "profile B has independent progress",
+    "since": "0.3.0",
+    "to": "sync.page",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "p2",
+      "ok": true,
+      "data": {
+        "syncId": "transfer-1",
+        "profileId": "child-b",
+        "index": 0,
+        "record": {
+          "missionId": "1.1",
+          "revision": "9007199254740994",
+          "bestStars": 1,
+          "objectives": {
+            "completion": true,
+            "anotherApproach": false,
+            "bonus": false
+          }
+        }
+      }
+    }
+  },
+  {
+    "note": "TRANSFER_EXPIRED",
+    "since": "0.3.0",
+    "to": "sync.page",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "p3",
+      "ok": false,
+      "error": {
+        "code": "TRANSFER_EXPIRED",
+        "retryable": true
+      }
+    }
+  },
+  {
+    "note": "sync.finish",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "f1",
+      "name": "sync.finish",
+      "data": {
+        "syncId": "transfer-1"
+      }
+    }
+  },
+  {
+    "note": "local receipt enables automatic status",
+    "since": "0.3.0",
+    "to": "sync.finish",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "f1",
+      "ok": true,
+      "data": {
+        "statusStreaming": true
+      }
+    }
+  },
+  {
+    "note": "INVALID_STATE",
+    "since": "0.3.0",
+    "to": "sync.finish",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "f2",
+      "ok": false,
+      "error": {
+        "code": "INVALID_STATE",
+        "retryable": true
+      }
+    }
+  },
+  {
+    "note": "sync.ackCloud",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "a1",
+      "name": "sync.ackCloud",
+      "data": {
+        "generation": "2",
+        "profileId": "child-a",
+        "throughRevision": "9007199254740994"
+      }
+    }
+  },
+  {
+    "note": "sync.ackCloud reply",
+    "since": "0.3.0",
+    "to": "sync.ackCloud",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "a1",
+      "ok": true,
+      "data": {
+        "generation": "2",
+        "profileId": "child-a",
+        "throughRevision": "9007199254740994"
+      }
+    }
+  },
+  {
+    "note": "automatic battery status after sync.finish",
+    "since": "0.3.0",
+    "frame": {
+      "v": 1,
+      "type": "stream",
+      "name": "telemetry.status",
+      "data": {
+        "seq": 0,
+        "uptimeMs": 5500,
+        "robotBatteryPct": 74,
+        "remoteConnected": false,
+        "remoteBatteryPct": null,
+        "remoteBatteryAgeMs": null
+      }
+    }
   }
 ]
