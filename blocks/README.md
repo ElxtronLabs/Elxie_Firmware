@@ -12,17 +12,17 @@ Kids snap blocks together in the app; the app compiles them to compact bytecode,
 
 ## What's in this repo
 
-| Path | What | Status |
-|---|---|---|
-| `spec/` | Locked block catalog, bytecode format, BLE protocol, golden test programs. `opcodes.json` is the single source of truth. | ✅ v1 |
-| `firmware/` | Standalone block-coding firmware (native ESP-IDF 5.3+): VM, 8 program slots, BLE + USB link, gyro turns, compass, cliff guard, OLED face, 30-LED lights, sound, TTP223 touch, ESP-NOW remote, on-robot launcher | ✅ written, type-checked; **needs first `idf.py build` on your PC** |
-| `tools/` | `gen_opcodes.py` (code generator), `elxasm.py` (reference assembler/disassembler), `elxie_cli.py` (USB/BLE client) | ✅ |
-| `tests/` | VM golden traces + validator tests (ASan/UBSan), firmware type-check against ESP-IDF 5.3 APIs | ✅ passing |
-| `packages/simulator/wasm/` | C bridge to run the robot's VM in the browser via WebAssembly | ✅ bridge; app side to build |
-| `packages/protocol/src/opcodes.gen.ts` | Generated TS constants for the app | ✅ generated |
-| `docs/ARCHITECTURE.md` | Software architecture for the app (editor, compiler, simulator, robot client) | ✅ |
-| `docs/ANTIGRAVITY_PLAYBOOK.md` | Milestones + copy-paste prompts for Antigravity agents | ✅ |
-| `AGENTS.md`, `.agents/` | Standing rules and workflows for Antigravity | ✅ |
+| Path                                   | What                                                                                                                                                                                                            | Status                                                              |
+| -------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `spec/`                                | Locked block catalog, bytecode format, BLE protocol, golden test programs. `opcodes.json` is the single source of truth.                                                                                        | ✅ v1                                                               |
+| `firmware/`                            | Standalone block-coding firmware (native ESP-IDF 5.3+): VM, 8 program slots, BLE + USB link, gyro turns, compass, cliff guard, OLED face, 30-LED lights, sound, TTP223 touch, ESP-NOW remote, on-robot launcher | ✅ written, type-checked; **needs first `idf.py build` on your PC** |
+| `tools/`                               | `gen_opcodes.py` (code generator), `elxasm.py` (reference assembler/disassembler), `elxie_cli.py` (USB/BLE client)                                                                                              | ✅                                                                  |
+| `tests/`                               | VM golden traces + validator tests (ASan/UBSan), firmware type-check against ESP-IDF 5.3 APIs                                                                                                                   | ✅ passing                                                          |
+| `packages/simulator/wasm/`             | C bridge to run the robot's VM in the browser via WebAssembly                                                                                                                                                   | ✅ bridge; app side to build                                        |
+| `packages/protocol/src/opcodes.gen.ts` | Generated TS constants for the app                                                                                                                                                                              | ✅ generated                                                        |
+| `docs/ARCHITECTURE.md`                 | Software architecture for the app (editor, compiler, simulator, robot client)                                                                                                                                   | ✅                                                                  |
+| `docs/ANTIGRAVITY_PLAYBOOK.md`         | Milestones + copy-paste prompts for Antigravity agents                                                                                                                                                          | ✅                                                                  |
+| `AGENTS.md`, `.agents/`                | Standing rules and workflows for Antigravity                                                                                                                                                                    | ✅                                                                  |
 
 ## Quick start
 
