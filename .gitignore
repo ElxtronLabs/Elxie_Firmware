@@ -12,6 +12,8 @@ firmware/testbench/robot/sdkconfig.old
 firmware/testbench/robot/managed_components/
 firmware/testbench/robot/dependencies.lock
 
+firmware/robot/test_host/missions/build/
+
 # Block Code platform
 blocks/tests/build/
 blocks/firmware/.pio/
