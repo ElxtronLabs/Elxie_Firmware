@@ -2,8 +2,9 @@
 #   -Action calmag   : compass calibration (the robot spins in place for 6 s and saves)
 #   -Action tilttest : guided tilt test, prints the IMU settings for blocks_config.h
 #   -Action calcards : card slot calibration (empty slot, white card, black card), then a card check
-# Used by CALIBRATE_COMPASS.bat, TILT_TEST.bat and CALIBRATE_CARDS.bat. Log: logs\robot_checks.log
-param([ValidateSet("calmag", "tilttest", "calcards")][string]$Action = "calmag")
+#   -Action calgrid  : grid mat calibration (line sensors, speed run, stop trim), on the printed mat
+# Used by CALIBRATE_COMPASS.bat, TILT_TEST.bat, CALIBRATE_CARDS.bat and CALIBRATE_GRID.bat. Log: logs\robot_checks.log
+param([ValidateSet("calmag", "tilttest", "calcards", "calgrid")][string]$Action = "calmag")
 $ErrorActionPreference = "Continue"
 $root = (Resolve-Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "..\..\..")).Path  # tools\factory\scripts\ -> repo root
 New-Item -ItemType Directory -Force -Path "$root\logs" | Out-Null
@@ -28,7 +29,7 @@ function ReadUntil($pattern, $seconds) {
     $end = (Get-Date).AddSeconds($seconds)
     while ((Get-Date) -lt $end) {
         try { $line = $sp.ReadLine().TrimEnd("`r") } catch [System.TimeoutException] { continue }
-        if ($line -match "^(MAGCAL|COMPASS|TILT|REMOTE|BUSY|CALCARDS|CARDS )") {
+        if ($line -match "^(MAGCAL|COMPASS|TILT|REMOTE|BUSY|CALCARDS|CARDS |GRID)") {
             $color = if ($line -match "FAILED|UNCLEAR|CHANGE|BUSY") { "Red" } elseif ($line -match "STEP") { "Yellow" } else { "Cyan" }
             Write-Host $line -ForegroundColor $color
         }
@@ -93,6 +94,62 @@ if ($Action -eq "calcards") {
     Write-Host ""
     Write-Host "Cards read: $good, bad reads: $bad"
     Write-Host "CARDS_RESULT=OK (calibration saved on the robot)" -ForegroundColor Green
+    Done 0
+}
+
+if ($Action -eq "calgrid") {
+    function Fail($msg) { $sp.WriteLine("gridstop"); $sp.Close(); Write-Host "GRID_RESULT=FAILED  ($msg)" -ForegroundColor Red; Done 1 }
+    Write-Host ""
+    Write-Host "Grid mat calibration. Lay the mat flat, grid side up, in even light (no sunlight patches)." -ForegroundColor Yellow
+    Write-Host "Squares are numbered 1-16; square 14 is bottom row, second from the left (START pad below it)." -ForegroundColor Yellow
+
+    Write-Host ""
+    Write-Host "1/3  LINE SENSORS (no motors)." -ForegroundColor Yellow
+    Read-Host "Put ELXIE on a white square. Press Enter"
+    $null = $sp.ReadExisting()
+    $sp.WriteLine("gridcal line start")
+    if (-not (ReadUntil "^GRIDCAL LINE START" 5)) { Fail "no answer: is the latest Home firmware on the robot?" }
+    Read-Host "Now slide ELXIE slowly by hand across a black line and back onto white, 3 times (all 8 sensors underneath must cross the line). Then press Enter"
+    $sp.WriteLine("gridcal line done")
+    $res = ReadUntil "^GRIDCAL LINE (OK|FAILED)" 5
+    if (-not ($res -match "^GRIDCAL LINE OK")) { Fail "line sensors: slide across the whole line, slowly, and run again" }
+
+    Write-Host ""
+    Write-Host "2/3  SPEED RUN: ELXIE drives 3 squares straight up the column (14 -> 10 -> 6 -> 2)." -ForegroundColor Yellow
+    Write-Host "     Clear the column, hold the USB cable loose behind ELXIE, be ready to lift it to stop." -ForegroundColor Yellow
+    Read-Host "Place ELXIE centred on square 14, facing up (towards square 2). Press Enter to start"
+    $null = $sp.ReadExisting()
+    $sp.WriteLine("gridcal speed")
+    $res = ReadUntil "^GRIDCAL SPEED (OK|FAILED)" 25
+    if (-not ($res -match "^GRIDCAL SPEED OK")) { Fail "speed run: check ELXIE started centred on 14 facing up and the column is clean" }
+
+    Write-Host ""
+    Write-Host "3/3  STOP TRIM: 3 single steps (14 -> 10 -> 6 -> 2). After each step, measure from the" -ForegroundColor Yellow
+    Write-Host "     CENTRE OF THE WHEELS to the near edge of the black line AHEAD, in mm (centred = 138 mm)." -ForegroundColor Yellow
+    Read-Host "Place ELXIE centred on square 14, facing up. Press Enter"
+    $sp.WriteLine("gridreset"); $null = ReadUntil "^GRID square" 3
+    $past = @()
+    for ($i = 1; $i -le 3; $i++) {
+        $null = $sp.ReadExisting()
+        $sp.WriteLine("gridstep")
+        $res = ReadUntil "^GRID (STEP|OFF)" 10
+        if (-not ($res -match "^GRID STEP OK")) { Fail "step $i did not finish" }
+        $d = Read-Host "Step $i done. Distance wheel centre -> line ahead in mm (Enter = skip)"
+        if ($d -match "^\s*\d+(\.\d+)?\s*$") {
+            $p = 137.5 - [double]$d; $past += $p
+            Write-Host ("  stopped {0:+0;-0;0} mm {1} the centre" -f $p, $(if ($p -ge 0) { "past" } else { "short of" }))
+        }
+    }
+    if ($past.Count -gt 0) {
+        $avg = [math]::Round(($past | Measure-Object -Average).Average)
+        $sp.WriteLine("gridtrim $avg")
+        $res = ReadUntil "^GRIDTRIM (OK|FAILED)" 5
+        if (-not ($res -match "^GRIDTRIM OK")) { Fail "could not save the trim" }
+        if ([math]::Abs($avg) -gt 20) { Write-Host "Large correction ($avg mm): run CALIBRATE_GRID again to check it." -ForegroundColor Yellow }
+    } else { Write-Host "No measurements: trim not changed." -ForegroundColor Yellow }
+    $sp.WriteLine("grid?"); $null = ReadUntil "^GRID square" 3
+    $sp.Close()
+    Write-Host "GRID_RESULT=OK (saved on the robot)" -ForegroundColor Green
     Done 0
 }
 

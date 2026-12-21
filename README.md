@@ -44,6 +44,7 @@ Host tests need no robot (g++ with sanitizers; `pio run -d firmware/robot` once 
 ```bash
 bash firmware/robot/test_host/cards/run.sh      # card reader and Card Coding
 bash firmware/robot/test_host/motion/run.sh     # motion gate
+bash firmware/robot/test_host/grid/run.sh       # grid mat step (simulated mat)
 bash firmware/robot/test_host/transport/run.sh  # BLE framing queues
 bash firmware/robot/test_host/control/run.sh    # who owns control, Free Ride allow/deny rules
 bash firmware/robot/test_host/protocol/run.sh   # product protocol engine, driven by the contract fixtures

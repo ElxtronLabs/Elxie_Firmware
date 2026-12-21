@@ -68,6 +68,7 @@ class SensorHub {
   void endIrCalibration();
   bool calibrating() const { return calibrating_; }
   IrCalibration& calibration() { return cal_; }
+  const IrCalibration& calibrationScan() const { return calScan_; }  // lightest / darkest seen while calibrating
 
   // Compass calibration: the robot spins while min/max per axis are recorded.
   void beginMagCalibration();
