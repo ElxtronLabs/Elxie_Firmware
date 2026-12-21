@@ -21,6 +21,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "profiles/MissionStore.h"
+#include "profiles/CompanionSync.h"
 #include "profiles/ProfileLinkService.h"
 #include "blocks/card_reader.h"
 #include <esp_system.h>
@@ -130,6 +131,46 @@ public:
 };
 static LinkHostAdapter linkHost;
 static profiles::ProfileLinkService linkService(linkHost);
+
+// Mission progress sync reads the committed profile store and records cloud confirmation in it.
+class SyncSourceAdapter final : public profiles::SyncSource
+{
+public:
+    bool robotId(uint32_t &id) override
+    {
+        uint32_t generation, profile;
+        uint64_t revision;
+        return profileWorkerReady && missionStore.companionSelection(id, generation, revision, profile);
+    }
+    profiles::SyncRead head(uint32_t robot, profiles::SyncCursor &out) override { return missionStore.syncHead(robot, out); }
+    profiles::SyncRead changes(profiles::SyncCursor since, profiles::MissionChanges &out) override
+    {
+        return missionStore.syncChanges(since, out);
+    }
+    profiles::SyncRead snapshot(uint32_t robot, uint32_t generation, profiles::SyncSnapshot &out) override
+    {
+        return missionStore.syncSnapshot(robot, generation, out);
+    }
+    profiles::CloudResult confirmCloud(profiles::SyncCursor cursor) override
+    {
+        using Ack = profiles::MissionStore::CloudAck;
+        switch (missionStore.confirmCloudSync(cursor))
+        {
+        case Ack::Confirmed: return profiles::CloudResult::Confirmed;
+        case Ack::AlreadyConfirmed: return profiles::CloudResult::AlreadyConfirmed;
+        case Ack::Pending: return profiles::CloudResult::Pending;
+        case Ack::Busy: return profiles::CloudResult::Busy;
+        case Ack::Rejected: return profiles::CloudResult::Rejected;
+        default: return profiles::CloudResult::Failed;
+        }
+    }
+    profiles::SyncRead cloudHead(uint32_t robot, profiles::SyncCursor &out) override
+    {
+        return missionStore.syncCloudHead(robot, out);
+    }
+};
+static SyncSourceAdapter syncSource;
+static profiles::CompanionSync companionSync(syncSource);
 
 static bool routeProfileCard(int8_t card)
 {
@@ -262,6 +303,7 @@ void setup()
 #ifndef ELXIE_SIM_PROFILES
     robotApi.setCompanionSource(readCompanion, &missionStore);
     robotApi.setLinkPort(&linkService);
+    robotApi.setSyncPort(&companionSync);
 #endif
 
     // Elxie Blocks engine (needs the HAL above; adds its BLE service in bleManager.begin)
@@ -340,6 +382,7 @@ void loop()
     {
         serviceProfileSwitch();
         linkService.service();
+        companionSync.service();
     }
 #endif
     const bool discardInput = awaitingBootCard || wasSwitching || robotController.profileSwitching();

@@ -87,6 +87,63 @@ public:
     virtual void connectionClosed() = 0;
 };
 
+// Mission progress sync (sync.begin / sync.page / sync.finish / sync.ackCloud). Implemented by the
+// profile layer. Session and ownership authorization is not part of this port yet. Ids are numeric
+// on the robot and decimal strings on the wire.
+enum class SyncStatus : uint8_t
+{
+    OK, INVALID_MESSAGE, INVALID_STATE, INVALID_PROFILE, BUSY, STORAGE_FAILURE, TRANSFER_EXPIRED
+};
+
+struct SyncCursorIn
+{
+    uint32_t profileId = 0;
+    uint64_t revision = 0;
+};
+
+struct SyncProfileInfo
+{
+    uint32_t profileId = 0;
+    bool snapshot = false;
+    uint16_t recordCount = 0;
+    uint8_t unlockedAdventures[4] = {};
+    uint8_t unlockedCount = 0;
+};
+
+struct SyncManifest
+{
+    uint32_t syncId = 0;
+    uint64_t generation = 0;
+    uint64_t throughRevision = 0;
+    uint8_t profileCount = 0;
+    SyncProfileInfo profiles[2];
+};
+
+struct SyncRecord
+{
+    char missionId[8] = {}; // "1.1" .. "4.7"
+    uint64_t revision = 0;
+    uint8_t bestStars = 0;
+    bool completion = false, anotherApproach = false, bonus = false;
+};
+
+class SyncPort
+{
+public:
+    virtual ~SyncPort() = default;
+    // True only while the profile store can serve a sync.
+    virtual bool ready() = 0;
+    // generation: absent for a first sync, then no cursors are allowed.
+    virtual SyncStatus begin(bool hasGeneration, uint64_t generation, const SyncCursorIn *cursors, uint8_t cursorCount,
+                             SyncManifest &out) = 0;
+    virtual SyncStatus page(uint32_t syncId, uint32_t profileId, uint32_t index, SyncRecord &out) = 0;
+    // First successful finish on a transfer. Repeating it on the same transfer succeeds again.
+    virtual SyncStatus finish(uint32_t syncId) = 0;
+    // outThrough: the child's recorded cloud watermark after this call.
+    virtual SyncStatus ackCloud(uint64_t generation, uint32_t profileId, uint64_t throughRevision, uint64_t &outThrough) = 0;
+    virtual void connectionClosed() = 0;
+};
+
 // What the robot provides. Every call is made from the main loop.
 class Api
 {
@@ -106,6 +163,7 @@ public:
     virtual Companion companion() { return {}; }
     virtual const char *deviceName() { return "ELXIE"; }
     virtual LinkPort *linkPort() { return nullptr; }
+    virtual SyncPort *syncPort() { return nullptr; }
 };
 
 // Where frames go. sendStream keeps only the latest frame per key (0 status, 1 sensors).
@@ -121,7 +179,7 @@ class Protocol
 {
 public:
     static constexpr uint8_t VERSION_MAJOR = 1;
-    static constexpr uint8_t VERSION_MINOR = 0;
+    static constexpr uint8_t VERSION_MINOR = 1;
     static constexpr uint32_t STATUS_PERIOD_MS = 1000;  // target rates, not validated
     static constexpr uint32_t SENSORS_PERIOD_MS = 200;
 
@@ -151,6 +209,7 @@ private:
     bool helloDone_ = false;
     // One profile.link save can be running at a time; its reply goes out when the save settles.
     bool linkPending_ = false;
+    bool syncStarted_ = false; // status stream already started by a successful sync.finish
     std::string linkReqId_, linkLinkId_, linkProfileId_, linkName_;
     Companion linkCompanionBefore_;
     void finishLink(LinkStatus s, const std::string &profileId, const std::string &cardId);

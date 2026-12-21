@@ -1,8 +1,8 @@
 #include "ProductProtocol.h"
 #ifdef ELXIE_SYNC_FIXTURE
 #include "../fixture/FixtureSync.h"
-#include "FrameQueue.h"
 #endif
+#include "FrameQueue.h"
 
 #include <ArduinoJson.h>
 #include <stdlib.h>
@@ -182,6 +182,41 @@ bool strIn(JsonVariantConst v, size_t minLen, size_t maxLen, const char *&out)
     return true;
 }
 
+// Canonical decimal text of an unsigned integer: no sign, no leading zeros, fits `bits`.
+bool parseUnsigned(const char *s, unsigned bits, uint64_t &out)
+{
+    const size_t n = strlen(s);
+    if (n == 0 || n > 20 || (s[0] == '0' && n > 1))
+        return false;
+    uint64_t v = 0;
+    for (size_t i = 0; i < n; i++)
+    {
+        if (s[i] < '0' || s[i] > '9')
+            return false;
+        const uint64_t d = (uint64_t)(s[i] - '0');
+        if (v > (UINT64_MAX - d) / 10)
+            return false;
+        v = v * 10 + d;
+    }
+    if (bits < 64 && v >> bits)
+        return false;
+    out = v;
+    return true;
+}
+
+const char *syncStatusName(SyncStatus s)
+{
+    switch (s)
+    {
+    case SyncStatus::INVALID_MESSAGE: return "INVALID_MESSAGE";
+    case SyncStatus::INVALID_PROFILE: return "INVALID_PROFILE";
+    case SyncStatus::BUSY: return "BUSY";
+    case SyncStatus::STORAGE_FAILURE: return "STORAGE_FAILURE";
+    case SyncStatus::TRANSFER_EXPIRED: return "TRANSFER_EXPIRED";
+    default: return "INVALID_STATE";
+    }
+}
+
 enum Group : uint8_t { G_STATUS = 1, G_SENSORS = 2 };
 
 // groups: non-empty array of "status" / "sensors"
@@ -231,8 +266,11 @@ void Protocol::onDisconnect()
 #endif
     helloDone_ = false;
     linkPending_ = false;
+    syncStarted_ = false;
     if (api_ && api_->linkPort())
         api_->linkPort()->connectionClosed();
+    if (api_ && api_->syncPort())
+        api_->syncPort()->connectionClosed();
     subStatus_ = subSensors_ = false;
     statusStarted_ = sensorsStarted_ = sensorsWasOn_ = false;
 }
@@ -286,7 +324,7 @@ void Protocol::onFrame(const char *text, uint32_t now)
     }
 
     // name -> expected type
-    enum { HELLO, GET_STATE, START_FR, STOP_FR, ACQUIRE, DRIVE, STOP, RELEASE, HONK, LED, SUB, UNSUB, BEGIN_LINK, LINK, NONE } op = NONE;
+    enum { HELLO, GET_STATE, START_FR, STOP_FR, ACQUIRE, DRIVE, STOP, RELEASE, HONK, LED, SUB, UNSUB, BEGIN_LINK, LINK, SYNC_BEGIN, SYNC_PAGE, SYNC_FINISH, SYNC_ACK, NONE } op = NONE;
     char expect = 'c'; // c cmd, q query, s stream
     if (!strcmp(name, "device.hello")) op = HELLO;
     else if (!strcmp(name, "device.getState")) { op = GET_STATE; expect = 'q'; }
@@ -300,6 +338,10 @@ void Protocol::onFrame(const char *text, uint32_t now)
     else if (!strcmp(name, "feedback.setLedColor")) op = LED;
     else if (!strcmp(name, "profile.beginLink")) op = BEGIN_LINK;
     else if (!strcmp(name, "profile.link")) op = LINK;
+    else if (!strcmp(name, "sync.begin")) { op = SYNC_BEGIN; expect = 'q'; }
+    else if (!strcmp(name, "sync.page")) { op = SYNC_PAGE; expect = 'q'; }
+    else if (!strcmp(name, "sync.finish")) op = SYNC_FINISH;
+    else if (!strcmp(name, "sync.ackCloud")) op = SYNC_ACK;
     else if (!strcmp(name, "telemetry.subscribe")) op = SUB;
     else if (!strcmp(name, "telemetry.unsubscribe")) op = UNSUB;
 
@@ -413,6 +455,8 @@ void Protocol::onFrame(const char *text, uint32_t now)
             caps.add("profile.active");
         if (api_->linkPort() && api_->linkPort()->ready())
             caps.add("profile.link");
+        if (api_->syncPort() && api_->syncPort()->ready())
+            caps.add("sync.progress");
 #endif
         reply(true, out);
         return;
@@ -616,6 +660,177 @@ void Protocol::onFrame(const char *text, uint32_t now)
         JsonDocument out;
         out["data"].to<JsonObject>();
         reply(true, out);
+        return;
+    }
+    case SYNC_BEGIN:
+    case SYNC_PAGE:
+    case SYNC_FINISH:
+    case SYNC_ACK:
+    {
+        SyncPort *port = api_->syncPort();
+        if (!port || !port->ready())
+        {
+            fail("INVALID_STATE");
+            return;
+        }
+        JsonDocument out;
+        JsonObject d = out["data"].to<JsonObject>();
+        const char *s = nullptr;
+        SyncStatus st = SyncStatus::OK;
+        if (op == SYNC_BEGIN)
+        {
+            bool hasGen = false;
+            uint64_t gen = 0;
+            JsonVariantConst g = data["generation"];
+            JsonVariantConst cs = data["cursors"];
+            SyncCursorIn cur[2];
+            uint8_t n = 0;
+            bool ok = cs.is<JsonArrayConst>() && cs.as<JsonArrayConst>().size() <= 2 && !g.isUnbound();
+            if (ok && !g.isNull())
+            {
+                ok = strIn(g, 1, 20, s) && parseUnsigned(s, 64, gen);
+                hasGen = ok;
+            }
+            if (ok)
+                for (JsonVariantConst c : cs.as<JsonArrayConst>())
+                {
+                    uint64_t pid = 0, rev = 0;
+                    const char *ps = nullptr, *rs = nullptr;
+                    if (!c.is<JsonObjectConst>() || !strIn(c["profileId"], 1, 36, ps) || !strIn(c["revision"], 1, 20, rs) ||
+                        !parseUnsigned(rs, 64, rev))
+                    {
+                        ok = false;
+                        break;
+                    }
+                    // A profile ID the robot could never have issued is outside the roster.
+                    if (!parseUnsigned(ps, 32, pid) || !pid)
+                    {
+                        fail("INVALID_PROFILE");
+                        return;
+                    }
+                    cur[n++] = {(uint32_t)pid, rev};
+                }
+            if (!ok || (!hasGen && n))
+            {
+                fail("INVALID_MESSAGE");
+                return;
+            }
+            SyncManifest m;
+            st = port->begin(hasGen, gen, cur, n, m);
+            if (st == SyncStatus::OK)
+            {
+                d["syncId"] = idString(m.syncId);
+                d["generation"] = idString(m.generation);
+                d["throughRevision"] = idString(m.throughRevision);
+                JsonArray ps = d["profiles"].to<JsonArray>();
+                for (uint8_t i = 0; i < m.profileCount; i++)
+                {
+                    JsonObject x = ps.add<JsonObject>();
+                    x["profileId"] = idString(m.profiles[i].profileId);
+                    x["mode"] = m.profiles[i].snapshot ? "snapshot" : "delta";
+                    x["recordCount"] = m.profiles[i].recordCount;
+                    JsonArray u = x["unlockedAdventures"].to<JsonArray>();
+                    for (uint8_t k = 0; k < m.profiles[i].unlockedCount; k++)
+                        u.add(m.profiles[i].unlockedAdventures[k]);
+                }
+            }
+        }
+        else if (op == SYNC_PAGE)
+        {
+            const char *sid = nullptr, *pid = nullptr;
+            int32_t index = 0;
+            if (!strIn(data["syncId"], 1, 36, sid) || !strIn(data["profileId"], 1, 36, pid) ||
+                !intIn(data["index"], 0, 65534, index))
+            {
+                fail("INVALID_MESSAGE");
+                return;
+            }
+            uint64_t sync = 0, prof = 0;
+            if (!parseUnsigned(sid, 32, sync) || !sync)
+            {
+                fail("TRANSFER_EXPIRED"); // not an ID this robot issued
+                return;
+            }
+            if (!parseUnsigned(pid, 32, prof) || !prof)
+            {
+                fail("INVALID_PROFILE");
+                return;
+            }
+            SyncRecord r;
+            st = port->page((uint32_t)sync, (uint32_t)prof, (uint32_t)index, r);
+            if (st == SyncStatus::OK)
+            {
+                d["syncId"] = sid;
+                d["profileId"] = pid;
+                d["index"] = index;
+                JsonObject rec = d["record"].to<JsonObject>();
+                rec["missionId"] = r.missionId;
+                rec["revision"] = idString(r.revision);
+                rec["bestStars"] = r.bestStars;
+                JsonObject o = rec["objectives"].to<JsonObject>();
+                o["completion"] = r.completion;
+                o["anotherApproach"] = r.anotherApproach;
+                o["bonus"] = r.bonus;
+            }
+        }
+        else if (op == SYNC_FINISH)
+        {
+            uint64_t sync = 0;
+            if (!strIn(data["syncId"], 1, 36, s))
+            {
+                fail("INVALID_MESSAGE");
+                return;
+            }
+            if (!parseUnsigned(s, 32, sync) || !sync)
+            {
+                fail("TRANSFER_EXPIRED");
+                return;
+            }
+            st = port->finish((uint32_t)sync);
+            if (st == SyncStatus::OK)
+                d["statusStreaming"] = true;
+        }
+        else
+        {
+            const char *gs = nullptr, *ps = nullptr, *rs = nullptr;
+            uint64_t gen = 0, prof = 0, rev = 0;
+            if (!strIn(data["generation"], 1, 20, gs) || !strIn(data["profileId"], 1, 36, ps) ||
+                !strIn(data["throughRevision"], 1, 20, rs) || !parseUnsigned(gs, 64, gen) || !parseUnsigned(rs, 64, rev))
+            {
+                fail("INVALID_MESSAGE");
+                return;
+            }
+            if (!parseUnsigned(ps, 32, prof) || !prof)
+            {
+                fail("INVALID_PROFILE");
+                return;
+            }
+            uint64_t through = 0;
+            st = port->ackCloud(gen, (uint32_t)prof, rev, through);
+            if (st == SyncStatus::OK)
+            {
+                d["generation"] = gs;
+                d["profileId"] = ps;
+                d["throughRevision"] = idString(through);
+            }
+        }
+        if (st != SyncStatus::OK)
+        {
+            fail(syncStatusName(st));
+            return;
+        }
+        if (measureJson(out) + 1 > TxFrameQueue::MAX_FRAME)
+        {
+            fail("INVALID_STATE");
+            return;
+        }
+        reply(true, out);
+        // The first completed sync starts the status stream, after the reply is out.
+        if (op == SYNC_FINISH && !syncStarted_)
+        {
+            syncStarted_ = true;
+            subStatus_ = true;
+        }
         return;
     }
     case SUB:

@@ -30,9 +30,44 @@ struct FakePort : LinkPort
     void connectionClosed() override { closed++; }
 };
 
+struct FakeSync : SyncPort
+{
+    bool isReady = true;
+    SyncStatus status = SyncStatus::OK;
+    int begins = 0, pages = 0, finishes = 0, acks = 0, closed = 0;
+    bool lastHasGen = false;
+    uint64_t lastGen = 0, lastRev = 0;
+    uint8_t lastCursors = 0;
+    uint32_t lastProfile = 0, lastIndex = 0, lastSync = 0;
+    bool ready() override { return isReady; }
+    SyncStatus begin(bool hg, uint64_t g, const SyncCursorIn *c, uint8_t n, SyncManifest &m) override
+    {
+        begins++; lastHasGen = hg; lastGen = g; lastCursors = n;
+        if (n) { lastProfile = c[0].profileId; lastRev = c[0].revision; }
+        m.syncId = 3; m.generation = 5; m.throughRevision = 9007199254740994ULL; m.profileCount = 2;
+        m.profiles[0] = {11, false, 1, {1}, 1};
+        m.profiles[1] = {22, true, 0, {1, 2}, 2};
+        return status;
+    }
+    SyncStatus page(uint32_t sid, uint32_t pid, uint32_t idx, SyncRecord &r) override
+    {
+        pages++; lastSync = sid; lastProfile = pid; lastIndex = idx;
+        strcpy(r.missionId, "1.1"); r.revision = 9007199254740993ULL; r.bestStars = 2; r.completion = true; r.bonus = true;
+        return status;
+    }
+    SyncStatus finish(uint32_t sid) override { finishes++; lastSync = sid; return status; }
+    SyncStatus ackCloud(uint64_t g, uint32_t pid, uint64_t rev, uint64_t &out) override
+    {
+        acks++; lastGen = g; lastProfile = pid; lastRev = rev; out = rev; return status;
+    }
+    void connectionClosed() override { closed++; }
+};
+
 struct FakeApi : Api
 {
     FakePort *port = nullptr;
+    FakeSync *sync = nullptr;
+    SyncPort *syncPort() override { return sync; }
     LinkPort *linkPort() override { return port; }
     State st;
     Err startErr = Err::OK, stopErr = Err::OK, acquireErr = Err::OK, honkErr = Err::OK, ledErr = Err::OK;
@@ -273,6 +308,150 @@ static void link_waits_for_the_save_and_announces_a_new_selection()
     t.p.tick(t.now + 50);
     CHECK(t.rec.control.empty());
 }
+
+static std::string q(const char *name, const char *data, const char *id) { return cmd(name, data, id, "query"); }
+
+static void sync_capability_only_when_ready()
+{
+    FakeSync sp;
+    sp.isReady = false;
+    Rig a(false);
+    a.api.sync = &sp;
+    CHECK(!advertises(*std::make_unique<JsonDocument>(a.send(kHello)), "sync.progress"));
+    sp.isReady = true;
+    a.p.onDisconnect();
+    CHECK(sp.closed >= 1);
+    JsonDocument r = a.send(kHello);
+    CHECK(advertises(r, "sync.progress"));
+    sp.isReady = false;
+    r = a.send(q("sync.begin", R"({"generation":null,"cursors":[]})", "b1"));
+    CHECK(!strcmp(err(r), "INVALID_STATE") && sp.begins == 0);
+    Rig none;
+    r = none.send(q("sync.begin", R"({"generation":null,"cursors":[]})", "b1"));
+    CHECK(!strcmp(err(r), "INVALID_STATE"));
+}
+
+static void sync_begin_replies_and_validates()
+{
+    FakeSync sp;
+    Rig t;
+    t.api.sync = &sp;
+    JsonDocument r = t.send(q("sync.begin", R"({"generation":"5","cursors":[{"profileId":"11","revision":"9007199254740992"}]})", "b1"));
+    CHECK(r["ok"] == true && !strcmp(r["data"]["syncId"] | "", "3") && !strcmp(r["data"]["throughRevision"] | "", "9007199254740994"));
+    CHECK(sp.lastHasGen && sp.lastGen == 5 && sp.lastCursors == 1 && sp.lastProfile == 11 && sp.lastRev == 9007199254740992ULL);
+    CHECK(!strcmp(r["data"]["profiles"][0]["mode"] | "", "delta") && !strcmp(r["data"]["profiles"][1]["mode"] | "", "snapshot"));
+    CHECK(r["data"]["profiles"][1]["unlockedAdventures"].size() == 2 && r["data"]["profiles"][0]["recordCount"] == 1);
+    r = t.send(q("sync.begin", R"({"generation":null,"cursors":[]})", "b2"));
+    CHECK(r["ok"] == true && !sp.lastHasGen && sp.lastCursors == 0);
+    const char *bad[] = {
+        R"({"generation":"05","cursors":[]})", R"({"generation":"18446744073709551616","cursors":[]})",
+        R"({"generation":5,"cursors":[]})", R"({"cursors":[]})", R"({"generation":"5"})",
+        R"({"generation":null,"cursors":[{"profileId":"11","revision":"1"}]})",
+        R"({"generation":"5","cursors":[{"profileId":"1","revision":"1"},{"profileId":"2","revision":"1"},{"profileId":"3","revision":"1"}]})",
+        R"({"generation":"5","cursors":[{"profileId":"11","revision":1}]})"};
+    const int before = sp.begins;
+    for (const char *b : bad)
+    {
+        r = t.send(q("sync.begin", b, "bx"));
+        CHECK(r["ok"] == false && !strcmp(err(r), "INVALID_MESSAGE"));
+    }
+    r = t.send(q("sync.begin", R"({"generation":"5","cursors":[{"profileId":"child-a","revision":"1"}]})", "bp"));
+    CHECK(!strcmp(err(r), "INVALID_PROFILE") && sp.begins == before);
+    r = t.send(cmd("sync.begin", R"({"generation":null,"cursors":[]})", "bc"));  // wrong frame type
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+    struct { SyncStatus s; const char *code; } rows[] = {
+        {SyncStatus::INVALID_STATE, "INVALID_STATE"}, {SyncStatus::INVALID_PROFILE, "INVALID_PROFILE"},
+        {SyncStatus::BUSY, "BUSY"}, {SyncStatus::STORAGE_FAILURE, "STORAGE_FAILURE"}};
+    for (auto &row : rows)
+    {
+        sp.status = row.s;
+        r = t.send(q("sync.begin", R"({"generation":null,"cursors":[]})", "be"));
+        CHECK(r["ok"] == false && !strcmp(err(r), row.code));
+    }
+}
+
+static void sync_page_finish_and_ack()
+{
+    FakeSync sp;
+    Rig t;
+    t.api.sync = &sp;
+    JsonDocument r = t.send(q("sync.page", R"({"syncId":"3","profileId":"11","index":0})", "p1"));
+    CHECK(r["ok"] == true && !strcmp(r["data"]["syncId"] | "", "3") && !strcmp(r["data"]["profileId"] | "", "11") && r["data"]["index"] == 0);
+    CHECK(!strcmp(r["data"]["record"]["missionId"] | "", "1.1") && !strcmp(r["data"]["record"]["revision"] | "", "9007199254740993"));
+    CHECK(r["data"]["record"]["objectives"]["bonus"] == true && r["data"]["record"]["objectives"]["anotherApproach"] == false);
+    CHECK(sp.lastSync == 3 && sp.lastProfile == 11 && sp.lastIndex == 0);
+    const char *bad[] = {R"({"syncId":"3","profileId":"11","index":-1})", R"({"syncId":"3","profileId":"11","index":65535})",
+                         R"({"syncId":"3","profileId":"11"})", R"({"syncId":"","profileId":"11","index":0})"};
+    for (const char *b : bad)
+    {
+        r = t.send(q("sync.page", b, "px"));
+        CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+    }
+    const int pages = sp.pages;
+    r = t.send(q("sync.page", R"({"syncId":"transfer-1","profileId":"11","index":0})", "pe"));
+    CHECK(!strcmp(err(r), "TRANSFER_EXPIRED") && sp.pages == pages);
+    r = t.send(q("sync.page", R"({"syncId":"3","profileId":"child-a","index":0})", "pq"));
+    CHECK(!strcmp(err(r), "INVALID_PROFILE") && sp.pages == pages);
+    struct { SyncStatus s; const char *code; } rows[] = {
+        {SyncStatus::INVALID_MESSAGE, "INVALID_MESSAGE"}, {SyncStatus::INVALID_STATE, "INVALID_STATE"},
+        {SyncStatus::TRANSFER_EXPIRED, "TRANSFER_EXPIRED"}};
+    for (auto &row : rows)
+    {
+        sp.status = row.s;
+        r = t.send(q("sync.page", R"({"syncId":"3","profileId":"11","index":1})", "pr"));
+        CHECK(!strcmp(err(r), row.code));
+        r = t.send(cmd("sync.finish", R"({"syncId":"3"})", "fr"));
+        CHECK(!strcmp(err(r), row.code == std::string("INVALID_MESSAGE") ? "INVALID_STATE" : row.code) || row.s == SyncStatus::INVALID_MESSAGE);
+    }
+    sp.status = SyncStatus::OK;
+
+    // The status stream is off until the first successful finish; a failed one leaves it off.
+    t.api.st.robotBatteryPct = 70;
+    t.tick(1000); t.tick(1000);
+    CHECK(t.rec.stream.empty());
+    sp.status = SyncStatus::INVALID_STATE;
+    t.send(cmd("sync.finish", R"({"syncId":"3"})", "f0"));
+    t.tick(1000);
+    CHECK(t.rec.stream.empty());
+    sp.status = SyncStatus::OK;
+    r = t.send(cmd("sync.finish", R"({"syncId":"3"})", "f1"));
+    CHECK(r["ok"] == true && r["data"]["statusStreaming"] == true);
+    t.tick(0); t.tick(1000);
+    CHECK(!t.rec.stream.empty() && t.rec.stream[0].first == 0);
+    r = t.send(cmd("sync.finish", R"({"syncId":"3"})", "f2"));  // idempotent repeat
+    CHECK(r["ok"] == true);
+    r = t.send(cmd("sync.finish", "{}", "f3"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+    r = t.send(cmd("sync.finish", R"({"syncId":"transfer-1"})", "f4"));
+    CHECK(!strcmp(err(r), "TRANSFER_EXPIRED"));
+    // Disconnect clears the gate.
+    t.p.onDisconnect();
+    t.sendHello();
+    t.rec.stream.clear();
+    t.tick(1000); t.tick(1000);
+    CHECK(t.rec.stream.empty());
+
+    r = t.send(cmd("sync.ackCloud", R"({"generation":"5","profileId":"11","throughRevision":"9007199254740994"})", "a1"));
+    CHECK(r["ok"] == true && !strcmp(r["data"]["throughRevision"] | "", "9007199254740994") && !strcmp(r["data"]["generation"] | "", "5") &&
+          !strcmp(r["data"]["profileId"] | "", "11") && sp.lastRev == 9007199254740994ULL && sp.lastGen == 5);
+    const char *badAck[] = {R"({"generation":"5","profileId":"11","throughRevision":"18446744073709551616"})",
+                            R"({"generation":"5","profileId":"11"})", R"({"generation":"5","profileId":"11","throughRevision":4})"};
+    for (const char *b : badAck)
+    {
+        r = t.send(cmd("sync.ackCloud", b, "ax"));
+        CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+    }
+    sp.status = SyncStatus::STORAGE_FAILURE;
+    r = t.send(cmd("sync.ackCloud", R"({"generation":"5","profileId":"11","throughRevision":"1"})", "a2"));
+    CHECK(!strcmp(err(r), "STORAGE_FAILURE"));
+    // Before the handshake nothing reaches the port.
+    Rig cold(false);
+    cold.api.sync = &sp;
+    const int finishes = sp.finishes;
+    r = cold.send(cmd("sync.finish", R"({"syncId":"3"})", "c1"));
+    CHECK(!strcmp(err(r), "INVALID_STATE") && sp.finishes == finishes);
+}
+
 static void before_hello_only_stop_works()
 {
     Rig t(false);
@@ -676,6 +855,7 @@ int main(int argc, char **argv)
     companion_capability_state_and_change_event();
     link_capability_only_when_ready(); begin_link_replies_and_maps_errors();
     link_replies_validates_and_maps_errors(); link_waits_for_the_save_and_announces_a_new_selection();
+    sync_capability_only_when_ready(); sync_begin_replies_and_validates(); sync_page_finish_and_ack();
     free_ride_entry_and_exit(); acquire_drive_release(); invalid_drive_frames_never_reach_the_robot();
     feedback_commands(); telemetry_status_always_sensors_only_for_the_owner();
     subscribe_when_app_already_owns_and_unsubscribe(); seq_wraps_and_nothing_streams_without_hello();
@@ -714,6 +894,14 @@ int main(int argc, char **argv)
         t.send(linkCmd("lk1"));
         port.commitStatus = LinkStatus::CARD_CHANGED;
         t.send(linkCmd("lk2"));
+        FakeSync sp;
+        t.api.sync = &sp;
+        t.send(q("sync.begin", R"({"generation":"5","cursors":[{"profileId":"11","revision":"9007199254740992"}]})", "sb1"));
+        t.send(q("sync.page", R"({"syncId":"3","profileId":"11","index":0})", "sp1"));
+        t.send(cmd("sync.finish", R"({"syncId":"3"})", "sf1"));
+        t.send(cmd("sync.ackCloud", R"({"generation":"5","profileId":"11","throughRevision":"9007199254740994"})", "sa1"));
+        sp.status = SyncStatus::TRANSFER_EXPIRED;
+        t.send(q("sync.page", R"({"syncId":"3","profileId":"11","index":0})", "sp2"));
         std::string out;
         serializeJson(t.emitted, out);
         std::ofstream(argv[2]) << out;

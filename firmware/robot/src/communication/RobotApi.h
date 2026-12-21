@@ -39,6 +39,7 @@ public:
     // Call once after a card change is durably committed.
     void profileSelectionCommitted();
     void setLinkPort(product::LinkPort *port) { linkPort_ = port; }
+    void setSyncPort(product::SyncPort *port) { syncPort_ = port; }
 
     const char *firmwareVersion() override;
     product::State state() override;
@@ -54,6 +55,7 @@ public:
     product::Companion companion() override;
     const char *deviceName() override;
     product::LinkPort *linkPort() override { return linkPort_; }
+    product::SyncPort *syncPort() override { return syncPort_; }
 
 private:
     product::Activity activity() const;
@@ -69,6 +71,7 @@ private:
     CompanionSource companionSource_ = nullptr;
     void *companionContext_ = nullptr;
     product::LinkPort *linkPort_ = nullptr;
+    product::SyncPort *syncPort_ = nullptr;
     bool pairing_ = false;
     product::Activity lastActivity_ = product::Activity::IDLE;
     product::Owner lastOwner_ = product::Owner::NONE;
