@@ -71,6 +71,8 @@ const char *errName(Err e)
     }
 }
 
+std::string idString(uint64_t v) { return std::to_string((unsigned long long)v); }
+
 std::string sessionString(uint16_t id) { return "s" + std::to_string((unsigned)id); }
 
 // "s17" -> 17. Anything else is 0 = no session, which the robot never accepts.
@@ -374,6 +376,8 @@ void Protocol::onFrame(const char *text, uint32_t now)
         caps.add("telemetry.sensors");
         caps.add("feedback.honk");
         caps.add("feedback.led");
+        if (api_->companion().available)
+            caps.add("profile.active");
 #endif
         reply(true, out);
         return;
@@ -391,6 +395,21 @@ void Protocol::onFrame(const char *text, uint32_t now)
             d["remoteBatteryPct"] = st.remoteBatteryPct;
         else
             d["remoteBatteryPct"] = nullptr;
+#ifndef ELXIE_SYNC_FIXTURE
+        const Companion c = api_->companion();
+        if (c.available)
+        {
+            JsonObject x = d["companion"].to<JsonObject>();
+            x["robotId"] = idString(c.robotId);
+            x["name"] = api_->deviceName();
+            x["generation"] = idString(c.generation);
+            x["selectionRevision"] = idString(c.selectionRevision);
+            if (c.activeProfileId)
+                x["activeProfileId"] = idString(c.activeProfileId);
+            else
+                x["activeProfileId"] = nullptr;
+        }
+#endif
         reply(true, out);
         return;
     }
@@ -628,6 +647,24 @@ void Protocol::notifyActivityChanged(Activity activity)
     d["type"] = "event";
     d["name"] = "device.stateChanged";
     d["data"]["activity"] = activityName(activity);
+    sink_->sendControl(dump(d));
+}
+
+void Protocol::notifyProfileChanged(const Companion &c)
+{
+    if (!sink_ || !helloDone_ || !c.available)
+        return;
+    JsonDocument d;
+    d["v"] = 1;
+    d["type"] = "event";
+    d["name"] = "profile.changed";
+    JsonObject x = d["data"].to<JsonObject>();
+    x["generation"] = idString(c.generation);
+    x["selectionRevision"] = idString(c.selectionRevision);
+    if (c.activeProfileId)
+        x["activeProfileId"] = idString(c.activeProfileId);
+    else
+        x["activeProfileId"] = nullptr;
     sink_->sendControl(dump(d));
 }
 

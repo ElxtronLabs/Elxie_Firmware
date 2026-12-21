@@ -69,6 +69,9 @@ public:
     SyncRead syncCloudHead(uint32_t robotId, SyncCursor& out);
 
     mission::ProfileInfo active() override;
+    // Committed selection for the companion app. selectionRevision only ever increases within a
+    // generation. Returns false until a valid profile state is loaded. profileId 0 = none selected.
+    bool companionSelection(uint32_t& robotId, uint32_t& generation, uint64_t& revision, uint32_t& profileId);
     uint32_t allocateAttemptId() override;
     bool read(uint32_t profileId, uint32_t generation, mission::ProgressView& out) override;
     mission::CommitReply commit(const mission::Candidate& candidate) override;

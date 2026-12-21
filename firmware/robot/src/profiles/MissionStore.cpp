@@ -553,6 +553,17 @@ mission::ProfileInfo MissionStore::active() {
     return {true, state_.robotId, state_.generation, state_.activeId};
 }
 
+bool MissionStore::companionSelection(uint32_t& robotId, uint32_t& generation,
+                                      uint64_t& revision, uint32_t& profileId) {
+    collect();
+    if (!ready_ || !state_.robotId || !state_.generation) return false;
+    robotId = state_.robotId;
+    generation = state_.generation;
+    revision = state_.syncRevision;
+    profileId = activeChild() ? state_.activeId : 0;
+    return true;
+}
+
 uint32_t MissionStore::allocateAttemptId() {
     collect();
     if (!activeChild() || mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return 0;

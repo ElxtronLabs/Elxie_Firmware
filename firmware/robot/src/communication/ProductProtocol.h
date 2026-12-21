@@ -52,6 +52,18 @@ struct SensorSample
     uint32_t ageMs = 0;        // how old the readings are when they are sent
 };
 
+// Identity and physical profile selection for the companion app. Not available (the default)
+// until the profile store has restored a valid state. Ids are numeric on the robot and decimal
+// strings on the wire. activeProfileId 0 = no child selected.
+struct Companion
+{
+    bool available = false;
+    uint32_t robotId = 0;
+    uint32_t generation = 0;
+    uint64_t selectionRevision = 0;
+    uint32_t activeProfileId = 0;
+};
+
 // What the robot provides. Every call is made from the main loop.
 class Api
 {
@@ -68,6 +80,8 @@ public:
     virtual Err honk(uint16_t durationMs) = 0;
     virtual Err setLedColor(uint8_t r, uint8_t g, uint8_t b) = 0;
     virtual SensorSample sensors() = 0;
+    virtual Companion companion() { return {}; }
+    virtual const char *deviceName() { return "ELXIE"; }
 };
 
 // Where frames go. sendStream keeps only the latest frame per key (0 status, 1 sensors).
@@ -99,6 +113,8 @@ public:
     void notifyActivityChanged(Activity activity);
     void notifyOwnerChanged(Owner owner, OwnerReason reason, uint16_t sessionId);
     void notifyStopped(StopReason reason);
+    // After the selection is durably committed. Sent only once the app has said hello.
+    void notifyProfileChanged(const Companion &companion);
 
     bool handshakeDone() const { return helloDone_; }
 

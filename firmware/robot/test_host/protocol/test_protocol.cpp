@@ -49,6 +49,8 @@ struct FakeApi : Api
     Err honk(uint16_t d) override { honks++; lastDur = d; return honkErr; }
     Err setLedColor(uint8_t r, uint8_t g, uint8_t b) override { leds++; lastR = r; lastG = g; lastB = b; return ledErr; }
     SensorSample sensors() override { return sample; }
+    Companion comp;
+    Companion companion() override { return comp; }
 };
 
 struct Rec : Sink
@@ -156,6 +158,49 @@ static void get_state_reports_the_robot()
     t.api.st.remoteBatteryPct = -1;
     r = t.send(cmd("device.getState", "{}", "q2", "query"));
     CHECK(r["data"]["remoteBatteryPct"].isNull());
+}
+
+static void companion_capability_state_and_change_event()
+{
+    // No companion state: no capability and no companion object.
+    Rig none;
+    JsonDocument r = none.send(cmd("device.getState", "{}", "q0", "query"));
+    CHECK(r["data"]["companion"].isNull());
+    none.rec.control.clear();
+    none.event([&] { none.p.notifyProfileChanged(Companion{}); });
+    CHECK(none.rec.control.empty());
+
+    Rig t(false);
+    t.api.comp = Companion{true, 4242, 3, 7, 0};
+    t.p.notifyProfileChanged(t.api.comp);
+    CHECK(t.rec.control.empty());                            // nothing before hello
+    r = t.send(R"({"v":1,"type":"cmd","id":"h","name":"device.hello","data":{"client":{"name":"t","version":"1"},"protocol":{"major":1,"minor":0}}})");
+    bool adv = false;
+    for (JsonVariant c : r["data"]["capabilities"].as<JsonArray>()) adv |= !strcmp(c | "", "profile.active");
+    CHECK(adv && r["data"]["capabilities"].size() == 7 && !strcmp(r["data"]["firmware"] | "", "3.0.0"));
+    t.rec.control.clear();
+
+    r = t.send(cmd("device.getState", "{}", "q1", "query"));
+    JsonObject c = r["data"]["companion"];
+    CHECK(!strcmp(c["robotId"] | "", "4242") && !strcmp(c["name"] | "", "ELXIE") && !strcmp(c["generation"] | "", "3"));
+    CHECK(!strcmp(c["selectionRevision"] | "", "7") && c["activeProfileId"].isNull());
+
+    // A committed switch: the state a client reads afterwards matches the event it was sent.
+    t.api.comp = Companion{true, 4242, 3, 8, 91};
+    t.rec.control.clear();
+    t.event([&] { t.p.notifyProfileChanged(t.api.comp); });
+    CHECK(t.rec.control.size() == 1);
+    JsonDocument e = Rig::parse(t.rec.control[0]);
+    CHECK(!strcmp(e["name"] | "", "profile.changed") && !strcmp(e["data"]["selectionRevision"] | "", "8"));
+    CHECK(!strcmp(e["data"]["activeProfileId"] | "", "91") && !strcmp(e["data"]["generation"] | "", "3"));
+    r = t.send(cmd("device.getState", "{}", "q2", "query"));
+    CHECK(!strcmp(r["data"]["companion"]["activeProfileId"] | "", "91") &&
+          !strcmp(r["data"]["companion"]["selectionRevision"] | "", "8"));
+    // Disconnect forgets the handshake: no events until the next hello.
+    t.p.onDisconnect();
+    t.rec.control.clear();
+    t.p.notifyProfileChanged(t.api.comp);
+    CHECK(t.rec.control.empty());
 }
 
 static void free_ride_entry_and_exit()
@@ -475,6 +520,7 @@ int main(int argc, char **argv)
 {
     const std::string dir = argc > 1 ? argv[1] : "../../../../contracts";
     before_hello_only_stop_works(); hello_negotiates_version(); get_state_reports_the_robot();
+    companion_capability_state_and_change_event();
     free_ride_entry_and_exit(); acquire_drive_release(); invalid_drive_frames_never_reach_the_robot();
     feedback_commands(); telemetry_status_always_sensors_only_for_the_owner();
     subscribe_when_app_already_owns_and_unsubscribe(); seq_wraps_and_nothing_streams_without_hello();
@@ -504,6 +550,9 @@ int main(int argc, char **argv)
         t.send(cmd("activity.startFreeRide", "{}", "f2"));
         t.send(cmd("telemetry.unsubscribe", R"({"groups":["sensors"]})", "u1"));
         t.event([&] { t.p.notifyActivityChanged(Activity::IDLE); });
+        t.api.comp = Companion{true, 4242, 3, 9, 91};
+        t.send(cmd("device.getState", "{}", "q9", "query"));
+        t.event([&] { t.p.notifyProfileChanged(t.api.comp); });
         std::string out;
         serializeJson(t.emitted, out);
         std::ofstream(argv[2]) << out;

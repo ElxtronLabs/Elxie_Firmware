@@ -32,6 +32,12 @@ public:
     // robot-side changes (activity, owner, stops) reported to the app.
     void loop(bool pairingActive);
     void onAppDisconnected(); // forget what the app was told
+    // Where the committed physical selection comes from (the profile store). Without it the
+    // robot does not advertise profile.active.
+    using CompanionSource = bool (*)(void *context, product::Companion &out);
+    void setCompanionSource(CompanionSource source, void *context) { companionSource_ = source; companionContext_ = context; }
+    // Call once after a card change is durably committed.
+    void profileSelectionCommitted();
 
     const char *firmwareVersion() override;
     product::State state() override;
@@ -44,6 +50,8 @@ public:
     product::Err honk(uint16_t durationMs) override;
     product::Err setLedColor(uint8_t r, uint8_t g, uint8_t b) override;
     product::SensorSample sensors() override;
+    product::Companion companion() override;
+    const char *deviceName() override;
 
 private:
     product::Activity activity() const;
@@ -56,6 +64,8 @@ private:
     LedController *leds_ = nullptr;
     BuzzerController *buzzer_ = nullptr;
     product::Protocol *protocol_ = nullptr;
+    CompanionSource companionSource_ = nullptr;
+    void *companionContext_ = nullptr;
     bool pairing_ = false;
     product::Activity lastActivity_ = product::Activity::IDLE;
     product::Owner lastOwner_ = product::Owner::NONE;

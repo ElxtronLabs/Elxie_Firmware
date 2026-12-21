@@ -109,6 +109,20 @@ void RobotApi::loop(bool pairingActive)
     }
 }
 
+Companion RobotApi::companion()
+{
+    Companion c;
+    if (companionSource_ && companionSource_(companionContext_, c) && c.robotId && c.generation)
+        c.available = true;
+    else
+        c = Companion{};
+    return c;
+}
+
+const char *RobotApi::deviceName() { return DEVICE_NAME; }
+
+void RobotApi::profileSelectionCommitted() { protocol_->notifyProfileChanged(companion()); }
+
 const char *RobotApi::firmwareVersion() { return FIRMWARE_VERSION; }
 
 State RobotApi::state()

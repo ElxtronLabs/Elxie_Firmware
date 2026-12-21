@@ -119,6 +119,12 @@ static bool routeProfileCard(int8_t card)
     return true;
 }
 
+static bool readCompanion(void *context, product::Companion &out)
+{
+    return static_cast<profiles::MissionStore*>(context)->companionSelection(
+        out.robotId, out.generation, out.selectionRevision, out.activeProfileId);
+}
+
 static void serviceProfileSwitch()
 {
     if (profileSwitch == SwitchPhase::Idle) return;
@@ -141,6 +147,8 @@ static void serviceProfileSwitch()
 
     profileSwitch = SwitchPhase::Idle;
     robotController.finishProfileSwitch();
+    // Only a durably committed change is reported; a repeat insertion never gets here.
+    if (result == Selection::Selected) robotApi.profileSelectionCommitted();
     if (result != Selection::Selected && result != Selection::Unchanged)
         localMenu.profileSwitchFailed();
 }
@@ -217,6 +225,9 @@ void setup()
     controllerManager.begin(&robotController);
     robotApi.begin(robotController, controllerManager, sensorManager, ledController, buzzerController, productProtocol);
     productProtocol.begin(&robotApi, &bleSink);
+#ifndef ELXIE_SIM_PROFILES
+    robotApi.setCompanionSource(readCompanion, &missionStore);
+#endif
 
     // Elxie Blocks engine (needs the HAL above; adds its BLE service in bleManager.begin)
     blocks::begin(ledController, displayController, robotController);
