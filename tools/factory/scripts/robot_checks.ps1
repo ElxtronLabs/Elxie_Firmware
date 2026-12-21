@@ -122,10 +122,13 @@ if ($Action -eq "calgrid") {
     Write-Host "2/3  SPEED RUN: ELXIE drives from the START pad straight up the column to square 2." -ForegroundColor Yellow
     Write-Host "     Clear the column, hold the USB cable loose behind ELXIE, be ready to lift it to stop." -ForegroundColor Yellow
     Read-Host "Place ELXIE on the START pad below square 14, in line with the column, facing up (towards square 2). Press Enter to start"
+    $pct = Read-Host "Grid speed in % (Enter = 20; lower if it fails with 'speed still rising')"
+    if ($pct -notmatch "^\s*\d+\s*$") { $pct = "20" }
+    $pct = $pct.Trim()
     $null = $sp.ReadExisting()
-    $sp.WriteLine("gridcal speed")
+    $sp.WriteLine("gridcal speed $pct")
     $res = ReadUntil "^GRIDCAL SPEED (OK|FAILED)" 25
-    if (-not ($res -match "^GRIDCAL SPEED OK")) { Fail "speed run: check ELXIE started centred on 14 facing up and the column is clean" }
+    if (-not ($res -match "^GRIDCAL SPEED OK")) { Fail "speed run: see the GRIDLINE / GRIDGAP lines above; start on the START pad facing up, column clean" }
 
     Write-Host ""
     Write-Host "3/3  STOP TRIM: 3 single steps (14 -> 10 -> 6 -> 2). After each step, measure from the" -ForegroundColor Yellow

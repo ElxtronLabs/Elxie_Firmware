@@ -3,7 +3,7 @@
 // Forward card is unchanged. See docs/firmware/GRID_CALIBRATION.md.
 //
 //   gridcal line start | done   line sensors on the mat (slide ELXIE by hand, no motors)
-//   gridcal speed               drive from the START pad up to square 2, measure mm/s, save
+//   gridcal speed [pct]         drive from the START pad up to square 2 at pct % (default 20), measure mm/s, save
 //   gridtrim <mm> | reset       ELXIE stopped <mm> past the square centre (negative: short)
 //   gridstep                    one square forward
 //   gridturn left | right       quarter turn on the spot

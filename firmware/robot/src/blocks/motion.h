@@ -20,7 +20,7 @@ class Motion {
   uint32_t followLine(float speed, float secs);                    // secs 0 = until a junction
   uint32_t joystickDrive(float secs);                              // secs 0 = until stopped
   // One grid square forward (or the speed calibration run), lines + calibrated speed: see grid_step.h
-  uint32_t gridStep(float mmPerS, float trimMm, bool calibrate);
+  uint32_t gridStep(float mmPerS, float trimMm, bool calibrate, uint8_t speedPct);
   const grid::Step& gridState() const { return grid_; }
   void setBrakeOnStop(bool brake) { brakeOnStop_ = brake; }
   void stop();

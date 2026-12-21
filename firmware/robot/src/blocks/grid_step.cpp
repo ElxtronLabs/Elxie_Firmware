@@ -16,8 +16,9 @@ const char* resultName(Result r) {
   return "?";
 }
 
-void Step::start(float mmPerS, float trimMm, bool calibrate) {
+void Step::start(float mmPerS, float trimMm, bool calibrate, uint8_t speedPct) {
   calibrate_ = calibrate;
+  speedPct_ = speedPct;
   mmPerS_ = calibrate ? 0 : mmPerS;
   trimMm_ = trimMm;
   // Step: a line already under the bar is the one to cross (ELXIE is short of the square).
@@ -128,7 +129,7 @@ Output Step::update(const Input& in) {
     case DONE:
       break;
   }
-  return {(float)GRID_SPEED, RUNNING};
+  return {(float)speedPct_, RUNNING};
 }
 
 float Step::gapMmPerS(uint8_t gap) const {

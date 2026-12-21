@@ -111,7 +111,11 @@
 #define GRID_SIZE          4       // squares per side (outer edge to outer edge = 4*275 + 5*20 = 1200 mm)
 #define GRID_START_SQUARE  14      // bottom row, second from the left
 #define GRID_SENSOR_OFFSET_MM 48   // line sensor bar ahead of the wheel axle (estimate; gridtrim corrects)
-#define GRID_SPEED         35      // %, one speed for the whole step (the speed calibration is for this speed)
+#define GRID_SPEED_DEFAULT 20      // %, one speed for the whole step. 35 % was ~0.65 m/s and still speeding up
+                                   // after 2 s (robot test 21 Dec 2026). gridcal speed <pct> picks another;
+                                   // the chosen speed is saved with its calibration and used by gridstep.
+#define GRID_SPEED_MIN     12
+#define GRID_SPEED_MAX     50
 #define GRID_LINE_MIN_SENSORS 3    // this many of the 8 line sensors on black = a grid line
 #define GRID_LINE_MAX_MM   60      // black longer than this is not a 2 cm grid line
 #define GRID_SEEK_MAX_MM   (GRID_PITCH_MM + 60)  // no line within this: stop ("no line")
@@ -126,7 +130,7 @@
 #define GRID_CAL_TIMEOUT_MS 15000
 #define GRID_CAL_GAP_MAX_MS 5000   // no line this long during the run (speed not known yet): stop
 #define GRID_CAL_MAX_SPREAD_PCT 10 // the 2 gaps must agree this closely (%)
-#define GRID_MMPS_MIN      40      // sane measured speed at GRID_SPEED, mm/s
+#define GRID_MMPS_MIN      40      // sane measured speed, mm/s
 #define GRID_MMPS_MAX      800
 
 // ---------------------------------------------------------------- Ultrasonic (HC-SR04)

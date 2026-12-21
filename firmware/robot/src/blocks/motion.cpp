@@ -88,8 +88,8 @@ uint32_t Motion::joystickDrive(float secs) {
   return newJob(JOYSTICK);
 }
 
-uint32_t Motion::gridStep(float mmPerS, float trimMm, bool calibrate) {
-  grid_.start(mmPerS, trimMm, calibrate);
+uint32_t Motion::gridStep(float mmPerS, float trimMm, bool calibrate, uint8_t speedPct) {
+  grid_.start(mmPerS, trimMm, calibrate, speedPct);
   startYaw_ = sensors.state().yaw;
   return newJob(grid_.running() ? GRID : IDLE);
 }
@@ -196,7 +196,7 @@ void Motion::update(uint32_t dtMs) {
     }
     case GRID: {
       grid::Input in;
-      in.speedFrac = (outL_ + outR_) * 0.5f / GRID_SPEED;  // ramped output of the last tick
+      in.speedFrac = (outL_ + outR_) * 0.5f / grid_.speedPct();  // ramped output of the last tick
       in.lineCount = 0;
       for (uint8_t i = 0; i < 8; ++i) in.lineCount += sensors.lineAt(i) ? 1 : 0;
       in.dtMs = dtMs;

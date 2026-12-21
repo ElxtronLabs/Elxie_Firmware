@@ -17,7 +17,7 @@ namespace gridcmd {
 
 struct Cal {
   uint8_t magic = 0xD2;
-  uint8_t speedPct = GRID_SPEED;  // the speed the run was measured at; other speed = not valid
+  uint8_t speedPct = GRID_SPEED_DEFAULT;  // the speed the run was measured at; gridstep drives at it
   uint16_t reserved = 0;
   float mmPerS = 0;               // 0 = speed not calibrated
   float trimMm = 0;
@@ -31,6 +31,7 @@ enum Job : uint8_t { NONE, STEP, SPEED_RUN, TURN_LEFT, TURN_RIGHT };
 static Job g_job = NONE;
 static uint32_t g_token = 0;
 static bool g_lineCal = false;
+static uint8_t g_runPct = GRID_SPEED_DEFAULT;  // speed of the running speed run
 
 static const uint8_t kLineCh[8] = IR_LINE_CHANNELS;
 
@@ -39,9 +40,9 @@ static bool save(const Cal& c) { return storage::saveBlob(kPath, &c, sizeof c); 
 void begin() {
   Cal c;
   if (storage::loadBlob(kPath, &c, sizeof c) && c.magic == 0xD2) {
-    if (c.speedPct != GRID_SPEED || c.mmPerS < GRID_MMPS_MIN || c.mmPerS > GRID_MMPS_MAX) c.mmPerS = 0;
+    if (c.speedPct < GRID_SPEED_MIN || c.speedPct > GRID_SPEED_MAX) c.speedPct = GRID_SPEED_DEFAULT, c.mmPerS = 0;
+    if (c.mmPerS < GRID_MMPS_MIN || c.mmPerS > GRID_MMPS_MAX) c.mmPerS = 0;
     if (c.trimMm > GRID_TRIM_MAX_MM || c.trimMm < -GRID_TRIM_MAX_MM) c.trimMm = 0;
-    c.speedPct = GRID_SPEED;
     g_cal = c;
   }
   Serial.printf("[Grid] %s (speed %.1f mm/s, trim %.0f mm)\n",
@@ -51,7 +52,7 @@ void begin() {
 static void printState() {
   Serial.printf("GRID square %u heading %s%s | speed %.1f mm/s at %d%% | trim %.0f mm | %s\n", g_nav.square,
                 grid::headingName(g_nav.heading), g_navKnown ? "" : " (not sure: gridreset or gridplace)",
-                g_cal.mmPerS, GRID_SPEED, g_cal.trimMm, g_cal.mmPerS > 0 ? "calibrated" : "speed not calibrated");
+                g_cal.mmPerS, g_cal.speedPct, g_cal.trimMm, g_cal.mmPerS > 0 ? "calibrated" : "speed not calibrated");
 }
 
 static void showSquare(const char* big) {
@@ -124,14 +125,21 @@ void run(const char* line) {
     Serial.println("GRID BUSY line calibration (send gridcal line done)");
     return;
   }
-  if (!strcmp(line, "gridcal speed")) {
+  if (!strcmp(line, "gridcal speed") || !strncmp(line, "gridcal speed ", 14)) {
+    unsigned pct = GRID_SPEED_DEFAULT;
+    if (line[13] == ' ' && (sscanf(line + 14, "%u", &pct) != 1 || pct < GRID_SPEED_MIN || pct > GRID_SPEED_MAX)) {
+      Serial.printf("GRIDCAL SPEED FAILED use gridcal speed [%d-%d] (%%, default %d)\n", GRID_SPEED_MIN, GRID_SPEED_MAX,
+                    GRID_SPEED_DEFAULT);
+      return;
+    }
+    g_runPct = (uint8_t)pct;
     g_nav.reset();  // the run starts on the START pad below square 14, facing up
     g_navKnown = true;
-    g_token = motion.gridStep(0, 0, true);
+    g_token = motion.gridStep(0, 0, true, g_runPct);
     g_job = SPEED_RUN;
     face.message("Grid speed", "driving 3 squares");
     Serial.printf("GRIDCAL SPEED START from the START pad facing up: %d run-up + %d timed lines at %d%%\n",
-                  GRID_CAL_RUNUP_LINES, GRID_CAL_LINES, GRID_SPEED);
+                  GRID_CAL_RUNUP_LINES, GRID_CAL_LINES, g_runPct);
     return;
   }
   if (!strncmp(line, "gridtrim ", 9)) {
@@ -194,7 +202,7 @@ void run(const char* line) {
       Serial.printf("GRID OFF MAT square %u heading %s: not moving\n", g_nav.square, grid::headingName(g_nav.heading));
       return;
     }
-    g_token = motion.gridStep(g_cal.mmPerS, g_cal.trimMm, false);
+    g_token = motion.gridStep(g_cal.mmPerS, g_cal.trimMm, false, g_cal.speedPct);
     g_job = STEP;
     return;
   }
@@ -222,6 +230,10 @@ static void printLines(const grid::Step& st, bool speedRun) {
     }
     if (st.result() == grid::UNEVEN || st.result() == grid::OK)
       Serial.printf("GRIDGAP gaps differ %.1f%% (limit %d%%)\n", st.gapSpreadPct(), GRID_CAL_MAX_SPREAD_PCT);
+    const float g1 = st.gapMmPerS(0), g2 = st.gapMmPerS(1);
+    if (st.result() == grid::UNEVEN && g1 > 0 && g2 > g1)
+      Serial.printf("GRIDGAP speed still rising: lower the speed (gridcal speed %d) or start further back on the pad\n",
+                    st.speedPct() > GRID_SPEED_MIN + 5 ? st.speedPct() - 5 : GRID_SPEED_MIN);
   } else if (st.lineWidthMm() > 0) {
     Serial.printf("GRIDLINE width %.0f mm\n", st.lineWidthMm());
   }
@@ -251,7 +263,8 @@ void tick() {
   if (job == SPEED_RUN) {
     Cal c = g_cal;
     c.mmPerS = st.mmPerS();
-    c.speedPct = GRID_SPEED;
+    c.speedPct = g_runPct;
+    c.trimMm = c.speedPct == g_cal.speedPct ? c.trimMm : 0;  // a trim found at another speed doesn't apply
     g_nav.square = 2;  // 14 -> 10 -> 6 -> 2
     g_navKnown = true;
     if (!save(c)) {
@@ -261,7 +274,7 @@ void tick() {
     g_cal = c;
     showSquare("Grid speed OK");
     Serial.printf("GRIDCAL SPEED OK %.1f mm/s at %d%% (gaps differ %.1f%%), now on square %u\n", g_cal.mmPerS,
-                  GRID_SPEED, st.gapSpreadPct(), g_nav.square);
+                  g_cal.speedPct, st.gapSpreadPct(), g_nav.square);
     return;
   }
   if (g_navKnown) g_nav.forward();

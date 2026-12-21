@@ -17,7 +17,7 @@ Squares 1-16, row by row from the top left. Start: square 14 (bottom row, second
 
 ## How a step works (no wheel encoders)
 
-1. Drive straight at `GRID_SPEED` (35 %), held straight by the gyro.
+1. Drive straight at the grid speed (default 20 %, `GRID_SPEED_DEFAULT`; the speed chosen in the speed run is saved and used), held straight by the gyro.
 2. The next line counts when 3 or more of the 8 line sensors see black for 2 readings in a row (one noisy reading does not count). A line already under the sensor bar at the start counts too (not in the speed run: it must see white first, so the START pad print never counts).
 3. From the line's leading edge, drive on 205.5 mm + trim: the sensor bar is about 48 mm ahead of the wheel axle (`GRID_SENSOR_OFFSET_MM`, an estimate the trim corrects), so the axle ends on the next square's centre. Distance = calibrated speed x time.
 4. Every step re-syncs on its own line, so errors don't add up from square to square.
@@ -34,16 +34,18 @@ Robot on USB, Home firmware, serial monitor closed, mat flat in even light.
 2. **Speed run:** ELXIE on the START pad below square 14, in line with the column, facing up. It crosses the bottom border as a run-up (the motors are still speeding up, so this line is not timed), then times the 2 gaps between lines 14/10, 10/6 and 6/2 (exactly 295 mm each) and stops centred on square 2. Saves mm/s in `/gridcal.bin`. Fails if the gaps differ by more than 10 % or the speed is outside 40-800 mm/s. It prints each line (`GRIDLINE 2 at 1840 ms, 6 of 8 sensors black`) and each gap's speed (`GRIDGAP 1: 151.2 mm/s`) before the result.
 
    First robot test (21 Dec 2026), starting on square 14: line sensors OK, but the speed run failed with uneven gaps while stopping correctly on the 3rd line, so all lines were seen and the speed changed between gaps. Likely cause: the motors were still speeding up after only 9 cm, hence the run-up from the START pad.
+
+   Second test (21 Dec 2026), from the START pad at 35 %: all lines clean (8 of 8 sensors), gaps 613 then 686 mm/s (11.2 % apart): still speeding up after almost 2 s at about 0.65 m/s. Too fast for the grid (a square every 0.45 s, 6.5 mm per 10 ms reading, cm of coasting), so the default is now 20 % and the speed can be chosen per run.
 3. **Stop trim:** ELXIE back on 14 facing up; 3 single steps. After each, measure from the centre of the wheels to the near edge of the black line ahead (centred = 137.5 mm). The tool averages how far it stopped past (+) or short (-) of the centre and saves the trim (limit ±60 mm).
 
-Redo it after changing the mat, wheels, motors or `GRID_SPEED` (a saved speed measured at another `GRID_SPEED` is ignored).
+Redo it after changing the mat, wheels or motors. Changing the speed (`gridcal speed <pct>`) resets the trim, so redo step 3 after it.
 
 ## USB serial commands (115200 baud)
 
 | Command | What it does |
 |---|---|
 | `gridcal line start` / `gridcal line done` | Line sensor calibration by hand (no motors); prints each sensor's white/black. `GRIDCAL LINE OK` / `FAILED sensors ...` |
-| `gridcal speed` | Speed run from the START pad facing up. Prints `GRIDLINE` / `GRIDGAP` lines, then `GRIDCAL SPEED OK 152.3 mm/s at 35% (gaps differ 1.2%), now on square 2` |
+| `gridcal speed [pct]` | Speed run from the START pad facing up, at pct % (12-50, default 20); the speed is saved and `gridstep` uses it. If the gaps keep getting faster it suggests a lower speed. Prints `GRIDLINE` / `GRIDGAP` lines, then `GRIDCAL SPEED OK 152.3 mm/s at 35% (gaps differ 1.2%), now on square 2` |
 | `gridtrim <mm>` | ELXIE stopped `<mm>` past the centre (negative = short): trim is corrected and saved. `gridtrim reset` sets it to 0 |
 | `gridstep` | One square forward. Prints `GRIDLINE 1 at ... ms` and the line width, then `GRID STEP OK square 10 heading up line 21 mm` |
 | `gridturn left` / `right` | Quarter turn on the spot (gyro). `GRID TURN OK heading left` |

@@ -34,7 +34,7 @@ static std::vector<Band> mat() {
 }
 
 struct Sim {
-  float vTrue = 150;      // mm/s at GRID_SPEED
+  float vTrue = 150;      // mm/s at the step speed
   float offTrue = GRID_SENSOR_OFFSET_MM;
   float coastMm = 0;      // rolls on after stopping
   std::vector<Band> bands = mat();
@@ -54,12 +54,12 @@ struct Sim {
   }
 
   grid::Result run(grid::Step& st, float mmPerS, float trim, bool cal) {
-    st.start(mmPerS, trim, cal);
+    st.start(mmPerS, trim, cal, GRID_SPEED_DEFAULT);
     out = 0;
     vel = 0;
     for (int t = 0; t < 4000; ++t) {
       const uint32_t dt = 10;
-      grid::Input in{lineCount(u + offTrue), out / GRID_SPEED, dt};
+      grid::Input in{lineCount(u + offTrue), out / GRID_SPEED_DEFAULT, dt};
       const grid::Output o = st.update(in);
       if (o.result != grid::RUNNING) {
         out = 0;
@@ -69,7 +69,7 @@ struct Sim {
       }
       const float step = 400.0f * dt / 1000.0f;  // MOTOR_RAMP_PER_S
       out = o.speed > out ? fminf(o.speed, out + step) : o.speed;
-      const float target = vTrue * out / GRID_SPEED;
+      const float target = vTrue * out / GRID_SPEED_DEFAULT;
       vel = lagS > 0 ? vel + (target - vel) * fminf(1.0f, dt / 1000.0f / lagS) : target;
       u += vel * dt / 1000.0f;
     }

@@ -1,9 +1,9 @@
 // Grid mat step (Adventure 2 "Forward = one square"): pure logic, no hardware, so it is
 // tested on the PC (test_host/grid). Motion feeds it, every control tick, how many of the
-// 8 line sensors see black and how fast the wheels are being driven (fraction of GRID_SPEED),
+// 8 line sensors see black and how fast the wheels are being driven (fraction of the step speed),
 // and drives at the speed it returns.
 //
-// No wheel encoders: distance = calibrated speed (mm/s at GRID_SPEED) x time. The step
+// No wheel encoders: distance = calibrated speed (mm/s at the step speed) x time. The step
 // re-syncs on the next line's leading edge, so errors don't add up from square to square.
 //
 // Mat: GRID_SQUARE_MM white squares, GRID_LINE_MM black lines, GRID_PITCH_MM centre to
@@ -27,7 +27,7 @@ const char* resultName(Result r);
 
 struct Input {
   uint8_t lineCount;  // line sensors seeing black (0..8)
-  float speedFrac;    // wheels' actual drive / GRID_SPEED (0 while starting, ~1 at speed)
+  float speedFrac;    // wheels' actual drive / step speed (0 while starting, ~1 at speed)
   uint32_t dtMs;
 };
 
@@ -48,8 +48,9 @@ constexpr float afterLeadMm() { return GRID_PITCH_MM - (GRID_SQUARE_MM / 2.0f - 
 
 class Step {
  public:
-  // mmPerS: calibrated speed at GRID_SPEED. calibrate = measure it instead (speed run).
-  void start(float mmPerS, float trimMm, bool calibrate);
+  // speedPct: drive speed (%). mmPerS: calibrated speed at speedPct. calibrate = measure it instead.
+  void start(float mmPerS, float trimMm, bool calibrate, uint8_t speedPct);
+  uint8_t speedPct() const { return speedPct_; }
   Output update(const Input& in);
   bool running() const { return phase_ != DONE; }
   bool calibrating() const { return calibrate_; }
@@ -69,6 +70,7 @@ class Step {
   Phase phase_ = DONE;
   Result result_ = OK;
   bool calibrate_ = false;
+  uint8_t speedPct_ = GRID_SPEED_DEFAULT;
   bool armed_ = false;    // off any line since the last one (step: true at start, a line under the bar counts)
   bool widthDone_ = false;
   uint8_t linesSeen_ = 0;
