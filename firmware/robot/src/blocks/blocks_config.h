@@ -97,6 +97,16 @@
 #define CARD_DRIVE_SECS    1       // seconds, Forward / Back cards
 #define CARD_HINT_MS       2500    // "Insert START card first" stays this long
 
+// ---------------------------------------------------------------- Grid mat (Adventure 2)
+// Measured on the printed mat (Dec 2026): 4 x 4 white squares numbered 1-16, black lines
+// between and around them, start on square 14 facing up. Not used yet: the Forward card
+// still drives CARD_DRIVE_SECS. Planned: Forward = cross the next line, stop centred.
+#define GRID_SQUARE_MM     275     // white square side
+#define GRID_LINE_MM       20      // black line width
+#define GRID_PITCH_MM      (GRID_SQUARE_MM + GRID_LINE_MM)   // 295: one Forward, centre to centre
+#define GRID_SIZE          4       // squares per side (outer edge to outer edge = 4*275 + 5*20 = 1200 mm)
+#define GRID_START_SQUARE  14      // bottom row, second from the left
+
 // ---------------------------------------------------------------- Ultrasonic (HC-SR04)
 #define PIN_US_TRIG        15
 #define PIN_US_ECHO        16      // 5 V sensor: needs a divider on ECHO

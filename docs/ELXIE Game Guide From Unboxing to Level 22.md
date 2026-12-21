@@ -153,7 +153,7 @@ ELXIE asks for food. The child feeds it one card, for example Spin. ELXIE makes 
 
 ### How to play every Card Magic mission
 
-1. Turn the mat to the **grid side** (4 × 4 squares, each about 25 cm, size printed on each square).
+1. Turn the mat to the **grid side**: 4 × 4 white squares numbered 1 to 16, each 27.5 cm, separated by 2 cm black lines (29.5 cm from one square's centre to the next; the grid is 120 cm across the outer edges). ELXIE starts on square 14, facing up the mat, with the START pad below it.
 2. Insert the mission's **challenge card**. It tells ELXIE the mission, and shows the child where ELXIE starts and which way it faces.
 3. Place ELXIE on the start square, and put the cut-out pieces where the challenge card shows.
 4. Plan: lay instruction cards on the strip, in order, up to 5.
@@ -162,9 +162,11 @@ ELXIE asks for food. The child feeds it one card, for example Spin. ELXIE makes 
 7. Mistake? **Oops** removes the last card; **Clear** starts over.
 8. ELXIE checks where it ended up and celebrates or encourages.
 
-**Movement rules:** Forward = exactly one square (ELXIE stops on the next grid line). Turn left / right = a quarter turn on the spot. So "Forward, Forward, Forward, Forward" is always exactly 1 metre.
+**Movement rules:** Forward = exactly one square, 29.5 cm: ELXIE crosses the next grid line and stops centred in the new square. Turn left / right = a quarter turn on the spot. So "Forward, Forward, Forward" is always 88.5 cm. From square 14 only 3 squares lie ahead (14 → 10 → 6 → 2); a Forward that would cross the outer border gets an "off the mat" face instead.
 
-### The missions (grid squares counted from the start; ELXIE faces up the mat)
+### The missions (grid squares counted from the start on square 14; ELXIE faces up the mat)
+
+On the mat: cake 2.3 = square 2; star 2.5 = square 5; rock 2.6 = square 10, target 2.6 = square 7.
 
 **Mission 2.1: Dance Party** (about 4 min)
 
@@ -188,7 +190,7 @@ ELXIE asks for food. The child feeds it one card, for example Spin. ELXIE makes 
 - **Example:** Forward → Forward → Forward → Go.
 - **Win:** ELXIE ends on the cake's square.
 - **Bonus ★★★:** add Happy at the end to celebrate.
-- **Learns:** counting and distance (3 squares = 75 cm).
+- **Learns:** counting and distance (3 squares = 88.5 cm).
 
 **Mission 2.4: Guess Where!** (about 4 min)
 
@@ -356,5 +358,5 @@ Later updates (after the beta) add new adventures from level 23 onward.
 - [ ] How road missions start (this guide assumes "insert challenge card, place ELXIE, pat its head").
 - [ ] The celebration for each mission and the bigger one for the Licence: faces, lights, sounds.
 - [ ] Whether the Licence is also a printed certificate in the box.
-- [ ] Grid size (20 or 25 cm) after the robot test.
+- [x] Grid size: decided 21 Dec 2026 from the printed mat: 27.5 cm white squares, 2 cm lines, 29.5 cm per square.
 - [ ] Edge sensors: kept with a sunlight fix, or ELXIE declared a floor-play toy.

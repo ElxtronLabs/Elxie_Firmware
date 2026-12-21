@@ -93,7 +93,7 @@ The Game Guide remains the detailed source for setup, examples, learning goals a
 | 2.5 Catch the Star | End two squares ahead and one left, using at least one turn | Second route |
 | 2.6 Dodge the Rock (checkride) | Reach target two ahead and one right without entering rock square one ahead | Optional app: edit one block, send and run changed program |
 
-Adventure 1 requires no challenge cards or phone. Exact mission initiation is open. Adventure 2 uses challenge cards, a 4×4 grid mat, cutouts and an instruction strip of up to five cards. Instruction cards include Forward, Left, Right, Spin, Beep and Happy; Go executes, Oops removes the last instruction and Clear resets the sequence. Forward means one grid square; left/right mean a quarter turn in place. Final grid size (20 or 25 cm) and detection/calibration are pending hardware tests. Do not substitute simulated success for physical verification in real-device demonstrations.
+Adventure 1 requires no challenge cards or phone. Exact mission initiation is open. Adventure 2 uses challenge cards, a 4×4 grid mat, cutouts and an instruction strip of up to five cards. Instruction cards include Forward, Left, Right, Spin, Beep and Happy; Go executes, Oops removes the last instruction and Clear resets the sequence. Forward means one grid square; left/right mean a quarter turn in place. Grid (printed mat, 21 Dec 2026): 27.5 cm white squares and 2 cm black lines, so one Forward is 29.5 cm centre to centre; squares are numbered 1–16 and ELXIE starts on 14 facing up. Line detection and stopping calibration are pending hardware tests. Do not substitute simulated success for physical verification in real-device demonstrations.
 
 ### Later curriculum
 
@@ -158,7 +158,7 @@ Workflow: approve core draft → read-only audit → classify retain/refactor/ex
 | BLE/remote/program contracts, compatibility, control arbitration, disconnect and emergency stop behavior | Architecture/protocol design before motor integration |
 | Profile linking, first boot without a profile, deletion/re-linking, sync conflict handling, local storage and recovery | Architecture/protocol design |
 | Pet score starting value, activity rewards, decay, active/inactive profile rules, sleep/charging | Product and architecture design |
-| Mission start flows, second-star checks, physical detection thresholds, grid size, edge sensors and celebrations | Gameplay/hardware testing |
+| Mission start flows, second-star checks, physical detection thresholds, edge sensors and celebrations (grid size decided 21 Dec 2026: 29.5 cm pitch) | Gameplay/hardware testing |
 | Weekly challenge timing, parent access alternatives, printed Licence | Later feature design |
 | Investor demo date, available hardware/card/mat inventory, developer ownership | Team planning |
 
