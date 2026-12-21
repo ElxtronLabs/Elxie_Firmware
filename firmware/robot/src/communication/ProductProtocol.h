@@ -207,6 +207,7 @@ private:
     Api *api_ = nullptr;
     Sink *sink_ = nullptr;
     bool helloDone_ = false;
+    bool autoStatus_ = false; // this connection advertised sync.progress and telemetry.status
     // One profile.link save can be running at a time; its reply goes out when the save settles.
     bool linkPending_ = false;
     bool syncStarted_ = false; // status stream already started by a successful sync.finish

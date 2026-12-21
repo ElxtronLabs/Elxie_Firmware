@@ -265,6 +265,7 @@ void Protocol::onDisconnect()
     if (fixture_) fixture_->close();
 #endif
     helloDone_ = false;
+    autoStatus_ = false;
     linkPending_ = false;
     syncStarted_ = false;
     if (api_ && api_->linkPort())
@@ -456,7 +457,10 @@ void Protocol::onFrame(const char *text, uint32_t now)
         if (api_->linkPort() && api_->linkPort()->ready())
             caps.add("profile.link");
         if (api_->syncPort() && api_->syncPort()->ready())
+        {
             caps.add("sync.progress");
+            autoStatus_ = true;
+        }
 #endif
         reply(true, out);
         return;
@@ -841,6 +845,11 @@ void Protocol::onFrame(const char *text, uint32_t now)
             fail("INVALID_MESSAGE");
             return;
         }
+        if (autoStatus_ && (mask & G_STATUS))
+        {
+            fail("INVALID_STATE");
+            return;
+        }
         if (mask & G_STATUS)
             subStatus_ = true;
         if (mask & G_SENSORS)
@@ -862,6 +871,11 @@ void Protocol::onFrame(const char *text, uint32_t now)
         if (!parseGroups(data["groups"], mask))
         {
             fail("INVALID_MESSAGE");
+            return;
+        }
+        if (autoStatus_ && (mask & G_STATUS))
+        {
+            fail("INVALID_STATE");
             return;
         }
         if (mask & G_STATUS)
@@ -939,11 +953,14 @@ void Protocol::tick(uint32_t now)
         x["uptimeMs"] = now;
         x["robotBatteryPct"] = st.robotBatteryPct;
         x["remoteConnected"] = st.remoteConnected;
-        if (st.remoteBatteryPct >= 0)
+        // A value and its age describe the same fresh report, or both are null.
+        const bool freshRemote = st.remoteBatteryPct >= 0 && st.remoteBatteryPct <= 100 &&
+                                 st.remoteBatteryAgeMs >= 0 && st.remoteBatteryAgeMs <= 10000;
+        if (freshRemote)
             x["remoteBatteryPct"] = st.remoteBatteryPct;
         else
             x["remoteBatteryPct"] = nullptr;
-        if (st.remoteBatteryAgeMs >= 0)
+        if (freshRemote)
             x["remoteBatteryAgeMs"] = st.remoteBatteryAgeMs;
         else
             x["remoteBatteryAgeMs"] = nullptr;

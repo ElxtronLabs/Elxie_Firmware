@@ -1,5 +1,6 @@
 // Host tests for the product protocol engine, driven by the shared contract fixtures.
 #include "ProductProtocol.h"
+#include "../../src/profiles/CompanionSync.h"
 #include <ArduinoJson.h>
 #include <cstdio>
 #include <cstring>
@@ -66,7 +67,7 @@ struct FakeSync : SyncPort
 struct FakeApi : Api
 {
     FakePort *port = nullptr;
-    FakeSync *sync = nullptr;
+    SyncPort *sync = nullptr;
     SyncPort *syncPort() override { return sync; }
     LinkPort *linkPort() override { return port; }
     State st;
@@ -109,9 +110,10 @@ struct FakeApi : Api
 struct Rec : Sink
 {
     std::vector<std::string> control;
+    std::vector<std::string> ordered;
     std::vector<std::pair<uint8_t, std::string>> stream;
-    void sendControl(const std::string &f) override { control.push_back(f); }
-    void sendStream(uint8_t k, const std::string &f) override { stream.push_back({k, f}); }
+    void sendControl(const std::string &f) override { control.push_back(f); ordered.push_back(f); }
+    void sendStream(uint8_t k, const std::string &f) override { stream.push_back({k, f}); ordered.push_back(f); }
 };
 
 struct Rig
@@ -310,6 +312,222 @@ static void link_waits_for_the_save_and_announces_a_new_selection()
 }
 
 static std::string q(const char *name, const char *data, const char *id) { return cmd(name, data, id, "query"); }
+
+// Exercise the protocol gate against the actual full-roster completion checks.
+struct VitalSource : profiles::SyncSource
+{
+    profiles::SyncSnapshot snap;
+    bool unavailable = false;
+    VitalSource()
+    {
+        snap.cursor = {77, 5, 10};
+        snap.childCount = 2;
+        snap.children[0].profileId = 11;
+        snap.children[1].profileId = 22;
+        for (auto &child : snap.children)
+        {
+            child.progress.bestStars[0] = 1;
+            child.evidence[0] = 1;
+        }
+    }
+    bool robotId(uint32_t &out) override { out = 77; return true; }
+    profiles::SyncRead head(uint32_t, profiles::SyncCursor &out) override
+    {
+        out = snap.cursor;
+        return unavailable ? profiles::SyncRead::Unavailable : profiles::SyncRead::Ok;
+    }
+    profiles::SyncRead changes(profiles::SyncCursor, profiles::MissionChanges &out) override
+    {
+        out = {}; out.through = snap.cursor; // the no-change delta case
+        return profiles::SyncRead::Ok;
+    }
+    profiles::SyncRead snapshot(uint32_t, uint32_t, profiles::SyncSnapshot &out) override
+    { out = snap; return profiles::SyncRead::Ok; }
+    profiles::CloudResult confirmCloud(profiles::SyncCursor) override { return profiles::CloudResult::Failed; }
+    profiles::SyncRead cloudHead(uint32_t, profiles::SyncCursor &out) override
+    { out = {77, 5, 0}; return profiles::SyncRead::Ok; }
+};
+
+static JsonDocument vitalFrames;
+static void saveVitalFrames(Rig &t)
+{
+    for (JsonVariant frame : t.emitted.as<JsonArray>()) vitalFrames.add(frame);
+}
+static std::string beginVital(Rig &t, bool unchanged = false)
+{
+    JsonDocument r = t.send(q("sync.begin", unchanged ?
+        R"({"generation":"5","cursors":[{"profileId":"11","revision":"10"},{"profileId":"22","revision":"10"}]})" :
+        R"({"generation":null,"cursors":[]})", "begin"));
+    CHECK(r["ok"] == true);
+    return r["data"]["syncId"] | "";
+}
+static JsonDocument finishVital(Rig &t, const std::string &sid)
+{
+    return t.send(cmd("sync.finish", ("{\"syncId\":\"" + sid + "\"}").c_str(), "finish"));
+}
+static void pageVital(Rig &t, const std::string &sid, const char *pid)
+{
+    const std::string data = "{\"syncId\":\"" + sid + "\",\"profileId\":\"" + pid + "\",\"index\":0}";
+    JsonDocument r = t.send(q("sync.page", data.c_str(), "page"));
+    CHECK(r["ok"] == true);
+}
+
+static void vital_empty_and_unchanged_sync()
+{
+    for (bool unchanged : {false, true})
+    {
+        VitalSource source;
+        if (!unchanged) source.snap.childCount = 0;
+        profiles::CompanionSync sync(source);
+        Rig t(false); t.api.sync = &sync;
+        JsonDocument r = t.send(kHello);
+        CHECK(advertises(r, "sync.progress") && advertises(r, "telemetry.status"));
+        t.tick(2000); CHECK(t.rec.stream.empty());
+        const std::string sid = beginVital(t, unchanged);
+        r = Rig::parse(t.rec.control.back());
+        CHECK(r["data"]["profiles"].size() == (unchanged ? 2 : 0));
+        JsonArray children = r["data"]["profiles"].as<JsonArray>();
+        for (JsonObject child : children)
+            CHECK(child["recordCount"] == 0 && !strcmp(child["mode"] | "", "delta"));
+        t.tick(2000); CHECK(t.rec.stream.empty());
+        r = finishVital(t, sid);
+        CHECK(r["ok"] == true && r["data"]["statusStreaming"] == true);
+        CHECK(t.rec.stream.empty()); // finish only queues its response
+        t.tick(0);
+        CHECK(t.rec.stream.size() == 1 && t.rec.stream.back().first == 0);
+        CHECK(Rig::parse(t.rec.ordered[t.rec.ordered.size() - 2])["id"] == "finish");
+        CHECK(Rig::parse(t.rec.ordered.back())["name"] == "telemetry.status");
+        r = finishVital(t, sid); CHECK(r["ok"] == true);
+        t.tick(999); CHECK(t.rec.stream.size() == 1);
+        t.tick(1); CHECK(t.rec.stream.size() == 2);
+        CHECK(Rig::parse(t.rec.stream.back().second)["data"]["seq"] == 1);
+        // Cloud is unavailable and no cloud ack is required to start status.
+        CHECK(source.snap.cursor.revision == 10);
+        saveVitalFrames(t);
+    }
+}
+
+static void vital_incomplete_reconnect_and_later_sync()
+{
+    VitalSource source;
+    profiles::CompanionSync sync(source);
+    Rig t(false); t.api.sync = &sync; t.sendHello();
+    source.unavailable = true;
+    JsonDocument r = t.send(q("sync.begin", R"({"generation":null,"cursors":[]})", "busy"));
+    CHECK(!strcmp(err(r), "INVALID_STATE"));
+    t.tick(2000); CHECK(t.rec.stream.empty());
+    source.unavailable = false;
+    std::string sid = beginVital(t);
+    r = finishVital(t, sid); CHECK(!strcmp(err(r), "INVALID_STATE"));
+    pageVital(t, sid, "11");
+    r = finishVital(t, sid); CHECK(!strcmp(err(r), "INVALID_STATE"));
+    t.tick(2000); CHECK(t.rec.stream.empty()); // B has not been served
+    t.p.onDisconnect(); t.tick(2000); t.sendHello();
+    r = finishVital(t, sid); CHECK(!strcmp(err(r), "TRANSFER_EXPIRED"));
+    t.tick(2000); CHECK(t.rec.stream.empty()); // abandoned transfer cannot open gate
+    sid = beginVital(t);
+    pageVital(t, sid, "11"); pageVital(t, sid, "22");
+    ++source.snap.cursor.generation;
+    r = finishVital(t, sid); CHECK(!strcmp(err(r), "TRANSFER_EXPIRED"));
+    t.tick(2000); CHECK(t.rec.stream.empty()); // changed generation invalidated served pages
+    sid = beginVital(t);
+    pageVital(t, sid, "11"); pageVital(t, sid, "22");
+    r = finishVital(t, sid); CHECK(r["ok"] == true);
+    t.tick(0); CHECK(t.rec.stream.size() == 1);
+    // A later incomplete/failed/manual sync leaves cadence and sequence intact.
+    t.tick(500);
+    sid = beginVital(t);
+    r = finishVital(t, sid); CHECK(!strcmp(err(r), "INVALID_STATE"));
+    t.tick(499); CHECK(t.rec.stream.size() == 1);
+    t.tick(1); CHECK(t.rec.stream.size() == 2);
+    CHECK(Rig::parse(t.rec.stream.back().second)["data"]["seq"] == 1);
+    pageVital(t, sid, "11"); pageVital(t, sid, "22");
+    r = finishVital(t, sid); CHECK(r["ok"] == true);
+    t.tick(0); CHECK(t.rec.stream.size() == 2);
+    t.tick(1000); CHECK(t.rec.stream.size() == 3);
+    CHECK(Rig::parse(t.rec.stream.back().second)["data"]["seq"] == 2);
+    t.p.onDisconnect(); t.sendHello();
+    const size_t n = t.rec.stream.size();
+    t.tick(2000); CHECK(t.rec.stream.size() == n);
+    r = finishVital(t, sid); CHECK(!strcmp(err(r), "TRANSFER_EXPIRED"));
+    sid = beginVital(t);
+    pageVital(t, sid, "11"); pageVital(t, sid, "22");
+    r = finishVital(t, sid); CHECK(r["ok"] == true);
+    t.tick(0); CHECK(t.rec.stream.size() == n + 1);
+    CHECK(t.api.acquires == 0 && t.api.starts == 0 && t.api.drives == 0);
+    saveVitalFrames(t);
+}
+
+static void vital_explicit_status_is_atomic_and_capability_scoped()
+{
+    FakeSync sync;
+    Rig t(false); t.api.sync = &sync; t.sendHello();
+    t.api.st.owner = Owner::APP;
+    // Temporary storage unavailability must not turn this connection back into P2.
+    sync.isReady = false;
+    t.sendHello();
+    for (const char *op : {"telemetry.subscribe", "telemetry.unsubscribe"})
+    {
+        for (const char *groups : {R"({"groups":["status"]})", R"({"groups":["sensors","status"]})"})
+        {
+            JsonDocument r = t.send(cmd(op, groups));
+            CHECK(r["ok"] == false && !strcmp(err(r), "INVALID_STATE"));
+        }
+    }
+    t.tick(2000); CHECK(t.rec.stream.empty()); // rejected mixed subscribe did not add sensors
+    JsonDocument r = t.send(cmd("telemetry.subscribe", R"({"groups":["sensors"]})"));
+    CHECK(r["ok"] == true); t.tick(0);
+    CHECK(t.rec.stream.size() == 1 && t.rec.stream.back().first == 1);
+    sync.isReady = true;
+    r = t.send(cmd("sync.finish", R"({"syncId":"3"})")); CHECK(r["ok"] == true);
+    for (const char *op : {"telemetry.subscribe", "telemetry.unsubscribe"})
+    {
+        for (const char *groups : {R"({"groups":["status"]})", R"({"groups":["status","sensors"]})"})
+        {
+            r = t.send(cmd(op, groups));
+            CHECK(!strcmp(err(r), "INVALID_STATE"));
+        }
+    }
+    t.tick(1000);
+    CHECK(t.rec.stream.size() == 3 && t.rec.stream[1].first == 0 && t.rec.stream[2].first == 1);
+    r = t.send(cmd("telemetry.unsubscribe", R"({"groups":["sensors"]})")); CHECK(r["ok"] == true);
+    t.tick(1000); CHECK(t.rec.stream.size() == 4 && t.rec.stream.back().first == 0);
+    saveVitalFrames(t);
+
+    t.p.onDisconnect(); sync.isReady = false; t.sendHello();
+    r = t.send(cmd("telemetry.subscribe", R"({"groups":["status"]})")); CHECK(r["ok"] == true);
+    t.rec.stream.clear(); t.tick(0); CHECK(t.rec.stream.size() == 1);
+    r = t.send(cmd("telemetry.unsubscribe", R"({"groups":["status"]})")); CHECK(r["ok"] == true);
+    t.tick(1000); CHECK(t.rec.stream.size() == 1); // P2 explicit unsubscribe still stops status
+}
+
+static void vital_status_fields_and_freshness()
+{
+    FakeSync sync;
+    Rig t(false); t.api.sync = &sync; t.sendHello();
+    t.send(cmd("sync.finish", R"({"syncId":"3"})"));
+    struct { int16_t pct; int32_t age; bool fresh; } cases[] = {
+        {-1, -1, false}, {0, 0, true}, {100, 10000, true}, {55, 10001, false},
+        {-1, 123, false}, {55, -1, false}, {101, 1, false}};
+    for (auto c : cases)
+    {
+        t.api.st.remoteConnected = true;
+        t.api.st.remoteBatteryPct = c.pct; t.api.st.remoteBatteryAgeMs = c.age;
+        t.tick(1000);
+        JsonDocument r = Rig::parse(t.rec.stream.back().second);
+        JsonObject d = r["data"].as<JsonObject>();
+        CHECK(d.size() == 6 && d["seq"].is<uint16_t>() && d["uptimeMs"] == t.now);
+        CHECK(d["robotBatteryPct"] == 80 && d["remoteConnected"] == true);
+        CHECK(d["remoteBatteryPct"].isNull() == !c.fresh && d["remoteBatteryAgeMs"].isNull() == !c.fresh);
+        if (c.fresh) CHECK(d["remoteBatteryPct"] == c.pct && d["remoteBatteryAgeMs"] == c.age);
+    }
+    // Unsigned uptime arithmetic preserves cadence across millis() rollover.
+    t.now = UINT32_MAX - 500; t.tick(0);
+    size_t n = t.rec.stream.size();
+    t.tick(999); CHECK(t.rec.stream.size() == n);
+    t.tick(1); CHECK(t.rec.stream.size() == n + 1);
+    saveVitalFrames(t);
+}
 
 static void sync_capability_only_when_ready()
 {
@@ -856,6 +1074,8 @@ int main(int argc, char **argv)
     link_capability_only_when_ready(); begin_link_replies_and_maps_errors();
     link_replies_validates_and_maps_errors(); link_waits_for_the_save_and_announces_a_new_selection();
     sync_capability_only_when_ready(); sync_begin_replies_and_validates(); sync_page_finish_and_ack();
+    vital_empty_and_unchanged_sync(); vital_incomplete_reconnect_and_later_sync();
+    vital_explicit_status_is_atomic_and_capability_scoped(); vital_status_fields_and_freshness();
     free_ride_entry_and_exit(); acquire_drive_release(); invalid_drive_frames_never_reach_the_robot();
     feedback_commands(); telemetry_status_always_sensors_only_for_the_owner();
     subscribe_when_app_already_owns_and_unsubscribe(); seq_wraps_and_nothing_streams_without_hello();
@@ -902,6 +1122,7 @@ int main(int argc, char **argv)
         t.send(cmd("sync.ackCloud", R"({"generation":"5","profileId":"11","throughRevision":"9007199254740994"})", "sa1"));
         sp.status = SyncStatus::TRANSFER_EXPIRED;
         t.send(q("sync.page", R"({"syncId":"3","profileId":"11","index":0})", "sp2"));
+        for (JsonVariant frame : vitalFrames.as<JsonArray>()) t.emitted.add(frame);
         std::string out;
         serializeJson(t.emitted, out);
         std::ofstream(argv[2]) << out;
