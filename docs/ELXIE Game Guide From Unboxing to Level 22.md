@@ -268,7 +268,7 @@ On the mat: cake 2.3 = square 2; star 2.5 = square 5; rock 2.6 = square 10, targ
 
 The child unfolds the last land on the mission map and opens the sealed envelope: **black tape, road templates (curves and a circle), speed cards (Slow, Medium, Fast), Adventure 4 challenge cards and family challenge cards.** The child now becomes a builder.
 
-**Land:** building ELXIE's world. **Time:** 50+ minutes, best over two or three days. **Needs:** ELXIE, the mat's road side, tape and templates, chart paper or a light floor. **No phone.** **Big idea:** I can build a world for a robot, and test and fix it. **New power:** road following with the 7 line sensors underneath.
+**Land:** building ELXIE's world. **Time:** 50+ minutes, best over two or three days. **Needs:** ELXIE, the mat's road side, tape and templates, chart paper or a light floor. **No phone.** **Big idea:** I can build a world for a robot, and test and fix it. **New power:** road following with the 8 line sensors underneath.
 
 **How every road mission starts:** insert the challenge card, place ELXIE on the road, and pat its head to start.
 

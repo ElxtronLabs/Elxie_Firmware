@@ -21,7 +21,7 @@ Firmware consequences:
 - Forward = drive until the line sensors cross the next 2 cm line, then roll a fixed distance (depends on sensor bar to wheel axle, to be measured) so ELXIE stops centred in the square. Re-syncing on each line stops drift adding up.
 - The 2 cm line is under the sensors for about 0.1 s at normal speed: enough at the current sampling rate.
 - Crossing the outer border means "off the mat": show a face instead of driving on.
-- The robot config lists 8 line channels (`IR_LINE_CHANNELS` 0-7); the guide says 7 line sensors. The 4 old downward edge sensors are now in the card slot, so there is no table-edge detection.
+- Sensors: 8 line sensors underneath (ch 0-7), 6 card-slot sensors (ch 14, 8, 10, 12, 13, 11) and 2 front edge sensors (ch 9, 15). The guide said 7 line sensors (corrected). Drop detection works at the front only, with none at the rear or sides.
 - Adventure 2 therefore depends on the downward line sensors (introduced to the child only in Adventure 4), including the open sunlight / edge sensor question.
 
 Constants: `GRID_SQUARE_MM`, `GRID_LINE_MM`, `GRID_PITCH_MM` in `firmware/robot/src/blocks/blocks_config.h` (not used yet).
