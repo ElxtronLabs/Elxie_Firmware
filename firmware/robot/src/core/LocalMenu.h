@@ -26,6 +26,7 @@ public:
     void reset();
     void greetProfile(const char* name);
     void profileSwitchFailed();
+    void showMissionNotice(const char* title, const char* detail);
 
     MenuScreen getScreen() const { return currentScreen; }
 
@@ -55,6 +56,8 @@ private:
     unsigned long lastFreeRideDraw = 0;
     unsigned long greetingStarted = 0;
     unsigned long greetingDuration = 0;
+    unsigned long missionNoticeStarted = 0;
+    bool showingMissionNotice = false;
     bool showingProfileSwitch = false;
     bool showingSlowProfileSwitch = false;
     unsigned long switchMessageStarted = 0;

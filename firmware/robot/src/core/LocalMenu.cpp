@@ -26,6 +26,7 @@ static constexpr GameEntry GAME_ENTRIES[] = {
 static constexpr uint8_t GAME_ENTRY_COUNT = sizeof GAME_ENTRIES / sizeof GAME_ENTRIES[0];
 
 static const unsigned long HOME_MENU_TIMEOUT_MS = 15000; // back to the eyes after this without input
+static const unsigned long MISSION_NOTICE_MS = 2500;
 static const uint8_t EYES_NEUTRAL = 0;                   // = elx::enums::face::NEUTRAL
 
 void LocalMenu::begin(DisplayController *display, RobotController *controller)
@@ -101,10 +102,24 @@ void LocalMenu::profileSwitchFailed()
     dirty = true;
 }
 
+void LocalMenu::showMissionNotice(const char* title, const char* detail)
+{
+    if (currentScreen == MenuScreen::GAME_ACTIVE)
+        currentScreen = MenuScreen::GAME_SELECT;
+    setFaceOwner(true);
+    face.message(title, detail);
+    missionNoticeStarted = millis();
+    showingMissionNotice = true;
+    shownEyes = 0xFF;
+    dirty = true;
+}
+
 void LocalMenu::update(bool batteryLow, bool remoteConnected, bool pairing, bool blush)
 {
     const TopLevelState mode = pRobotController ? pRobotController->getState().mode : TopLevelState::IDLE;
     if (pairing || batteryLow || mode != TopLevelState::IDLE) greetingDuration = 0;
+    if (pairing || mode != TopLevelState::IDLE || (pRobotController && pRobotController->profileSwitching()))
+        showingMissionNotice = false;
     if (pairing)
     {
         showingProfileSwitch = false;
@@ -156,6 +171,12 @@ void LocalMenu::update(bool batteryLow, bool remoteConnected, bool pairing, bool
     const unsigned long now = millis();
     if (greetingDuration && now - greetingStarted < greetingDuration) return;
     greetingDuration = 0;
+    if (showingMissionNotice)
+    {
+        if (now - missionNoticeStarted < MISSION_NOTICE_MS) return;
+        showingMissionNotice = false;
+        lastInputMs = now;
+    }
     if (!inMenuScreens())
     { // a game / Free Ride just ended: come back to its menu
         const bool fromGame = currentScreen != MenuScreen::FREE_RIDE_ACTIVE;
@@ -211,7 +232,7 @@ void LocalMenu::drawCarousel()
 
 void LocalMenu::handleInput(const InputEvent &event)
 {
-    if (greetingDuration || event.source != InputSource::ESP_NOW)
+    if (greetingDuration || showingMissionNotice || event.source != InputSource::ESP_NOW)
         return;
 
     // Home screen: the first remote input only wakes the menu from the eyes.

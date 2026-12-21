@@ -145,31 +145,33 @@ ELXIE leads this land itself: it introduces each mission on its face and with so
 
 ## 4. Feed Me, then Adventure 2: Card Magic (missions 5–10)
 
+Confirmed control clarification (2026-12-21): **START is the Go card** and executes the entered sequence. STOP has no defined gameplay role and is excluded; Oops 14 and Clear 15 remain separate controls: their artwork is now selected, but implementation is pending. Owl 12 and Turtle 13 are the selected profile designs. Challenge cards select a mission but do not execute its program. The temporary sequence may be shared between players; attempts and progress remain bound to the selected child. These are product requirements, not a claim that all controls are implemented.
+
 ### The Feed Me moment (not a mission)
 
-The child opens the pouch and finds: **instruction cards** (Forward ×5, Turn left ×2, Turn right ×2, Spin, Beep, Happy), **control cards** (Go, Oops, Clear), the **program strip** numbered 1 to 5, and **challenge cards** for Adventures 2 and 3 with cut-out mission pieces (cake, star, rock, target, guess token).
+The child opens the pouch and finds: **instruction cards** (Forward ×5, Turn left ×2, Turn right ×2, Spin, Beep, Happy), **control cards** (START/Go, Oops, Clear), the **program strip** numbered 1 to 5, and **challenge cards** for Adventures 2 and 3 with cut-out mission pieces (cake, star, rock, target, guess token).
 
-ELXIE asks for food. The child feeds it one card, for example Spin. ELXIE makes a happy chomp and spins. The child has just discovered that **a card is an instruction**.
+ELXIE asks for food. The child feeds it one card, for example Spin. ELXIE makes a happy chomp to accept the step; feeding START then makes it spin. The child has just discovered that **a card is an instruction**.
 
 ### How to play every Card Magic mission
 
-1. Turn the mat to the **grid side** (4 × 4 squares, each about 25 cm, size printed on each square).
+1. Use the confirmed **grid side**: 4 × 4 cells, 30 cm tape-centre spacing; 120 × 120 cm between opposite outer boundary tape centrelines. Number cells left-to-right, top-to-bottom, 1–16. The common start is cell 14 facing cell 10. See the [dimensioned mat](product/Elxie_Mat_30cm_Grid.jpeg).
 2. Insert the mission's **challenge card**. It tells ELXIE the mission, and shows the child where ELXIE starts and which way it faces.
 3. Place ELXIE on the start square, and put the cut-out pieces where the challenge card shows.
 4. Plan: lay instruction cards on the strip, in order, up to 5.
 5. Feed the cards into ELXIE one by one. Each gets a light and a face reaction.
-6. Feed **Go**. ELXIE performs the program step by step.
+6. Feed **START (Go)**. ELXIE performs the program step by step.
 7. Mistake? **Oops** removes the last card; **Clear** starts over.
 8. ELXIE checks where it ended up and celebrates or encourages.
 
-**Movement rules:** Forward = exactly one square (ELXIE stops on the next grid line). Turn left / right = a quarter turn on the spot. So "Forward, Forward, Forward, Forward" is always exactly 1 metre.
+**Movement targets (hardware calibration pending):** Forward = 30 cm from one cell centre to the next, measured at the drive-wheel axle midpoint; Back reverses by 30 cm. Turn left / right = a 90-degree turn on the spot. Three Forward steps from cell 14 target 10 → 6 → 2, a 90 cm displacement. Current timed card motion does not yet guarantee these distances. Robot length is about one cell, so check width/turn sweep and obstacle clearance; do not require the whole body to stay inside one cell during a turn.
 
 ### The missions (grid squares counted from the start; ELXIE faces up the mat)
 
 **Mission 2.1: Dance Party** (about 4 min)
 
 - **Play:** make ELXIE dance with at least 3 cards.
-- **Example:** Spin → Beep → Happy → Go.
+- **Example:** Spin → Beep → Happy → START.
 - **Win:** a program of at least 3 cards runs to the end.
 - **Bonus ★★★:** a dance of 5 cards, e.g. Spin → Beep → Turn left → Turn right → Happy.
 - **Learns:** a program is steps in order.
@@ -185,14 +187,14 @@ ELXIE asks for food. The child feeds it one card, for example Spin. ELXIE makes 
 **Mission 2.3: Find the Cake** (about 4 min)
 
 - **Setup:** the cake piece sits 3 squares ahead.
-- **Example:** Forward → Forward → Forward → Go.
+- **Example:** Forward → Forward → Forward → START.
 - **Win:** ELXIE ends on the cake's square.
 - **Bonus ★★★:** add Happy at the end to celebrate.
-- **Learns:** counting and distance (3 squares = 75 cm).
+- **Learns:** counting and distance (3 squares = 90 cm).
 
 **Mission 2.4: Guess Where!** (about 4 min)
 
-- **Play:** the challenge card starts a secret program stored in ELXIE. Before it runs, the child places the guess token where they think ELXIE will stop. Then ELXIE runs it.
+- **Play:** the challenge card selects a secret program stored in ELXIE. Before it runs, the child places the guess token where they think ELXIE will stop. Then the child feeds START and ELXIE runs it.
 - **Win:** the program runs; ELXIE asks "was your guess right?" and the child pats its head to answer.
 - **Bonus ★★★:** guess 2 different secret programs.
 - **Learns:** prediction: reading a program in your head.
@@ -200,7 +202,7 @@ ELXIE asks for food. The child feeds it one card, for example Spin. ELXIE makes 
 **Mission 2.5: Catch the Star** (about 5 min)
 
 - **Setup:** the star is 2 squares ahead and 1 to the left.
-- **Example:** Forward → Forward → Turn left → Forward → Go.
+- **Example:** Forward → Forward → Turn left → Forward → START.
 - **Win:** a program with at least 1 turn ends on the star.
 - **Bonus ★★★:** reach it by a second route: Turn left → Forward → Turn right → Forward → Forward.
 - **Learns:** direction and planning.
@@ -208,7 +210,7 @@ ELXIE asks for food. The child feeds it one card, for example Spin. ELXIE makes 
 **Mission 2.6: Dodge the Rock** (checkride, about 10 min)
 
 - **Setup:** the rock is 1 square ahead; the target is 2 ahead and 1 to the right.
-- **Example:** Turn right → Forward → Turn left → Forward → Forward → Go.
+- **Example:** Turn right → Forward → Turn left → Forward → Forward → START.
 - **Win:** ELXIE ends on the target and never entered the rock's square.
 - **Bonus ★★★ (optional, needs the app):** the app shows the same program as blocks; the child changes one block, sends it, and ELXIE runs the new version.
 - **Learns:** planning a complete program around an obstacle.
@@ -356,5 +358,5 @@ Later updates (after the beta) add new adventures from level 23 onward.
 - [ ] How road missions start (this guide assumes "insert challenge card, place ELXIE, pat its head").
 - [ ] The celebration for each mission and the bigger one for the Licence: faces, lights, sounds.
 - [ ] Whether the Licence is also a printed certificate in the box.
-- [ ] Grid size (20 or 25 cm) after the robot test.
+- [x] Grid dimensions confirmed by user image: 30 cm tape-centre pitch, 120 cm outer tape-centre span; movement calibration remains pending.
 - [ ] Edge sensors: kept with a sunlight fix, or ELXIE declared a floor-play toy.

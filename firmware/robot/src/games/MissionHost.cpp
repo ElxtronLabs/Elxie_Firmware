@@ -74,8 +74,10 @@ void MissionHost::cancel()
 {
     if (!active_)
         return;
-    runner_.cancel(millis());
-    Serial.println("[MISSION] cancelled");
+    const Phase previous = runner_.phase();
+    const StepResult result = runner_.cancel(millis());
+    if (previous != result.phase && result.phase == Phase::CANCELLED)
+        Serial.println("[MISSION] cancelled");
     if (leds_)
         leds_->setStripColor(0, 0, 0);
     ledOffAt_ = 0;
@@ -248,6 +250,12 @@ StepResult MissionHost::update(const Observation &obs)
     }
     if (!done_ && (r.phase == Phase::COMPLETED || r.phase == Phase::CANCELLED || r.phase == Phase::FAILED))
     {
+        if (r.phase == Phase::COMPLETED)
+            Serial.printf("[MISSION] %u completed with %u stars\n", (unsigned)id_, (unsigned)r.stars);
+        else if (r.phase == Phase::CANCELLED)
+            Serial.printf("[MISSION] %u cancelled after profile changed\n", (unsigned)id_);
+        else
+            Serial.printf("[MISSION] %u result could not be saved\n", (unsigned)id_);
         done_ = true;
         if (!endScreenUntil_)
             endScreenUntil_ = now + (r.phase == Phase::COMPLETED ? END_SCREEN_MS : 1500);
