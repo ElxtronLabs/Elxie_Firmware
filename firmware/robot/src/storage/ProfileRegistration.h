@@ -38,9 +38,15 @@ public:
     LinkResult pending(uint32_t robotId, uint32_t generation, profiles::PendingLink& out);
     LinkResult stage(const LinkIdentity& link, const char* displayName, uint8_t card);
     LinkReply confirm(const LinkIdentity& link, uint8_t confirmedCard);
+    // Companion flow: validates and links in one durable save, replacing any stale pending
+    // record. Either the whole child is saved or nothing is. Retrying a committed link with the
+    // same profile, name and card returns AlreadyRegistered; any other reuse returns Conflict.
+    LinkReply commit(const LinkIdentity& link, const char* displayName, uint8_t card);
 
 private:
     LinkResult open(uint32_t robotId, uint32_t generation, profiles::ProfileState& state);
+    LinkReply finish(profiles::ProfileState& state, const LinkIdentity& link, uint8_t card,
+                     const profiles::PendingLink& pending);
     ProfileBanks& banks_;
     uint32_t profileCardMask_;
 };

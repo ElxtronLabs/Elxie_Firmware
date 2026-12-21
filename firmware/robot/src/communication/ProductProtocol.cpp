@@ -71,6 +71,34 @@ const char *errName(Err e)
     }
 }
 
+const char *linkStatusName(LinkStatus s)
+{
+    switch (s)
+    {
+    case LinkStatus::BUSY: return "BUSY";
+    case LinkStatus::CARD_NOT_PRESENT: return "CARD_NOT_PRESENT";
+    case LinkStatus::CARD_CHANGED: return "CARD_CHANGED";
+    case LinkStatus::CARD_IN_USE: return "CARD_IN_USE";
+    case LinkStatus::LINK_EXPIRED: return "LINK_EXPIRED";
+    case LinkStatus::PROFILE_LIMIT: return "PROFILE_LIMIT";
+    case LinkStatus::INVALID_PROFILE: return "INVALID_PROFILE";
+    case LinkStatus::STORAGE_FAILURE: return "STORAGE_FAILURE";
+    default: return "INVALID_STATE";
+    }
+}
+
+// Characters, not bytes: the contract limit counts what the child typed. -1 = too long to store.
+int utf8Length(const char *s)
+{
+    if (strlen(s) > 64)
+        return -1;
+    int n = 0;
+    for (; *s; s++)
+        if ((static_cast<unsigned char>(*s) & 0xC0) != 0x80)
+            n++;
+    return n;
+}
+
 std::string idString(uint64_t v) { return std::to_string((unsigned long long)v); }
 
 std::string sessionString(uint16_t id) { return "s" + std::to_string((unsigned)id); }
@@ -202,6 +230,9 @@ void Protocol::onDisconnect()
     if (fixture_) fixture_->close();
 #endif
     helloDone_ = false;
+    linkPending_ = false;
+    if (api_ && api_->linkPort())
+        api_->linkPort()->connectionClosed();
     subStatus_ = subSensors_ = false;
     statusStarted_ = sensorsStarted_ = sensorsWasOn_ = false;
 }
@@ -255,7 +286,7 @@ void Protocol::onFrame(const char *text, uint32_t now)
     }
 
     // name -> expected type
-    enum { HELLO, GET_STATE, START_FR, STOP_FR, ACQUIRE, DRIVE, STOP, RELEASE, HONK, LED, SUB, UNSUB, NONE } op = NONE;
+    enum { HELLO, GET_STATE, START_FR, STOP_FR, ACQUIRE, DRIVE, STOP, RELEASE, HONK, LED, SUB, UNSUB, BEGIN_LINK, LINK, NONE } op = NONE;
     char expect = 'c'; // c cmd, q query, s stream
     if (!strcmp(name, "device.hello")) op = HELLO;
     else if (!strcmp(name, "device.getState")) { op = GET_STATE; expect = 'q'; }
@@ -267,6 +298,8 @@ void Protocol::onFrame(const char *text, uint32_t now)
     else if (!strcmp(name, "control.release")) op = RELEASE;
     else if (!strcmp(name, "feedback.honk")) op = HONK;
     else if (!strcmp(name, "feedback.setLedColor")) op = LED;
+    else if (!strcmp(name, "profile.beginLink")) op = BEGIN_LINK;
+    else if (!strcmp(name, "profile.link")) op = LINK;
     else if (!strcmp(name, "telemetry.subscribe")) op = SUB;
     else if (!strcmp(name, "telemetry.unsubscribe")) op = UNSUB;
 
@@ -378,6 +411,8 @@ void Protocol::onFrame(const char *text, uint32_t now)
         caps.add("feedback.led");
         if (api_->companion().available)
             caps.add("profile.active");
+        if (api_->linkPort() && api_->linkPort()->ready())
+            caps.add("profile.link");
 #endif
         reply(true, out);
         return;
@@ -411,6 +446,65 @@ void Protocol::onFrame(const char *text, uint32_t now)
         }
 #endif
         reply(true, out);
+        return;
+    }
+    case BEGIN_LINK:
+    {
+        LinkPort *port = api_->linkPort();
+        if (!port || !port->ready())
+        {
+            fail("INVALID_STATE");
+            return;
+        }
+        std::string linkId, cardId;
+        const LinkStatus ls = port->begin(linkId, cardId);
+        if (ls != LinkStatus::OK)
+        {
+            fail(linkStatusName(ls));
+            return;
+        }
+        JsonDocument out;
+        out["data"]["linkId"] = linkId;
+        out["data"]["cardId"] = cardId;
+        reply(true, out);
+        return;
+    }
+    case LINK:
+    {
+        LinkPort *port = api_->linkPort();
+        const char *lid = nullptr, *pid = nullptr, *nm = nullptr;
+        if (!strIn(data["linkId"], 1, 36, lid) || !strIn(data["profileId"], 1, 36, pid) ||
+            !strIn(data["name"], 1, 64, nm) || utf8Length(nm) < 1 || utf8Length(nm) > 14)
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        if (!port || !port->ready())
+        {
+            fail("INVALID_STATE");
+            return;
+        }
+        if (linkPending_)
+        {
+            fail("BUSY");
+            return;
+        }
+        std::string outProfile, outCard;
+        const Companion before = api_->companion();
+        const LinkStatus ls = port->commit(lid, pid, nm, outProfile, outCard);
+        if (ls == LinkStatus::PENDING)
+        {
+            linkPending_ = true;
+            linkReqId_ = id;
+            linkLinkId_ = lid;
+            linkProfileId_ = pid;
+            linkName_ = nm;
+            linkCompanionBefore_ = before;
+            return;
+        }
+        linkCompanionBefore_ = before;
+        linkReqId_ = id;
+        finishLink(ls, outProfile, outCard);
         return;
     }
     case START_FR:
@@ -569,10 +663,52 @@ void Protocol::onFrame(const char *text, uint32_t now)
     }
 }
 
+void Protocol::finishLink(LinkStatus s, const std::string &profileId, const std::string &cardId)
+{
+    JsonDocument out;
+    out["v"] = 1;
+    out["type"] = "res";
+    out["id"] = linkReqId_;
+    out["ok"] = s == LinkStatus::OK;
+    if (s == LinkStatus::OK)
+    {
+        out["data"]["profileId"] = profileId;
+        out["data"]["cardId"] = cardId;
+    }
+    else
+    {
+        JsonObject e = out["error"].to<JsonObject>();
+        e["code"] = linkStatusName(s);
+        e["retryable"] = false;
+    }
+    sink_->sendControl(dump(out));
+    if (s == LinkStatus::OK)
+    {
+        // A first link can select the child; tell the app once the reply is out.
+        const Companion now = api_->companion();
+        if (now.available && (now.selectionRevision != linkCompanionBefore_.selectionRevision ||
+                              now.activeProfileId != linkCompanionBefore_.activeProfileId))
+            notifyProfileChanged(now);
+    }
+}
+
 void Protocol::tick(uint32_t now)
 {
     if (!api_ || !sink_ || !helloDone_)
         return;
+    if (linkPending_)
+    {
+        LinkPort *port = api_->linkPort();
+        std::string outProfile, outCard;
+        const LinkStatus ls = port ? port->commit(linkLinkId_.c_str(), linkProfileId_.c_str(), linkName_.c_str(),
+                                                  outProfile, outCard)
+                                   : LinkStatus::INVALID_STATE;
+        if (ls != LinkStatus::PENDING)
+        {
+            linkPending_ = false;
+            finishLink(ls, outProfile, outCard);
+        }
+    }
     const State st = api_->state();
 
     if (subStatus_ && (!statusStarted_ || now - lastStatus_ >= STATUS_PERIOD_MS))

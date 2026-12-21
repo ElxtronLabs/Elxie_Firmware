@@ -528,6 +528,97 @@ static void testRegistrationWorker() {
     assert(!store.takeGreeting(greeting));
 }
 
+static void testRegistrationCommit() {
+    FaultFiles files;
+    ProfileBanks banks(files);
+    constexpr uint32_t cards = (uint32_t{1} << 3) | (uint32_t{1} << 12) | (uint32_t{1} << 13) | (uint32_t{1} << 14);
+    ProfileRegistration registration(banks, cards);
+    const LinkIdentity maya{100, 1, 11, 0x200000001ULL};
+    const LinkIdentity arun{100, 1, 22, 0x200000002ULL};
+    const LinkIdentity third{100, 1, 33, 0x200000003ULL};
+    assert(registration.commit(maya, "Maya", 12).result == LinkResult::Empty);
+    assert(banks.initialize({100, 1}));
+    assert(registration.commit(maya, "Maya", 3).result == LinkResult::Rejected);   // not a profile card
+    assert(registration.commit(maya, "", 12).result == LinkResult::Rejected);
+    assert(registration.commit({100, 2, 11, 1}, "Maya", 12).result == LinkResult::Rejected); // other generation
+    profiles::ProfileState state;
+    assert(banks.load(state) == LoadResult::Ready && !state.children[0].id && state.syncRevision == 0);
+
+    const auto first = registration.commit(maya, "Maya", 12);
+    assert(first.result == LinkResult::Registered && first.greeting.profileId == 11);
+    assert(banks.load(state) == LoadResult::Ready);
+    assert(state.children[0].id == 11 && state.children[0].card == 12 && state.activeId == 11);
+    assert(state.children[0].linkTransactionId == maya.transactionId && !state.pendingLink.transactionId);
+    assert(strcmp(state.children[0].displayName, "Maya") == 0 && state.syncRevision == 1);
+
+    // Retry of the committed link writes nothing; any other reuse is a conflict.
+    unsigned writes = files.writes;
+    assert(registration.commit(maya, "Maya", 12).result == LinkResult::AlreadyRegistered);
+    assert(files.writes == writes);
+    assert(registration.commit(maya, "Mayo", 12).result == LinkResult::Conflict);
+    assert(registration.commit({100, 1, 99, maya.transactionId}, "Maya", 12).result == LinkResult::Conflict);
+    assert(registration.commit(maya, "Maya", 13).result == LinkResult::Conflict);
+    assert(files.writes == writes);
+
+    // Card or profile already in use, and a stale pending record that must not block.
+    assert(registration.commit(arun, "Arun", 12).result == LinkResult::Rejected);
+    assert(registration.commit({100, 1, 11, 0x200000009ULL}, "Arun", 13).result == LinkResult::Rejected);
+    assert(registration.stage({100, 1, 44, 0x2000000AAULL}, "Old", 14) == LinkResult::PendingConfirmation);
+
+    // A write that fails before reaching storage leaves the second child unlinked.
+    files.failWrite = files.writes + 1;
+    files.writeBeforeFailure = false;
+    assert(registration.commit(arun, "Arun", 13).result == LinkResult::StorageError);
+    assert(banks.load(state) == LoadResult::Ready && !state.children[1].id);
+    assert(state.pendingLink.transactionId == 0x2000000AAULL);   // untouched: the old record remains
+    files.failWrite = 0;
+
+    // A write that lands but reports failure is reconciled by reading the banks back.
+    files.failWrite = files.writes + 3;
+    files.writeBeforeFailure = true;
+    const auto landed = registration.commit(arun, "Arun", 13);
+    assert(landed.result == LinkResult::Registered);
+    files.failWrite = 0;
+    assert(banks.load(state) == LoadResult::Ready);
+    assert(state.children[1].id == 22 && state.children[1].card == 13 && state.activeId == 11);
+    assert(!state.pendingLink.transactionId && state.syncRevision == 2);
+
+    // Two children: a third is refused even with a free card pattern.
+    assert(registration.commit(third, "Third", 14).result == LinkResult::Rejected);
+}
+
+static void testCommitLinkWorker() {
+    FaultFiles files;
+    ProfileBanks banks(files);
+    ProfileRegistration registration(banks, (uint32_t{1} << 12) | (uint32_t{1} << 13));
+    profiles::MissionStore store(banks, nullptr, &registration);
+    const LinkIdentity maya{100, 1, 11, 700};
+    assert(!store.begin() && store.canProvision() && !store.linkReady());
+    assert(!store.commitLink(maya, "Maya", 12) && !store.stateView());
+    assert(store.requestProvision(100, 1));
+    store.service();
+    LinkResult reply;
+    assert(store.takeLinkResult(reply) && reply == LinkResult::Provisioned);
+    assert(store.linkReady() && store.stateView() && !store.stateView()->children[0].id);
+    assert(!store.commitLink({100, 2, 11, 700}, "Maya", 12));
+    assert(!store.commitLink(maya, "", 12));
+    assert(store.commitLink(maya, "Maya", 12));
+    assert(!store.stateView());                    // busy while the worker owns the snapshot
+    assert(!store.commitLink(maya, "Maya", 12));
+    assert(!store.takeLinkResult(reply));          // nothing before the worker has run
+    store.service();
+    assert(store.takeLinkResult(reply) && reply == LinkResult::Registered);
+    assert(!store.stateView());                    // the first child's attempt range is being reserved
+    store.service();
+    assert(store.stateView() && store.stateView()->children[0].id == 11 && store.active().profileId == 11);
+    profile_storage::ProfileGreeting greeting;
+    assert(store.takeGreeting(greeting) && strcmp(greeting.displayName, "Maya") == 0);
+    assert(store.commitLink(maya, "Maya", 12));
+    store.service();
+    assert(store.takeLinkResult(reply) && reply == LinkResult::AlreadyRegistered);
+    assert(!store.takeGreeting(greeting));
+}
+
 static void testProfileSelection(const profiles::ProfileState& initial) {
     using Selection = profiles::MissionStore::Selection;
     using mission::CommitStatus;
@@ -774,6 +865,8 @@ int main(int argc, char** argv) {
     testProgramWorker(old, argv[1]);
     testRegistration();
     testRegistrationWorker();
+    testRegistrationCommit();
+    testCommitLinkWorker();
     testProfileSelection(old);
     testOfflineSync(old);
     testSyncTransfer(old);

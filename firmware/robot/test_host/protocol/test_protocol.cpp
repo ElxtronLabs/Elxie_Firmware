@@ -5,6 +5,7 @@
 #include <cstring>
 #include <fstream>
 #include <functional>
+#include <memory>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -14,8 +15,25 @@ using namespace product;
 static int failures = 0;
 #define CHECK(c) do { if (!(c)) { printf("FAIL %s:%d  %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
+struct FakePort : LinkPort
+{
+    bool isReady = true;
+    LinkStatus beginStatus = LinkStatus::OK, commitStatus = LinkStatus::OK;
+    int begins = 0, commits = 0, closed = 0;
+    std::string lastLink, lastProfile, lastName;
+    bool ready() override { return isReady; }
+    LinkStatus begin(std::string &l, std::string &c) override { begins++; l = "777"; c = "5"; return beginStatus; }
+    LinkStatus commit(const char *l, const char *p, const char *n, std::string &op, std::string &oc) override
+    {
+        commits++; lastLink = l; lastProfile = p; lastName = n; op = p; oc = "5"; return commitStatus;
+    }
+    void connectionClosed() override { closed++; }
+};
+
 struct FakeApi : Api
 {
+    FakePort *port = nullptr;
+    LinkPort *linkPort() override { return port; }
     State st;
     Err startErr = Err::OK, stopErr = Err::OK, acquireErr = Err::OK, honkErr = Err::OK, ledErr = Err::OK;
     uint16_t session = 17;
@@ -120,6 +138,141 @@ static std::string cmd(const char *name, const char *data = "{}", const char *id
 static const char *err(JsonDocument &d) { return d["error"]["code"] | ""; }
 
 // ------------------------------------------------------------------ scenarios
+
+static bool advertises(JsonDocument &r, const char *cap)
+{
+    for (JsonVariant c : r["data"]["capabilities"].as<JsonArray>())
+        if (!strcmp(c | "", cap)) return true;
+    return false;
+}
+static const char *kHello = R"({"v":1,"type":"cmd","id":"h","name":"device.hello","data":{"client":{"name":"t","version":"1"},"protocol":{"major":1,"minor":0}}})";
+static std::string linkCmd(const char *id, const char *name = "Mia", const char *link = "777", const char *profile = "91")
+{
+    return std::string(R"({"v":1,"type":"cmd","id":")") + id + R"(","name":"profile.link","data":{"linkId":")" + link +
+           R"(","profileId":")" + profile + R"(","name":")" + name + R"("}})";
+}
+
+static void link_capability_only_when_ready()
+{
+    Rig none(false);
+    CHECK(!advertises(*std::make_unique<JsonDocument>(none.send(kHello)), "profile.link"));
+    FakePort port;
+    port.isReady = false;
+    Rig a(false);
+    a.api.port = &port;
+    JsonDocument r = a.send(kHello);
+    CHECK(!advertises(r, "profile.link"));
+    port.isReady = true;
+    a.p.onDisconnect();
+    r = a.send(kHello);
+    CHECK(advertises(r, "profile.link"));
+    // Not ready later: both operations are refused with INVALID_STATE.
+    port.isReady = false;
+    r = a.send(cmd("profile.beginLink", "{}", "b1"));
+    CHECK(!strcmp(err(r), "INVALID_STATE") && port.begins == 0);
+    r = a.send(linkCmd("l1"));
+    CHECK(!strcmp(err(r), "INVALID_STATE") && port.commits == 0);
+}
+
+static void begin_link_replies_and_maps_errors()
+{
+    FakePort port;
+    Rig t;
+    t.api.port = &port;
+    JsonDocument r = t.send(cmd("profile.beginLink", "{}", "b1"));
+    CHECK(r["ok"] == true && !strcmp(r["data"]["linkId"] | "", "777") && !strcmp(r["data"]["cardId"] | "", "5"));
+    struct { LinkStatus s; const char *code; } rows[] = {
+        {LinkStatus::INVALID_STATE, "INVALID_STATE"}, {LinkStatus::BUSY, "BUSY"},
+        {LinkStatus::CARD_NOT_PRESENT, "CARD_NOT_PRESENT"}, {LinkStatus::CARD_IN_USE, "CARD_IN_USE"},
+        {LinkStatus::PROFILE_LIMIT, "PROFILE_LIMIT"}};
+    for (auto &row : rows)
+    {
+        port.beginStatus = row.s;
+        r = t.send(cmd("profile.beginLink", "{}", "b2"));
+        CHECK(r["ok"] == false && !strcmp(err(r), row.code));
+    }
+    // beginLink is a command: sending it as a query is malformed.
+    r = t.send(cmd("profile.beginLink", "{}", "b3", "query"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+}
+
+static void link_replies_validates_and_maps_errors()
+{
+    FakePort port;
+    Rig t;
+    t.api.port = &port;
+    JsonDocument r = t.send(linkCmd("l1"));
+    CHECK(r["ok"] == true && !strcmp(r["data"]["profileId"] | "", "91") && !strcmp(r["data"]["cardId"] | "", "5"));
+    CHECK(port.lastLink == "777" && port.lastName == "Mia");
+    // 14 characters pass even when multi-byte; 15 or none are malformed and never reach the port.
+    int before = port.commits;
+    r = t.send(linkCmd("l2", "\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9\u00e9"));
+    CHECK(r["ok"] == true && port.commits == before + 1);
+    before = port.commits;
+    r = t.send(linkCmd("l3", "123456789012345"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+    r = t.send(linkCmd("l4", ""));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
+    r = t.send(R"({"v":1,"type":"cmd","id":"l5","name":"profile.link","data":{"linkId":"777","name":"Mia"}})");
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && port.commits == before);
+    struct { LinkStatus s; const char *code; } rows[] = {
+        {LinkStatus::INVALID_STATE, "INVALID_STATE"}, {LinkStatus::BUSY, "BUSY"},
+        {LinkStatus::CARD_CHANGED, "CARD_CHANGED"}, {LinkStatus::CARD_IN_USE, "CARD_IN_USE"},
+        {LinkStatus::LINK_EXPIRED, "LINK_EXPIRED"}, {LinkStatus::PROFILE_LIMIT, "PROFILE_LIMIT"},
+        {LinkStatus::INVALID_PROFILE, "INVALID_PROFILE"}, {LinkStatus::STORAGE_FAILURE, "STORAGE_FAILURE"}};
+    for (auto &row : rows)
+    {
+        port.commitStatus = row.s;
+        r = t.send(linkCmd("l6"));
+        CHECK(r["ok"] == false && !strcmp(err(r), row.code));
+    }
+}
+
+static void link_waits_for_the_save_and_announces_a_new_selection()
+{
+    FakePort port;
+    Rig t;
+    t.api.port = &port;
+    t.api.comp = Companion{true, 4242, 3, 7, 0};
+    port.commitStatus = LinkStatus::PENDING;
+    JsonDocument r = t.send(linkCmd("l1"));
+    CHECK(r.isNull() && t.rec.control.empty());               // no reply while the save runs
+    r = t.send(linkCmd("l2"));
+    CHECK(!strcmp(err(r), "BUSY") && port.commits == 1);       // one save at a time
+    t.rec.control.clear();
+    t.tick(10);
+    CHECK(t.rec.control.empty() && port.commits == 2);        // polled again, still saving
+    port.commitStatus = LinkStatus::OK;
+    t.api.comp = Companion{true, 4242, 3, 8, 91};              // the first child became active
+    t.rec.control.clear();
+    t.event([&] { t.p.tick(t.now + 10); });
+    CHECK(t.rec.control.size() == 2);
+    JsonDocument reply = Rig::parse(t.rec.control[0]), ev = Rig::parse(t.rec.control[1]);
+    CHECK(!strcmp(reply["id"] | "", "l1") && reply["ok"] == true && !strcmp(reply["data"]["profileId"] | "", "91"));
+    CHECK(!strcmp(ev["name"] | "", "profile.changed") && !strcmp(ev["data"]["activeProfileId"] | "", "91"));
+    t.rec.control.clear();
+    t.tick(10);
+    CHECK(t.rec.control.empty());                              // answered once
+
+    // A save that fails answers the failure; no event.
+    port.commitStatus = LinkStatus::PENDING;
+    t.send(linkCmd("l3"));
+    port.commitStatus = LinkStatus::STORAGE_FAILURE;
+    t.rec.control.clear();
+    t.tick(10);
+    CHECK(t.rec.control.size() == 1 && !strcmp(err(*std::make_unique<JsonDocument>(Rig::parse(t.rec.control[0]))), "STORAGE_FAILURE"));
+
+    // Disconnect drops the waiting reply and tells the port; nothing is sent after reconnect.
+    port.commitStatus = LinkStatus::PENDING;
+    t.send(linkCmd("l4"));
+    const int closedBefore = port.closed;
+    t.p.onDisconnect();
+    CHECK(port.closed == closedBefore + 1);
+    t.rec.control.clear();
+    port.commitStatus = LinkStatus::OK;
+    t.p.tick(t.now + 50);
+    CHECK(t.rec.control.empty());
+}
 static void before_hello_only_stop_works()
 {
     Rig t(false);
@@ -521,6 +674,8 @@ int main(int argc, char **argv)
     const std::string dir = argc > 1 ? argv[1] : "../../../../contracts";
     before_hello_only_stop_works(); hello_negotiates_version(); get_state_reports_the_robot();
     companion_capability_state_and_change_event();
+    link_capability_only_when_ready(); begin_link_replies_and_maps_errors();
+    link_replies_validates_and_maps_errors(); link_waits_for_the_save_and_announces_a_new_selection();
     free_ride_entry_and_exit(); acquire_drive_release(); invalid_drive_frames_never_reach_the_robot();
     feedback_commands(); telemetry_status_always_sensors_only_for_the_owner();
     subscribe_when_app_already_owns_and_unsubscribe(); seq_wraps_and_nothing_streams_without_hello();
@@ -553,6 +708,12 @@ int main(int argc, char **argv)
         t.api.comp = Companion{true, 4242, 3, 9, 91};
         t.send(cmd("device.getState", "{}", "q9", "query"));
         t.event([&] { t.p.notifyProfileChanged(t.api.comp); });
+        FakePort port;
+        t.api.port = &port;
+        t.send(cmd("profile.beginLink", "{}", "b1"));
+        t.send(linkCmd("lk1"));
+        port.commitStatus = LinkStatus::CARD_CHANGED;
+        t.send(linkCmd("lk2"));
         std::string out;
         serializeJson(t.emitted, out);
         std::ofstream(argv[2]) << out;

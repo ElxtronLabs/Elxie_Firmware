@@ -95,13 +95,45 @@ LinkReply ProfileRegistration::confirm(const LinkIdentity& link, uint8_t confirm
     const auto registered = existing(state, link, confirmedCard);
     if (registered.result != LinkResult::Empty) return registered;
     if (!samePending(state.pendingLink, link, confirmedCard)) return {LinkResult::Conflict};
-    if (state.syncRevision == UINT64_MAX) return {LinkResult::StorageError};
+    return finish(state, link, confirmedCard, state.pendingLink);
+}
 
-    const auto pending = state.pendingLink;
+LinkReply ProfileRegistration::commit(const LinkIdentity& link, const char* displayName, uint8_t card) {
+    if (!link.transactionId || !link.profileId || !displayName || !acceptsCard(card))
+        return {LinkResult::Rejected};
+    profiles::ProfileState state;
+    const auto result = open(link.robotId, link.generation, state);
+    if (result != LinkResult::Registered) return {result};
+    const auto registered = existing(state, link, card);
+    if (registered.result == LinkResult::AlreadyRegistered) {
+        for (const auto& child : state.children)
+            if (child.id == link.profileId && strcmp(child.displayName, displayName) != 0)
+                return {LinkResult::Conflict};
+        return registered;
+    }
+    if (registered.result != LinkResult::Empty) return registered;
+
+    profiles::PendingLink pending;
+    pending.transactionId = link.transactionId;
+    pending.profileId = link.profileId;
+    pending.card = card;
+    const auto length = strlen(displayName);
+    if (length > profiles::kNameBytes) return {LinkResult::Rejected};
+    memcpy(pending.displayName, displayName, length + 1);
+    profiles::ProfileDirectory probe;
+    if (!probe.restore(state) || !probe.link(link.profileId, card, displayName)) return {LinkResult::Rejected};
+    state.pendingLink = {};  // a stale record from an interrupted older attempt never blocks
+    return finish(state, link, card, pending);
+}
+
+LinkReply ProfileRegistration::finish(profiles::ProfileState& state, const LinkIdentity& link,
+                                      uint8_t confirmedCard, const profiles::PendingLink& pendingRef) {
+    const profiles::PendingLink pending = pendingRef;  // pendingRef may alias state.pendingLink
+    if (state.syncRevision == UINT64_MAX) return {LinkResult::StorageError};
     state.pendingLink = {};
     profiles::ProfileDirectory directory;
-    if (!directory.restore(state) || !directory.link(link.profileId, pending.card, pending.displayName))
-        return {LinkResult::RecoveryRequired};
+    if (!directory.restore(state)) return {LinkResult::RecoveryRequired};
+    if (!directory.link(link.profileId, pending.card, pending.displayName)) return {LinkResult::RecoveryRequired};
     if (!state.activeId) directory.selectCard(pending.card);
     state = directory.snapshot();
     for (auto& child : state.children)

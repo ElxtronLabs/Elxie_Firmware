@@ -22,8 +22,8 @@ Read `../AGENTS.md` when working in the parent workspace; in a standalone checko
 Run only the checks relevant to your diff (full suite before integration):
 
 ```sh
-pio run -d firmware/robot
-pio run -d firmware/remote
+~/.platformio/penv/bin/pio run -d firmware/robot
+~/.platformio/penv/bin/pio run -d firmware/remote
 bash firmware/robot/test_host/cards/run.sh
 bash firmware/robot/test_host/motion/run.sh
 bash firmware/robot/test_host/transport/run.sh

@@ -21,6 +21,9 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 #include "profiles/MissionStore.h"
+#include "profiles/ProfileLinkService.h"
+#include "blocks/card_reader.h"
+#include <esp_system.h>
 #include "storage/ProfileBankFiles.h"
 #endif
 
@@ -98,8 +101,39 @@ enum class SwitchPhase { Idle, Settling, Saving };
 static SwitchPhase profileSwitch = SwitchPhase::Idle;
 static uint8_t switchCard = 0;
 
+static int8_t lastCardEvent = cards::NONE; // the card that went into the slot most recently
+
+// What the companion link flow needs from the card slot and the profile store.
+class LinkHostAdapter final : public profiles::LinkHost
+{
+public:
+    bool ready() override
+    {
+        return profileWorkerReady && ELXIE_PROFILE_CARD_MASK != 0u && blocks::cardScanReady() &&
+               missionStore.linkReady();
+    }
+    const profiles::ProfileState *state() override { return missionStore.stateView(); }
+    bool presentCard(uint8_t &card) override
+    {
+        if (cards::slotEmpty() || lastCardEvent < 0 || !profileRegistration.acceptsCard(static_cast<uint8_t>(lastCardEvent)))
+            return false;
+        card = static_cast<uint8_t>(lastCardEvent);
+        return true;
+    }
+    bool queueCommit(const profile_storage::LinkIdentity &link, const char *name, uint8_t card) override
+    {
+        return missionStore.commitLink(link, name, card);
+    }
+    bool takeResult(profile_storage::LinkResult &result) override { return missionStore.takeLinkResult(result); }
+    uint64_t randomId() override { return (static_cast<uint64_t>(esp_random()) << 32) | esp_random(); }
+    uint32_t nowMs() override { return millis(); }
+};
+static LinkHostAdapter linkHost;
+static profiles::ProfileLinkService linkService(linkHost);
+
 static bool routeProfileCard(int8_t card)
 {
+    lastCardEvent = card;
     if (profileSwitch != SwitchPhase::Idle) return true;
     if (missionStore.consumeLinkCard(card)) return true;
     if (card < 0) return false;
@@ -227,6 +261,7 @@ void setup()
     productProtocol.begin(&robotApi, &bleSink);
 #ifndef ELXIE_SIM_PROFILES
     robotApi.setCompanionSource(readCompanion, &missionStore);
+    robotApi.setLinkPort(&linkService);
 #endif
 
     // Elxie Blocks engine (needs the HAL above; adds its BLE service in bleManager.begin)
@@ -301,7 +336,11 @@ void loop()
     const bool wasSwitching = robotController.profileSwitching();
     blocks::pollCards();
 #ifndef ELXIE_SIM_PROFILES
-    if (profileWorkerReady) serviceProfileSwitch();
+    if (profileWorkerReady)
+    {
+        serviceProfileSwitch();
+        linkService.service();
+    }
 #endif
     const bool discardInput = awaitingBootCard || wasSwitching || robotController.profileSwitching();
     if (discardInput) bleManager.discardReceivedFrames();

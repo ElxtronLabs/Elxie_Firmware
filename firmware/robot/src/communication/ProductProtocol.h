@@ -64,6 +64,29 @@ struct Companion
     uint32_t activeProfileId = 0;
 };
 
+// Child profile linking (profile.beginLink / profile.link). Implemented by the profile layer.
+// Session and ownership authorization is not part of this port yet.
+enum class LinkStatus : uint8_t
+{
+    OK, PENDING, INVALID_STATE, BUSY, CARD_NOT_PRESENT, CARD_CHANGED, CARD_IN_USE,
+    LINK_EXPIRED, PROFILE_LIMIT, INVALID_PROFILE, STORAGE_FAILURE
+};
+
+class LinkPort
+{
+public:
+    virtual ~LinkPort() = default;
+    // True only while profile storage and card reading can complete a link.
+    virtual bool ready() = 0;
+    // The same pending link comes back on retry for the same card on the same connection.
+    virtual LinkStatus begin(std::string &linkId, std::string &cardId) = 0;
+    // PENDING: the save is running. Call again with the same arguments until it settles.
+    // name is 1-14 characters of UTF-8, validated by the protocol.
+    virtual LinkStatus commit(const char *linkId, const char *profileId, const char *name,
+                              std::string &outProfileId, std::string &outCardId) = 0;
+    virtual void connectionClosed() = 0;
+};
+
 // What the robot provides. Every call is made from the main loop.
 class Api
 {
@@ -82,6 +105,7 @@ public:
     virtual SensorSample sensors() = 0;
     virtual Companion companion() { return {}; }
     virtual const char *deviceName() { return "ELXIE"; }
+    virtual LinkPort *linkPort() { return nullptr; }
 };
 
 // Where frames go. sendStream keeps only the latest frame per key (0 status, 1 sensors).
@@ -125,6 +149,11 @@ private:
     Api *api_ = nullptr;
     Sink *sink_ = nullptr;
     bool helloDone_ = false;
+    // One profile.link save can be running at a time; its reply goes out when the save settles.
+    bool linkPending_ = false;
+    std::string linkReqId_, linkLinkId_, linkProfileId_, linkName_;
+    Companion linkCompanionBefore_;
+    void finishLink(LinkStatus s, const std::string &profileId, const std::string &cardId);
     bool subStatus_ = false, subSensors_ = false;
     bool statusStarted_ = false, sensorsStarted_ = false, sensorsWasOn_ = false;
     uint32_t lastStatus_ = 0, lastSensors_ = 0;

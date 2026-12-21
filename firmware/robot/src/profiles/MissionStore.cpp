@@ -222,6 +222,7 @@ bool MissionStore::consumeLinkCard(int8_t card) {
     linkArmed_ = false;
     linkCard_ = static_cast<uint8_t>(card);
     linkConfirm_ = false;
+    linkCommit_ = false;
     job_ = Job::Link;
     mailbox_.store(Mailbox::Queued, std::memory_order_release);
     return true;
@@ -235,9 +236,38 @@ bool MissionStore::confirmLink(const profile_storage::LinkIdentity& link, uint8_
     link_ = link;
     linkCard_ = card;
     linkConfirm_ = true;
+    linkCommit_ = false;
     job_ = Job::Link;
     mailbox_.store(Mailbox::Queued, std::memory_order_release);
     return true;
+}
+
+bool MissionStore::linkReady() {
+    collect();
+    return registration_ && ready_;
+}
+
+bool MissionStore::commitLink(const profile_storage::LinkIdentity& link, const char* name, uint8_t card) {
+    collect();
+    if (!registration_ || !ready_ || linkArmed_ || linkReplyReady_ ||
+        !name || !link.profileId || !link.transactionId ||
+        link.robotId != state_.robotId || link.generation != state_.generation ||
+        mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return false;
+    const auto length = strnlen(name, sizeof linkName_);
+    if (!length || length >= sizeof linkName_) return false;
+    link_ = link;
+    memcpy(linkName_, name, length + 1);
+    linkCard_ = card;
+    linkConfirm_ = false;
+    linkCommit_ = true;
+    job_ = Job::Link;
+    mailbox_.store(Mailbox::Queued, std::memory_order_release);
+    return true;
+}
+
+const ProfileState* MissionStore::stateView() {
+    collect();
+    return ready_ && mailbox_.load(std::memory_order_acquire) == Mailbox::Idle ? &state_ : nullptr;
 }
 
 bool MissionStore::takeLinkResult(profile_storage::LinkResult& result) {
@@ -282,7 +312,8 @@ void MissionStore::serviceLink() {
         mailbox_.store(Mailbox::LinkDone, std::memory_order_release);
         return;
     }
-    if (linkConfirm_) linkReply_ = registration_->confirm(link_, linkCard_);
+    if (linkCommit_) linkReply_ = registration_->commit(link_, linkName_, linkCard_);
+    else if (linkConfirm_) linkReply_ = registration_->confirm(link_, linkCard_);
     else linkReply_ = {registration_->stage(link_, linkName_, linkCard_)};
     linkSnapshotReady_ = banks_.load(writeState_) == profile_storage::LoadResult::Ready;
     if (!linkSnapshotReady_) linkReply_ = {profile_storage::LinkResult::RecoveryRequired};

@@ -38,6 +38,7 @@ public:
     void setCompanionSource(CompanionSource source, void *context) { companionSource_ = source; companionContext_ = context; }
     // Call once after a card change is durably committed.
     void profileSelectionCommitted();
+    void setLinkPort(product::LinkPort *port) { linkPort_ = port; }
 
     const char *firmwareVersion() override;
     product::State state() override;
@@ -52,6 +53,7 @@ public:
     product::SensorSample sensors() override;
     product::Companion companion() override;
     const char *deviceName() override;
+    product::LinkPort *linkPort() override { return linkPort_; }
 
 private:
     product::Activity activity() const;
@@ -66,6 +68,7 @@ private:
     product::Protocol *protocol_ = nullptr;
     CompanionSource companionSource_ = nullptr;
     void *companionContext_ = nullptr;
+    product::LinkPort *linkPort_ = nullptr;
     bool pairing_ = false;
     product::Activity lastActivity_ = product::Activity::IDLE;
     product::Owner lastOwner_ = product::Owner::NONE;

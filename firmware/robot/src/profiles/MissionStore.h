@@ -47,7 +47,14 @@ public:
     void cancelLinkCapture();
     bool consumeLinkCard(int8_t card);
     bool confirmLink(const profile_storage::LinkIdentity& link, uint8_t card);
+    // Companion flow: one durable save links the child (profile, name and card together), or
+    // nothing changes. The caller has verified the card in the slot. False when the store is busy.
+    bool commitLink(const profile_storage::LinkIdentity& link, const char* name, uint8_t card);
     bool takeLinkResult(profile_storage::LinkResult& result);
+    // Committed state for read-only validation. Null until storage is ready. Valid on the
+    // activity thread until the next MissionStore call. Also null while a link job is in flight.
+    const ProfileState* stateView();
+    bool linkReady();  // storage loaded and link registration available
     bool readPendingLink(uint32_t robotId, uint32_t generation, PendingLink& pending);
     bool takeGreeting(profile_storage::ProfileGreeting& greeting);
 
@@ -138,6 +145,7 @@ private:
     uint8_t linkCard_ = 0;
     bool linkArmed_ = false;
     bool linkConfirm_ = false;
+    bool linkCommit_ = false;
     bool linkSnapshotReady_ = false;
     bool linkReplyReady_ = false;
     profile_storage::LinkReply linkReply_{profile_storage::LinkResult::Empty};
