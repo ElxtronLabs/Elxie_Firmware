@@ -1,5 +1,8 @@
 #ifndef ELXIE_SYNC_FIXTURE
 #include <Arduino.h>
+#include <dirent.h>
+#include <sys/stat.h>
+#include <unistd.h>
 // Load generated VM enums before the OLED library defines its color macros.
 #include "blocks/app.h"
 #include "blocks/robot_host.h"
@@ -285,6 +288,44 @@ static void provisionDevelopmentStore()
     Serial.printf("[DEV ONLY] Empty profile store: initializing robot %lu generation %lu %s\n",
                   static_cast<unsigned long>(robotId), static_cast<unsigned long>(generation),
                   devProvisioning ? "queued" : "refused");
+}
+
+// Removes only /ffat/profiles (children, links, stars, pet score, saved programs). Blocks programs and
+// card calibration stay. Boot then initializes an empty roster. Needs the exact word ERASE.
+static bool removeTree(const char *path, unsigned depth)
+{
+    DIR *dir = opendir(path);
+    if (!dir) return false;
+    bool ok = true;
+    while (const dirent *entry = readdir(dir))
+    {
+        if (!strcmp(entry->d_name, ".") || !strcmp(entry->d_name, "..")) continue;
+        char child[160];
+        if (snprintf(child, sizeof child, "%s/%s", path, entry->d_name) >= static_cast<int>(sizeof child)) { ok = false; continue; }
+        struct stat info;
+        if (stat(child, &info) != 0) { ok = false; continue; }
+        if (S_ISDIR(info.st_mode)) ok = (depth < 4 && removeTree(child, depth + 1)) && ok;
+        else ok = unlink(child) == 0 && ok;
+    }
+    closedir(dir);
+    return rmdir(path) == 0 && ok;
+}
+
+bool devSerialCommand(const char *line);  // strong override of the weak default in RemotePairing.cpp
+bool devSerialCommand(const char *line)
+{
+    if (!profiles::kDevTouchCardsEnabled || strncmp(line, "erase-profiles", 14) != 0) return false;
+    if (strcmp(line, "erase-profiles ERASE") != 0)
+    {
+        Serial.println("[DEV ONLY] To erase every child profile on this robot, send exactly: erase-profiles ERASE");
+        return true;
+    }
+    const bool ok = removeTree("/ffat/profiles", 0);
+    Serial.printf("[DEV ONLY] Profile storage %s. Restarting.\n", ok ? "erased" : "erase incomplete");
+    Serial.flush();
+    delay(200);
+    ESP.restart();
+    return true;
 }
 
 static void serviceDevelopmentTouch(bool idleHome)

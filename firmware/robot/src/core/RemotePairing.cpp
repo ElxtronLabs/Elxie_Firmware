@@ -10,6 +10,9 @@
 #include "../hardware/LedController.h"
 #include "RobotController.h"
 
+// Development builds override this in main.cpp (erase-profiles ERASE). Elsewhere it does nothing.
+__attribute__((weak)) bool devSerialCommand(const char *) { return false; }
+
 namespace pairing
 {
     static DisplayController *pDisplay = nullptr;
@@ -181,6 +184,8 @@ namespace pairing
                 ;  // calmag, compass?, tilttest, tilt (Blocks factory checks)
             else if (pRobot && pRobot->motorSerialCommand(serialLine))
                 ;  // rcdebug, yawtest, drivetest (straight driving checks)
+            else if (devSerialCommand(serialLine))
+                ;  // development builds only: erase-profiles ERASE
             else if (!strcmp(serialLine, "remote?"))
             {
                 uint8_t me[6];
