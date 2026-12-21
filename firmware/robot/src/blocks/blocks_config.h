@@ -118,7 +118,10 @@
 #define GRID_TIMEOUT_MS    6000    // one step never takes longer
 #define GRID_TRIM_MAX_MM   60      // gridtrim limit, either way
 #define GRID_TURN_DEG      90.0f   // gridturn: quarter turn (gyro)
-// Speed calibration run: square 14 up the column, across 3 lines (2 gaps of GRID_PITCH_MM).
+// Speed calibration run: from the START pad below square 14, up the column. The bottom border
+// is run-up only (the motors are still speeding up); then 3 timed lines (14/10, 10/6, 6/2:
+// 2 gaps of GRID_PITCH_MM). Ends centred on square 2.
+#define GRID_CAL_RUNUP_LINES 1
 #define GRID_CAL_LINES     3
 #define GRID_CAL_TIMEOUT_MS 15000
 #define GRID_CAL_GAP_MAX_MS 5000   // no line this long during the run (speed not known yet): stop

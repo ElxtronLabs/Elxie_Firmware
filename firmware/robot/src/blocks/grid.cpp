@@ -125,13 +125,13 @@ void run(const char* line) {
     return;
   }
   if (!strcmp(line, "gridcal speed")) {
-    g_nav.reset();  // the run starts on square 14 facing up
+    g_nav.reset();  // the run starts on the START pad below square 14, facing up
     g_navKnown = true;
     g_token = motion.gridStep(0, 0, true);
     g_job = SPEED_RUN;
     face.message("Grid speed", "driving 3 squares");
-    Serial.printf("GRIDCAL SPEED START from square %u facing up, %d lines at %d%%\n", g_nav.square, GRID_CAL_LINES,
-                  GRID_SPEED);
+    Serial.printf("GRIDCAL SPEED START from the START pad facing up: %d run-up + %d timed lines at %d%%\n",
+                  GRID_CAL_RUNUP_LINES, GRID_CAL_LINES, GRID_SPEED);
     return;
   }
   if (!strncmp(line, "gridtrim ", 9)) {
@@ -207,6 +207,26 @@ void run(const char* line) {
   Serial.println("GRID FAILED unknown command (gridcal line start|done, gridcal speed, gridstep, gridturn left|right, gridtrim <mm>|reset, gridplace, gridreset, grid?, gridstop)");
 }
 
+// Diagnostics, printed before the OK / FAILED line so CALIBRATE_GRID shows them.
+static void printLines(const grid::Step& st, bool speedRun) {
+  for (uint8_t i = 0; i < st.lineEvents(); ++i) {
+    const grid::LineEvent& e = st.lineEvent(i);
+    const bool runup = speedRun && i < GRID_CAL_RUNUP_LINES;
+    Serial.printf("GRIDLINE %u at %lu ms, %u of 8 sensors black%s\n", i + 1, (unsigned long)e.ms, e.sensors,
+                  runup ? " (run-up, not timed)" : "");
+  }
+  if (speedRun) {
+    for (uint8_t g = 0; g + 1 < GRID_CAL_LINES; ++g) {
+      const float v = st.gapMmPerS(g);
+      if (v > 0) Serial.printf("GRIDGAP %u: %.1f mm/s\n", g + 1, v);
+    }
+    if (st.result() == grid::UNEVEN || st.result() == grid::OK)
+      Serial.printf("GRIDGAP gaps differ %.1f%% (limit %d%%)\n", st.gapSpreadPct(), GRID_CAL_MAX_SPREAD_PCT);
+  } else if (st.lineWidthMm() > 0) {
+    Serial.printf("GRIDLINE width %.0f mm\n", st.lineWidthMm());
+  }
+}
+
 void tick() {
   if (g_job == NONE || !motion.done(g_token)) return;
   const Job job = g_job;
@@ -219,15 +239,13 @@ void tick() {
   }
   const grid::Step& st = motion.gridState();
   const char* what = job == SPEED_RUN ? "GRIDCAL SPEED" : "GRID STEP";
+  printLines(st, job == SPEED_RUN);
   if (st.running() || st.result() != grid::OK) {
     // Stopped from outside (lifted, tilted, edge, gridstop) or the step failed: position unknown.
     g_navKnown = false;
     face.message("Grid", "put me back");
     Serial.printf("%s FAILED %s. Put ELXIE back on a square centre, then gridreset or gridplace\n", what,
                   st.running() ? "stopped (lifted / edge / gridstop)" : grid::resultName(st.result()));
-    if (job == SPEED_RUN && st.result() == grid::UNEVEN)
-      Serial.printf("GRIDCAL SPEED gaps differ %.1f%% (limit %d%%): check the column is straight and the lines are clean\n",
-                    st.gapSpreadPct(), GRID_CAL_MAX_SPREAD_PCT);
     return;
   }
   if (job == SPEED_RUN) {

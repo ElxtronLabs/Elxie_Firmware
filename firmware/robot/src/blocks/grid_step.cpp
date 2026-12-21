@@ -20,11 +20,15 @@ void Step::start(float mmPerS, float trimMm, bool calibrate) {
   calibrate_ = calibrate;
   mmPerS_ = calibrate ? 0 : mmPerS;
   trimMm_ = trimMm;
-  armed_ = true;  // a line already under the bar is the one to cross (ELXIE is short of the square)
+  // Step: a line already under the bar is the one to cross (ELXIE is short of the square).
+  // Speed run: must see white first, so the dark START pad print under the bar never counts.
+  armed_ = !calibrate;
   widthDone_ = true;  // nothing to measure until a line is crossed
   linesSeen_ = 0;
   offCount_ = onCount_ = 0;
   onFirstEff_ = 0;
+  onFirstMs_ = 0;
+  for (LineEvent& e : events_) e = {0, 0};
   elapsedMs_ = 0;
   effMs_ = lastLeadEff_ = 0;
   for (float& e : leadEff_) e = 0;
@@ -52,7 +56,10 @@ Output Step::update(const Input& in) {
   // A reading describes where the bar was at the start of this tick (before this tick's travel).
   const bool black = in.lineCount >= GRID_LINE_MIN_SENSORS;
   if (black) {
-    if (onCount_ == 0) onFirstEff_ = effBefore;
+    if (onCount_ == 0) {
+      onFirstEff_ = effBefore;
+      onFirstMs_ = elapsedMs_ - in.dtMs;
+    }
     if (onCount_ < 255) ++onCount_;
   } else {
     onCount_ = 0;
@@ -78,14 +85,16 @@ Output Step::update(const Input& in) {
   switch (phase_) {
     case SEEK: {
       if (armed_ && onLine) {
-        if (linesSeen_ < GRID_CAL_LINES) leadEff_[linesSeen_] = onFirstEff_;
+        if (linesSeen_ < kMaxLineEvents) events_[linesSeen_] = {onFirstMs_, in.lineCount};
+        if (calibrate_ && linesSeen_ >= GRID_CAL_RUNUP_LINES && linesSeen_ - GRID_CAL_RUNUP_LINES < GRID_CAL_LINES)
+          leadEff_[linesSeen_ - GRID_CAL_RUNUP_LINES] = onFirstEff_;
         lastLeadEff_ = onFirstEff_;
         ++linesSeen_;
         armed_ = false;
         widthDone_ = false;
         if (!calibrate_) {
           phase_ = FINISH;
-        } else if (linesSeen_ >= GRID_CAL_LINES) {
+        } else if (linesSeen_ >= GRID_CAL_RUNUP_LINES + GRID_CAL_LINES) {
           const float total = leadEff_[GRID_CAL_LINES - 1] - leadEff_[0];
           if (!(total > 0)) return finish(BAD_SPEED);
           mmPerS_ = (GRID_CAL_LINES - 1) * GRID_PITCH_MM * 1000.0f / total;
@@ -120,6 +129,12 @@ Output Step::update(const Input& in) {
       break;
   }
   return {(float)GRID_SPEED, RUNNING};
+}
+
+float Step::gapMmPerS(uint8_t gap) const {
+  if (gap + 1 >= GRID_CAL_LINES) return 0;
+  const float g = leadEff_[gap + 1] - leadEff_[gap];
+  return g > 0 && leadEff_[gap + 1] > 0 ? GRID_PITCH_MM * 1000.0f / g : 0;
 }
 
 uint8_t Nav::ahead() const {

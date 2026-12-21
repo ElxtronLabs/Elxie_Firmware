@@ -23,10 +23,10 @@ struct Band {
   float from, to;  // black, in axle coordinates of the bar (mm from the start square's centre)
 };
 
-// Column from square 14 up: lines between 14/10, 10/6, 6/2 and the outer border above 2.
+// Column from square 14 up: bottom border below 14, lines 14/10, 10/6, 6/2, top border above 2.
 static std::vector<Band> mat() {
   std::vector<Band> b;
-  for (int k = 0; k < 4; ++k) {
+  for (int k = -1; k < 4; ++k) {
     const float lead = GRID_SQUARE_MM / 2.0f + k * GRID_PITCH_MM;
     b.push_back({lead, lead + GRID_LINE_MM});
   }
@@ -41,6 +41,8 @@ struct Sim {
   std::vector<float> noiseAt;  // bar positions with one noisy all-black reading
   float u = 0;            // axle position
   float out = 0;          // ramped motor output, %
+  float lagS = 0;         // motors reach the commanded speed with this time constant (0 = at once)
+  float vel = 0;          // actual speed, mm/s
   int stepsRun = 0;
 
   uint8_t lineCount(float bar) {
@@ -54,34 +56,62 @@ struct Sim {
   grid::Result run(grid::Step& st, float mmPerS, float trim, bool cal) {
     st.start(mmPerS, trim, cal);
     out = 0;
+    vel = 0;
     for (int t = 0; t < 4000; ++t) {
       const uint32_t dt = 10;
       grid::Input in{lineCount(u + offTrue), out / GRID_SPEED, dt};
       const grid::Output o = st.update(in);
       if (o.result != grid::RUNNING) {
         out = 0;
+        vel = 0;
         u += coastMm;
         return o.result;
       }
       const float step = 400.0f * dt / 1000.0f;  // MOTOR_RAMP_PER_S
       out = o.speed > out ? fminf(o.speed, out + step) : o.speed;
-      u += vTrue * out / GRID_SPEED * dt / 1000.0f;
+      const float target = vTrue * out / GRID_SPEED;
+      vel = lagS > 0 ? vel + (target - vel) * fminf(1.0f, dt / 1000.0f / lagS) : target;
+      u += vel * dt / 1000.0f;
     }
     return grid::TIMEOUT;
   }
 };
 
+// START pad: axle 140 mm below the bottom border's leading edge (bar on the pad's white).
+static const float kPadU = -(GRID_SQUARE_MM / 2.0f + GRID_LINE_MM) - 140;
+
 static void testSpeedCalibration() {
   for (float v : {80.0f, 150.0f, 300.0f}) {
     Sim s;
     s.vTrue = v;
+    s.u = kPadU;
     grid::Step st;
     const grid::Result r = s.run(st, 0, 0, true);
     CHECK(r == grid::OK, "speed run at %.0f mm/s: %s", v, grid::resultName(r));
     CHECK(fabsf(st.mmPerS() - v) / v < 0.02f, "measured %.1f, true %.0f", st.mmPerS(), v);
-    CHECK(st.linesCrossed() == GRID_CAL_LINES, "lines %u", st.linesCrossed());
+    CHECK(st.linesCrossed() == GRID_CAL_RUNUP_LINES + GRID_CAL_LINES, "lines %u", st.linesCrossed());
     CHECK(fabsf(s.u - 3 * GRID_PITCH_MM) < 4, "speed run ends at %.1f, square 2 centre %d", s.u, 3 * GRID_PITCH_MM);
   }
+}
+
+static void testSlowMotors() {
+  // Motors that take time to speed up (time constant 0.4 s). Timing from the first line after
+  // a standing start (old run) gives uneven gaps; with the run-up line it's within 2 %.
+  Sim s;
+  s.lagS = 0.4f;
+  s.u = kPadU;
+  grid::Step st;
+  const grid::Result r = s.run(st, 0, 0, true);
+  CHECK(r == grid::OK, "slow motors, speed run: %s (gaps differ %.1f%%)", grid::resultName(r), st.gapSpreadPct());
+  CHECK(fabsf(st.mmPerS() - s.vTrue) / s.vTrue < 0.02f, "slow motors: measured %.1f", st.mmPerS());
+  printf("  slow motors (0.4 s): gaps differ %.1f%%, measured %.1f mm/s (true %.0f)\n", st.gapSpreadPct(),
+         st.mmPerS(), s.vTrue);
+  // The dark START print under the sensor bar at the start must not count as a line.
+  Sim p;
+  p.bands.push_back({kPadU + p.offTrue - 30, kPadU + p.offTrue + 10});
+  p.u = kPadU;
+  CHECK(p.run(st, 0, 0, true) == grid::OK && fabsf(p.u - 3 * GRID_PITCH_MM) < 4,
+        "START print under the bar: ends %.1f from square 2", p.u - 3 * GRID_PITCH_MM);
 }
 
 static void testStepAndTrim() {
@@ -139,8 +169,9 @@ static void testFailures() {
     CHECK(s.u == 0, "must not move");
   }
   {
-    Sim s;  // speed run with the middle line missing: one gap twice the other
-    s.bands.erase(s.bands.begin() + 1);
+    Sim s;  // speed run with line 10/6 missing: one gap twice the other
+    s.u = kPadU;
+    s.bands.erase(s.bands.begin() + 2);
     const grid::Result r = s.run(st, 0, 0, true);
     CHECK(r == grid::UNEVEN, "missing line in the speed run: %s", grid::resultName(r));
   }
@@ -197,6 +228,7 @@ static void testNav() {
 int main() {
   printf("afterLead %.1f mm, pitch %d mm\n", grid::afterLeadMm(), GRID_PITCH_MM);
   testSpeedCalibration();
+  testSlowMotors();
   testStepAndTrim();
   testNoDrift();
   testFailures();

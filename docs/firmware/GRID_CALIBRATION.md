@@ -18,7 +18,7 @@ Squares 1-16, row by row from the top left. Start: square 14 (bottom row, second
 ## How a step works (no wheel encoders)
 
 1. Drive straight at `GRID_SPEED` (35 %), held straight by the gyro.
-2. The next line counts when 3 or more of the 8 line sensors see black for 2 readings in a row (one noisy reading does not count). A line already under the sensor bar at the start counts too.
+2. The next line counts when 3 or more of the 8 line sensors see black for 2 readings in a row (one noisy reading does not count). A line already under the sensor bar at the start counts too (not in the speed run: it must see white first, so the START pad print never counts).
 3. From the line's leading edge, drive on 205.5 mm + trim: the sensor bar is about 48 mm ahead of the wheel axle (`GRID_SENSOR_OFFSET_MM`, an estimate the trim corrects), so the axle ends on the next square's centre. Distance = calibrated speed x time.
 4. Every step re-syncs on its own line, so errors don't add up from square to square.
 
@@ -31,7 +31,9 @@ Limitation: speed drops as the battery runs down. In the PC simulation, a robot 
 Robot on USB, Home firmware, serial monitor closed, mat flat in even light.
 
 1. **Line sensors (no motors):** ELXIE on a white square; slide it slowly by hand across a black line and back, 3 times. Saves white/black for the 8 line sensors in `/ircal.bin` (the same IR calibration the app uses). Fails if a sensor saw no line.
-2. **Speed run:** ELXIE centred on square 14 facing up. It drives 14 → 10 → 6 → 2 and times the 2 gaps between the 3 lines' leading edges (exactly 295 mm each). Saves mm/s in `/gridcal.bin`. Fails if the gaps differ by more than 10 % or the speed is outside 40-800 mm/s.
+2. **Speed run:** ELXIE on the START pad below square 14, in line with the column, facing up. It crosses the bottom border as a run-up (the motors are still speeding up, so this line is not timed), then times the 2 gaps between lines 14/10, 10/6 and 6/2 (exactly 295 mm each) and stops centred on square 2. Saves mm/s in `/gridcal.bin`. Fails if the gaps differ by more than 10 % or the speed is outside 40-800 mm/s. It prints each line (`GRIDLINE 2 at 1840 ms, 6 of 8 sensors black`) and each gap's speed (`GRIDGAP 1: 151.2 mm/s`) before the result.
+
+   First robot test (21 Dec 2026), starting on square 14: line sensors OK, but the speed run failed with uneven gaps while stopping correctly on the 3rd line, so all lines were seen and the speed changed between gaps. Likely cause: the motors were still speeding up after only 9 cm, hence the run-up from the START pad.
 3. **Stop trim:** ELXIE back on 14 facing up; 3 single steps. After each, measure from the centre of the wheels to the near edge of the black line ahead (centred = 137.5 mm). The tool averages how far it stopped past (+) or short (-) of the centre and saves the trim (limit ±60 mm).
 
 Redo it after changing the mat, wheels, motors or `GRID_SPEED` (a saved speed measured at another `GRID_SPEED` is ignored).
@@ -41,9 +43,9 @@ Redo it after changing the mat, wheels, motors or `GRID_SPEED` (a saved speed me
 | Command | What it does |
 |---|---|
 | `gridcal line start` / `gridcal line done` | Line sensor calibration by hand (no motors); prints each sensor's white/black. `GRIDCAL LINE OK` / `FAILED sensors ...` |
-| `gridcal speed` | Speed run from square 14 facing up. `GRIDCAL SPEED OK 152.3 mm/s at 35% (gaps differ 1.2%), now on square 2` |
+| `gridcal speed` | Speed run from the START pad facing up. Prints `GRIDLINE` / `GRIDGAP` lines, then `GRIDCAL SPEED OK 152.3 mm/s at 35% (gaps differ 1.2%), now on square 2` |
 | `gridtrim <mm>` | ELXIE stopped `<mm>` past the centre (negative = short): trim is corrected and saved. `gridtrim reset` sets it to 0 |
-| `gridstep` | One square forward. `GRID STEP OK square 10 heading up line 21 mm` |
+| `gridstep` | One square forward. Prints `GRIDLINE 1 at ... ms` and the line width, then `GRID STEP OK square 10 heading up line 21 mm` |
 | `gridturn left` / `right` | Quarter turn on the spot (gyro). `GRID TURN OK heading left` |
 | `gridplace <1-16> <up/right/down/left>` | Tell ELXIE where it is |
 | `gridreset` | Same as `gridplace 14 up` |

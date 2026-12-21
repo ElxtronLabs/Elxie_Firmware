@@ -11,9 +11,10 @@
 // GRID_SENSOR_OFFSET_MM ahead of the axle. After the leading edge it drives on
 //   afterLeadMm() + trim = GRID_PITCH_MM - (GRID_SQUARE_MM / 2 - GRID_SENSOR_OFFSET_MM) + trim
 //
-// Speed calibration run (gridcal speed): from the centre of square 14 facing up, drive up
-// the column across GRID_CAL_LINES lines. Their leading edges are exactly GRID_PITCH_MM
-// apart, which gives mm/s. It then finishes centred in the last square (square 2).
+// Speed calibration run (gridcal speed): from the START pad below square 14 facing up, drive
+// up the column. The first GRID_CAL_RUNUP_LINES lines (bottom border) are run-up only; the
+// next GRID_CAL_LINES leading edges are exactly GRID_PITCH_MM apart, which gives mm/s.
+// It then finishes centred in the last square (square 2).
 #pragma once
 #include <stdint.h>
 
@@ -29,6 +30,13 @@ struct Input {
   float speedFrac;    // wheels' actual drive / GRID_SPEED (0 while starting, ~1 at speed)
   uint32_t dtMs;
 };
+
+// One line crossed (diagnostics, printed by gridcal speed / gridstep).
+struct LineEvent {
+  uint32_t ms;      // time since the start of the run at its leading edge
+  uint8_t sensors;  // line sensors on black when it was confirmed
+};
+constexpr uint8_t kMaxLineEvents = GRID_CAL_RUNUP_LINES + GRID_CAL_LINES;
 
 struct Output {
   float speed;  // % forward; 0 when finished
@@ -50,6 +58,9 @@ class Step {
   float gapSpreadPct() const { return spreadPct_; }   // speed run: how much the gaps differed
   float lineWidthMm() const { return lineWidthMm_; }  // last line crossed, 0 if not known
   uint8_t linesCrossed() const { return linesSeen_; }
+  const LineEvent& lineEvent(uint8_t i) const { return events_[i < kMaxLineEvents ? i : 0]; }
+  uint8_t lineEvents() const { return linesSeen_ < kMaxLineEvents ? linesSeen_ : kMaxLineEvents; }
+  float gapMmPerS(uint8_t gap) const;  // speed run: speed over timed gap 0 / 1 (0 if not known)
 
  private:
   enum Phase : uint8_t { SEEK, FINISH, DONE };
@@ -58,12 +69,14 @@ class Step {
   Phase phase_ = DONE;
   Result result_ = OK;
   bool calibrate_ = false;
-  bool armed_ = false;    // off any line since the last one (true at start: a line under the bar counts)
+  bool armed_ = false;    // off any line since the last one (step: true at start, a line under the bar counts)
   bool widthDone_ = false;
   uint8_t linesSeen_ = 0;
   uint8_t offCount_ = 0;
   uint8_t onCount_ = 0;     // a line counts after 2 readings in a row (one noisy reading doesn't)
   float onFirstEff_ = 0;    // effMs_ at the first of those readings = the leading edge
+  uint32_t onFirstMs_ = 0;
+  LineEvent events_[kMaxLineEvents] = {};
   uint32_t elapsedMs_ = 0;
   float effMs_ = 0;       // time driven, weighted by speedFrac ("time at full grid speed")
   float leadEff_[GRID_CAL_LINES] = {};

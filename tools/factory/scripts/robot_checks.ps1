@@ -98,7 +98,11 @@ if ($Action -eq "calcards") {
 }
 
 if ($Action -eq "calgrid") {
-    function Fail($msg) { $sp.WriteLine("gridstop"); $sp.Close(); Write-Host "GRID_RESULT=FAILED  ($msg)" -ForegroundColor Red; Done 1 }
+    function Fail($msg) {
+        # keep reading briefly: anything the robot prints after FAILED
+        $t = (Get-Date).AddSeconds(2)
+        while ((Get-Date) -lt $t) { try { $l = $sp.ReadLine().Trim(); if ($l) { Write-Host $l } } catch {} }
+        $sp.WriteLine("gridstop"); $sp.Close(); Write-Host "GRID_RESULT=FAILED  ($msg)" -ForegroundColor Red; Done 1 }
     Write-Host ""
     Write-Host "Grid mat calibration. Lay the mat flat, grid side up, in even light (no sunlight patches)." -ForegroundColor Yellow
     Write-Host "Squares are numbered 1-16; square 14 is bottom row, second from the left (START pad below it)." -ForegroundColor Yellow
@@ -115,9 +119,9 @@ if ($Action -eq "calgrid") {
     if (-not ($res -match "^GRIDCAL LINE OK")) { Fail "line sensors: slide across the whole line, slowly, and run again" }
 
     Write-Host ""
-    Write-Host "2/3  SPEED RUN: ELXIE drives 3 squares straight up the column (14 -> 10 -> 6 -> 2)." -ForegroundColor Yellow
+    Write-Host "2/3  SPEED RUN: ELXIE drives from the START pad straight up the column to square 2." -ForegroundColor Yellow
     Write-Host "     Clear the column, hold the USB cable loose behind ELXIE, be ready to lift it to stop." -ForegroundColor Yellow
-    Read-Host "Place ELXIE centred on square 14, facing up (towards square 2). Press Enter to start"
+    Read-Host "Place ELXIE on the START pad below square 14, in line with the column, facing up (towards square 2). Press Enter to start"
     $null = $sp.ReadExisting()
     $sp.WriteLine("gridcal speed")
     $res = ReadUntil "^GRIDCAL SPEED (OK|FAILED)" 25
