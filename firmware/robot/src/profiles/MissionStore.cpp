@@ -57,6 +57,25 @@ bool MissionStore::begin() {
         protectsPrograms_ = protectsPrograms_ || child.id != 0;
 #ifdef ELXIE_SYNC_FIXTURE
     ready_ = ready_ && fixture::matches(state_);
+    // Upgrade only the known old synthetic seed, whose fixture stars had no objective bits.
+    // This is not an inference rule for production progress or newly linked children.
+    bool upgraded = false;
+    if (ready_) {
+        for (auto& child : state_.children) {
+            if (child.evidence[0] || child.linkTransactionId) continue;
+            if (child.id == fixture::kMaya && child.card == 12 &&
+                (child.progress.bestStars[0] == 1 || child.progress.bestStars[0] == 2) &&
+                (child.progress.revision == 1 || child.progress.revision == 2)) {
+                child.evidence[0] = child.progress.bestStars[0] == 1 ? 1 : 3;
+                upgraded = true;
+            } else if (child.id == fixture::kArun && child.card == 13 &&
+                       child.progress.bestStars[0] == 3 && child.progress.revision == 1) {
+                child.evidence[0] = 7;
+                upgraded = true;
+            }
+        }
+        if (upgraded) ready_ = banks_.save(state_);
+    }
 #else
     if (ready_ && state_.activeId) requestReservation();
 #endif
@@ -361,11 +380,18 @@ bool MissionStore::takeSelectionResult(Selection& result) {
 #ifdef ELXIE_SYNC_FIXTURE
 bool MissionStore::requestFixtureAdvance() {
     collect();
-    if (!ready_ || !fixture::matches(state_) || state_.syncRevision != fixture::kSeedRevision ||
+    if (!ready_ || !fixture::matches(state_) || state_.syncRevision == UINT64_MAX ||
         mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) return false;
+    unsigned maya = kChildSlots;
+    for (unsigned i = 0; i < kChildSlots; ++i)
+        if (state_.children[i].id == fixture::kMaya && state_.children[i].card == 12 &&
+            state_.children[i].progress.bestStars[0] == 1 && state_.children[i].progress.revision == 1)
+            maya = i;
+    if (maya == kChildSlots) return false;
     writeState_ = state_;
-    writeState_.children[0].progress.bestStars[0] = 2;
-    ++writeState_.children[0].progress.revision;
+    writeState_.children[maya].progress.bestStars[0] = 2;
+    writeState_.children[maya].evidence[0] = 3;
+    ++writeState_.children[maya].progress.revision;
     ++writeState_.syncRevision;
     job_ = Job::FixtureAdvance;
     mailbox_.store(Mailbox::Queued, std::memory_order_release);

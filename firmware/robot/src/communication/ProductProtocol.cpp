@@ -407,7 +407,9 @@ void Protocol::onFrame(const char *text, uint32_t now)
     }
 
 #ifdef ELXIE_SYNC_FIXTURE
-    if (op != HELLO && op != GET_STATE && op != STOP)
+    if (op != HELLO && op != GET_STATE && op != STOP && op != BEGIN_LINK && op != LINK &&
+        op != SYNC_BEGIN && op != SYNC_PAGE && op != SYNC_FINISH && op != SYNC_ACK &&
+        op != SUB && op != UNSUB)
     {
         if (!isStream) fail("CONTROL_DENIED");
         return;
@@ -445,6 +447,15 @@ void Protocol::onFrame(const char *text, uint32_t now)
             fixture_->hello();
             caps.add(fixture::kCapability);
         }
+        if (api_->companion().available) {
+            caps.add("profile.active");
+            if (api_->linkPort() && api_->linkPort()->ready()) caps.add("profile.link");
+            if (api_->syncPort() && api_->syncPort()->ready()) {
+                caps.add("sync.progress");
+                caps.add("telemetry.status");
+                autoStatus_ = true;
+            }
+        }
 #else
         caps.add("activity.freeRide");
         caps.add("control.app");
@@ -478,7 +489,6 @@ void Protocol::onFrame(const char *text, uint32_t now)
             d["remoteBatteryPct"] = st.remoteBatteryPct;
         else
             d["remoteBatteryPct"] = nullptr;
-#ifndef ELXIE_SYNC_FIXTURE
         const Companion c = api_->companion();
         if (c.available)
         {
@@ -492,7 +502,6 @@ void Protocol::onFrame(const char *text, uint32_t now)
             else
                 x["activeProfileId"] = nullptr;
         }
-#endif
         reply(true, out);
         return;
     }
@@ -845,6 +854,12 @@ void Protocol::onFrame(const char *text, uint32_t now)
             fail("INVALID_MESSAGE");
             return;
         }
+#ifdef ELXIE_SYNC_FIXTURE
+        if (mask & G_SENSORS) {
+            fail("INVALID_STATE");
+            return;
+        }
+#endif
         if (autoStatus_ && (mask & G_STATUS))
         {
             fail("INVALID_STATE");
@@ -873,6 +888,12 @@ void Protocol::onFrame(const char *text, uint32_t now)
             fail("INVALID_MESSAGE");
             return;
         }
+#ifdef ELXIE_SYNC_FIXTURE
+        if (mask & G_SENSORS) {
+            fail("INVALID_STATE");
+            return;
+        }
+#endif
         if (autoStatus_ && (mask & G_STATUS))
         {
             fail("INVALID_STATE");

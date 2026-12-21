@@ -98,8 +98,10 @@ static void begin_happy_and_retry()
     const std::string first = t.link;
     t.host.now += 5000;
     CHECK(t.begin() == LinkStatus::OK && t.link == first && t.cardId == "7");  // same pending link
-    // Another card replaces the pending link; the old one is gone.
+    // Another card cannot replace a live pending link.
     t.host.card = 9;
+    CHECK(t.begin() == LinkStatus::BUSY && t.link == first);
+    t.host.now += ProfileLinkService::kLinkTtlMs;
     CHECK(t.begin() == LinkStatus::OK && t.link != first && t.cardId == "9");
     t.host.card = 7;
     std::string cur = t.link;
@@ -357,9 +359,13 @@ static void dev_mock_card_flow()
     CHECK(physical.begin() == LinkStatus::OK);
     physical.host.cardIn = false;
     CHECK(physical.commit() == LinkStatus::CARD_CHANGED);
+    CHECK(physical.begin() == LinkStatus::BUSY);
+    physical.svc.connectionClosed();
     CHECK(physical.begin() == LinkStatus::OK);
     physical.host.cardIn = true;
     CHECK(physical.commit() == LinkStatus::CARD_CHANGED);
+    CHECK(physical.begin() == LinkStatus::BUSY);
+    physical.svc.connectionClosed();
     CHECK(physical.begin() == LinkStatus::OK);
     CHECK(physical.cardId == std::to_string(kDevMockCard));
     CHECK(physical.commit() == LinkStatus::PENDING);

@@ -98,7 +98,8 @@ LinkStatus ProfileLinkService::begin(std::string& linkId, std::string& cardId) {
 
     const uint32_t now = host_.nowMs();
     const bool fresh = session_.open && now - session_.startedMs < kLinkTtlMs;
-    if (!fresh || session_.card != card || session_.mockCard != mockCard) {
+    if (fresh && (session_.card != card || session_.mockCard != mockCard)) return LinkStatus::BUSY;
+    if (!fresh) {
         uint64_t tx = 0;
         for (unsigned attempt = 0; attempt < 8 && !tx; ++attempt) {
             const uint64_t candidate = host_.randomId();

@@ -2,6 +2,9 @@
 #include <Arduino.h>
 #include "FixtureData.h"
 #include "FixtureSync.h"
+#include "FixtureCompanion.h"
+#include "../config/BoardConfig.h"
+#include <esp_system.h>
 #include "../communication/BleManager.h"
 #include "../communication/ProductProtocol.h"
 #include "../storage/FlashVolume.h"
@@ -10,39 +13,24 @@
 #include <string.h>
 
 namespace {
-class ReadOnlyRobot final : public product::Api {
-public:
-    const char* firmwareVersion() override { return "fixture-sync-1"; }
-    product::State state() override { return {}; }
-    product::Err startFreeRide(product::Activity&) override { return product::Err::CONTROL_DENIED; }
-    product::Err stopFreeRide(product::Activity&) override { return product::Err::CONTROL_DENIED; }
-    product::Err acquireControl(product::AcquireResult&) override { return product::Err::CONTROL_DENIED; }
-    product::Err releaseControl(uint16_t, product::Owner&, product::Activity&) override {
-        return product::Err::CONTROL_DENIED;
-    }
-    void drive(uint16_t, uint16_t, int16_t, int16_t) override {}
-    void stop() override {}
-    product::Err honk(uint16_t) override { return product::Err::CONTROL_DENIED; }
-    product::Err setLedColor(uint8_t, uint8_t, uint8_t) override { return product::Err::CONTROL_DENIED; }
-    product::SensorSample sensors() override { return {}; }
-};
-
 class FixtureSink final : public product::Sink {
 public:
     explicit FixtureSink(BleManager& ble) : ble_(ble) {}
     void sendControl(const std::string& frame) override { ble_.sendTx(frame.c_str()); }
-    void sendStream(uint8_t, const std::string&) override {}
+    void sendStream(uint8_t key, const std::string& frame) override { ble_.sendStream(key, frame.c_str()); }
 private:
     BleManager& ble_;
 };
 
 BleManager ble;
 FixtureSink sink(ble);
-ReadOnlyRobot robot;
 product::Protocol protocol;
 profile_storage::ProfileBankFiles files(fixture::kDirectory);
 profile_storage::ProfileBanks banks(files);
-profiles::MissionStore store(banks);
+profile_storage::ProfileRegistration registration(banks, fixture::kCardMask);
+profiles::MissionStore store(banks, nullptr, &registration);
+uint64_t randomTransaction() { return (static_cast<uint64_t>(esp_random()) << 32) | esp_random(); }
+fixture::FixtureCompanion robot(store, randomTransaction);
 fixture::FixtureSync fixtureSync(store);
 bool ready = false;
 
@@ -51,6 +39,26 @@ void storageTask(void*) {
         store.service();
         vTaskDelay(pdMS_TO_TICKS(20));
     }
+}
+
+void pollTouch(uint32_t now) {
+    constexpr uint32_t debounceMs = 50;
+    const bool touched = digitalRead(PIN_TOUCH) == HIGH;
+    static bool sample = touched;
+    static bool stable = touched;
+    static uint32_t changedAt = now;
+    if (sample != touched) {
+        sample = touched;
+        changedAt = now;
+    }
+    if (sample == stable || now - changedAt < debounceMs) return;
+    stable = sample;
+    if (!stable || !ready) return;
+
+    const auto* state = store.stateView();
+    if (!state || !state->children[0].id || !state->children[1].id) return;
+    const auto& next = state->children[state->activeId == state->children[0].id ? 1 : 0];
+    robot.insertCard(next.card);
 }
 
 void serialCommand() {
@@ -66,17 +74,26 @@ void serialCommand() {
             continue;
         }
         line[length] = 0;
-        if (!oversized && !strcmp(line, "fixture-maya-2")) {
+        if (!oversized && (!strcmp(line, "fixture-card-12") || !strcmp(line, "fixture-card-13") ||
+                           !strcmp(line, "fixture-card-31") || !strcmp(line, "fixture-card-none") ||
+                           !strcmp(line, "fixture-card-unreadable"))) {
+            const int8_t card = !strcmp(line, "fixture-card-12") ? 12 :
+                                !strcmp(line, "fixture-card-13") ? 13 :
+                                !strcmp(line, "fixture-card-31") ? 31 :
+                                !strcmp(line, "fixture-card-none") ? -1 : -2;
+            Serial.println(robot.insertCard(card) ? "FIXTURE virtual reader updated" : "FIXTURE reader unavailable");
+        } else if (!oversized && !strcmp(line, "fixture-maya-2")) {
             Serial.println(ready && store.requestFixtureAdvance()
                 ? "FIXTURE update queued; use fixture-status to check the committed revision"
                 : "FIXTURE update refused (unavailable, busy, or already applied)");
         } else if (!oversized && !strcmp(line, "fixture-status")) {
             profiles::SyncSnapshot snapshot;
             if (ready && store.syncSnapshot(fixture::kRobot, fixture::kGeneration, snapshot) == profiles::SyncRead::Ok)
-                Serial.printf("FIXTURE revision=%llu maya=%u arun=%u\n",
+                Serial.printf("FIXTURE generation=%u revision=%llu active=%u profiles=%u\n",
+                    static_cast<unsigned>(snapshot.cursor.generation),
                     static_cast<unsigned long long>(snapshot.cursor.revision),
-                    static_cast<unsigned>(snapshot.children[0].progress.bestStars[0]),
-                    static_cast<unsigned>(snapshot.children[1].progress.bestStars[0]));
+                    static_cast<unsigned>(snapshot.activeProfileId),
+                    static_cast<unsigned>(snapshot.childCount));
             else Serial.println("FIXTURE storage unavailable");
         } else if (!oversized && !strcmp(line, "fixture-revoke")) {
             ble.discardReceivedFrames();
@@ -91,6 +108,7 @@ void serialCommand() {
 
 void setup() {
     Serial.begin(115200);
+    pinMode(PIN_TOUCH, INPUT);
     // The fixture never mounts or opens the normal profile directory.
     // Format is permitted only after the full erased-partition check.
     const bool mounted = flash_storage::provisionErasedVolume() || flash_storage::mount();
@@ -101,6 +119,7 @@ void setup() {
         ready = store.begin() &&
                 xTaskCreate(storageTask, "fixtureStorage", 6144, nullptr, tskIDLE_PRIORITY + 1, nullptr) == pdPASS;
     }
+    robot.enable(ready);
     protocol.begin(&robot, &sink);
     if (ready) protocol.attachFixture(&fixtureSync);
     else Serial.println("FIXTURE storage unavailable; capability disabled");
@@ -116,12 +135,17 @@ void loop() {
         connected = ble.isConnected();
         protocol.onDisconnect();
     }
+    const uint32_t now = millis();
+    robot.setTime(now);
+    pollTouch(now);
+    serialCommand();
+    robot.service(protocol, now);
     char frame[RxFrameAssembler::MAX_FRAME + 1];
     size_t size = 0;
     for (unsigned i = 0; i < RxFrameAssembler::QUEUE && ble.popFrame(frame, sizeof frame, size); ++i)
         protocol.onFrame(frame, millis());
     fixtureSync.tick(millis());
-    serialCommand();
+    protocol.tick(millis());
     delay(1);
 }
 #endif
