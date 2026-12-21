@@ -125,6 +125,15 @@ The current Card Coding draft is one shared RAM buffer (`g_steps` / `g_count`) a
 
 Physical enrollment still requires a configured `ELXIE_PROFILE_CARD_MASK` (currently default 0), initialized robot profile storage, and the authorized app/backend association. `MissionStore::requestProvision()` exists but has no normal runtime caller, so the designs do not resolve first-time provisioning. Disable `ELXIE_DEV_MOCK_CARD_ID` for real-card acceptance; existing mock associations persist and must not be silently reassigned or erased.
 
+### Development touch cards (normal `esp32s3_dev` build)
+
+Until the reader is calibrated, `esp32s3_dev` sets `ELXIE_DEV_BUILD=1` and `ELXIE_DEV_TOUCH_CARDS=1` (`src/profiles/TouchCardInput.*`). A release environment must leave both unset. The fixture and simulated builds ignore them. Testers need no extra flag.
+
+- **Storage:** on a robot with no profile banks, boot initializes one empty roster through `requestProvision()`. It uses a MAC-derived robot ID and a random generation. Existing banks, links and selection are never replaced.
+- **Enrollment:** `profile.beginLink` with an empty slot returns `CARD_NOT_PRESENT` and opens a 30 s touch window. If both robot slots are full, it returns `PROFILE_LIMIT` before any tap. The first debounced press at the idle home screen presents the lowest unallocated code (Owl 12, then Turtle 13); a held press counts once. That virtual card stays in the slot for up to 3 min, or until `profile.link` succeeds or the app disconnects. The normal `ProfileLinkService` handles `BUSY`, `CARD_CHANGED`, `CARD_IN_USE`, `LINK_EXPIRED` and the idempotent lost-reply retry. A tap never creates or saves a child. Petting is suppressed while enrollment owns the sensor. No wire change: contract 0.3.0.
+- **Switching:** with two linked children, a short tap (≤ 450 ms, under PetMode's 500 ms hold) at the idle home screen selects the other child. It uses the same path as physical card insertion: stop, settle, durable selection, then `profile.changed`. Holds, Free Ride, games, Blocks, pairing and in-progress switches are ignored. Touch-to-stop during motion is unchanged.
+- **Physical reader:** a card in the slot always takes precedence over the virtual card. Physical reads still require `ELXIE_PROFILE_CARD_MASK`. Once that mask includes 12 and 13, physical cards select the saved links through the same services.
+
 ## Current game-mode limits and Adventure 2
 
 - Pending control update: wire START to the existing execution path after sequence entry; ignore retired STOP as a gameplay command; add Oops 14 and Clear 15 editing controls, and restrict physical profile allocation to 12/13. Currently START does nothing, STOP clears idle steps, and touch/remote buttons run or stop. The current behavior is not the clarified gameplay design. The "Oops" load-error message is not an undo command.

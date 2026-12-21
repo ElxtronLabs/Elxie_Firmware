@@ -33,4 +33,18 @@ for flags in '-DELXIE_DEV_MOCK_CARD_ID=31' \
         exit 1
     fi
 done
+# Development touch cards: enrollment and switching through the real link service.
+"${CXX:-g++}" -std=c++17 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined -no-pie \
+    -DELXIE_DEV_BUILD=1 -DELXIE_DEV_TOUCH_CARDS=1 -I"$source_dir" "$here/test_touch.cpp" \
+    "$source_dir/profiles/ProfileLinkService.cpp" "$source_dir/profiles/TouchCardInput.cpp" -o "$build/test_link"
+"$build/test_link"
+# Touch cards without development opt-in must fail compilation.
+for flags in '-DELXIE_DEV_TOUCH_CARDS=1' '-DELXIE_DEV_BUILD=0 -DELXIE_DEV_TOUCH_CARDS=1'; do
+    read -r -a options <<< "$flags"
+    if "${CXX:-g++}" -std=c++17 "${options[@]}" -I"$source_dir" -fsyntax-only \
+        "$here/test_touch.cpp" >"$build/compiler.log" 2>&1; then
+        echo "Unsafe touch card configuration compiled: $flags" >&2
+        exit 1
+    fi
+done
 echo "Profile link service tests passed"

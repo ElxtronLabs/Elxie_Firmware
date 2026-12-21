@@ -23,6 +23,7 @@
 #include "profiles/MissionStore.h"
 #include "profiles/CompanionSync.h"
 #include "profiles/ProfileLinkService.h"
+#include "profiles/TouchCardInput.h"
 #include "blocks/card_reader.h"
 #include <esp_system.h>
 #include "storage/ProfileBankFiles.h"
@@ -72,8 +73,11 @@ static profile_storage::ProfilePrograms programStore(missionBanks, programFiles,
 #ifndef ELXIE_PROFILE_CARD_MASK
 #define ELXIE_PROFILE_CARD_MASK 0u
 #endif
+// The development touch input adds the stable Owl/Turtle codes to registration only. Physical
+// card reads still need ELXIE_PROFILE_CARD_MASK below, so physical reader behavior is unchanged.
 static profile_storage::ProfileRegistration profileRegistration(missionBanks,
-    profiles::linkCardMask(ELXIE_PROFILE_CARD_MASK));
+    profiles::linkCardMask(ELXIE_PROFILE_CARD_MASK) |
+    (profiles::kDevTouchCardsEnabled ? profiles::kTouchCardMask : 0u));
 static profiles::MissionStore missionStore(missionBanks, &programStore, &profileRegistration);
 static bool profileWorkerReady = false;
 
@@ -104,6 +108,8 @@ static SwitchPhase profileSwitch = SwitchPhase::Idle;
 static uint8_t switchCard = 0;
 
 static int8_t lastCardEvent = cards::NONE; // the card that went into the slot most recently
+static profiles::TouchCardInput touchCards;  // development virtual card; idle unless enabled
+static bool devProvisioning = false;
 
 // What the companion link flow needs from the card slot and the profile store.
 class LinkHostAdapter final : public profiles::LinkHost
@@ -111,13 +117,19 @@ class LinkHostAdapter final : public profiles::LinkHost
 public:
     bool ready() override
     {
-        return profileWorkerReady && (ELXIE_PROFILE_CARD_MASK != 0u || profiles::kDevMockCardEnabled) && blocks::cardScanReady() &&
+        return profileWorkerReady &&
+               (ELXIE_PROFILE_CARD_MASK != 0u || profiles::kDevMockCardEnabled || profiles::kDevTouchCardsEnabled) &&
+               blocks::cardScanReady() &&
                missionStore.linkReady();
     }
     const profiles::ProfileState *state() override { return missionStore.stateView(); }
     bool presentCard(uint8_t &card) override
     {
-        if (cards::slotEmpty() || lastCardEvent < 0 || lastCardEvent >= profiles::kCardPatterns ||
+        // A physical card in the slot always wins. The virtual card counts only in an empty slot.
+        if (cards::slotEmpty())
+            return profiles::kDevTouchCardsEnabled && touchCards.presentCard(card, millis()) &&
+                   profileRegistration.acceptsCard(card);
+        if (lastCardEvent < 0 || lastCardEvent >= profiles::kCardPatterns ||
             !(ELXIE_PROFILE_CARD_MASK & (uint32_t{1} << static_cast<uint8_t>(lastCardEvent))) ||
             !profileRegistration.acceptsCard(static_cast<uint8_t>(lastCardEvent)))
             return false;
@@ -147,6 +159,42 @@ private:
 };
 static LinkHostAdapter linkHost;
 static profiles::ProfileLinkService linkService(linkHost);
+
+// Same profile.beginLink / profile.link service. In the development touch build, a begin that
+// finds no card opens a short touch window; the robot still enforces its two-slot limit.
+class LinkPortAdapter final : public product::LinkPort
+{
+public:
+    bool ready() override { return linkService.ready(); }
+    product::LinkStatus begin(std::string &linkId, std::string &cardId) override
+    {
+        const auto status = linkService.begin(linkId, cardId);
+        if (!profiles::kDevTouchCardsEnabled || status != product::LinkStatus::CARD_NOT_PRESENT)
+            return status;
+        const profiles::ProfileState *state = missionStore.stateView();
+        if (!state) return product::LinkStatus::BUSY;
+        bool freeSlot = false;
+        for (const auto &child : state->children) freeSlot = freeSlot || !child.id;
+        if (!freeSlot) return product::LinkStatus::PROFILE_LIMIT;  // report capacity before any tap
+        if (!touchCards.enrolling(millis()))
+            Serial.println("[DEV ONLY] Touch enrollment open: tap ELXIE's head once to present a profile card.");
+        touchCards.arm(millis());
+        return status;
+    }
+    product::LinkStatus commit(const char *linkId, const char *profileId, const char *name,
+                               std::string &outProfileId, std::string &outCardId) override
+    {
+        const auto status = linkService.commit(linkId, profileId, name, outProfileId, outCardId);
+        if (status == product::LinkStatus::OK) touchCards.clear();  // the save is durable: card leaves
+        return status;
+    }
+    void connectionClosed() override
+    {
+        linkService.connectionClosed();
+        touchCards.clear();
+    }
+};
+static LinkPortAdapter linkPort;
 
 // Mission progress sync reads the committed profile store and records cloud confirmation in it.
 class SyncSourceAdapter final : public profiles::SyncSource
@@ -188,17 +236,14 @@ public:
 static SyncSourceAdapter syncSource;
 static profiles::CompanionSync companionSync(syncSource);
 
-static bool routeProfileCard(int8_t card)
+// Physical card insertion and the development idle tap share this selection path.
+static bool selectProfileCard(uint8_t card)
 {
-    lastCardEvent = card;
-    if (profileSwitch != SwitchPhase::Idle) return true;
-    if (missionStore.consumeLinkCard(card)) return true;
-    if (card < 0) return false;
-    const auto id = missionStore.linkedProfileForCard(static_cast<uint8_t>(card));
+    const auto id = missionStore.linkedProfileForCard(card);
     if (!id) return false;
     if (id == missionStore.active().profileId) return true;
 
-    switchCard = static_cast<uint8_t>(card);
+    switchCard = card;
     profileSwitch = SwitchPhase::Settling;
     remoteNeedsNeutral = true;
     profile_storage::ProfileGreeting obsolete;
@@ -208,6 +253,71 @@ static bool routeProfileCard(int8_t card)
     controllerManager.revokeApp();
     localMenu.reset();
     return true;
+}
+
+static bool routeProfileCard(int8_t card)
+{
+    lastCardEvent = card;
+    if (profileSwitch != SwitchPhase::Idle) return true;
+    if (missionStore.consumeLinkCard(card)) return true;
+    if (card < 0) return false;
+    return selectProfileCard(static_cast<uint8_t>(card));
+}
+
+static bool prepareProfileDirectory(void *context)
+{
+    return static_cast<profile_storage::ProfileBankFiles*>(context)->prepareDirectory();
+}
+
+// Development setup only: a fresh lab robot with no profile banks gets one empty roster.
+// MissionStore refuses unless both banks are absent, so existing links are never replaced.
+// The robot ID scopes storage and caches; it is not an ownership credential.
+static void provisionDevelopmentStore()
+{
+    if (!profiles::kDevTouchCardsEnabled || !profileWorkerReady || !missionStore.canProvision()) return;
+    const uint64_t mac = ESP.getEfuseMac();
+    uint32_t robotId = static_cast<uint32_t>(mac ^ (mac >> 32));
+    if (!robotId) robotId = 1;
+    uint32_t generation = 0;
+    while (!generation) generation = esp_random();  // a fresh roster never resumes old app cursors
+    devProvisioning = missionStore.requestProvision(robotId, generation, prepareProfileDirectory, &missionBankFiles);
+    Serial.printf("[DEV ONLY] Empty profile store: initializing robot %lu generation %lu %s\n",
+                  static_cast<unsigned long>(robotId), static_cast<unsigned long>(generation),
+                  devProvisioning ? "queued" : "refused");
+}
+
+static void serviceDevelopmentTouch(bool idleHome)
+{
+    if (!profiles::kDevTouchCardsEnabled) return;
+    if (devProvisioning)
+    {
+        profile_storage::LinkResult result;
+        if (missionStore.takeLinkResult(result))
+        {
+            devProvisioning = false;
+            Serial.println(result == profile_storage::LinkResult::Provisioned
+                ? "[DEV ONLY] Empty profile roster initialized"
+                : "[DEV ONLY] Profile roster initialization failed; check storage");
+        }
+    }
+    uint8_t card = 0;
+    const auto now = millis();
+    switch (touchCards.update(sensorManager.getSnapshot().touchActive, idleHome, missionStore.stateView(), now, card))
+    {
+    case profiles::TouchCardInput::Event::Presented:
+        Serial.printf("[DEV ONLY] Touch presented virtual profile card %u\n", static_cast<unsigned>(card));
+        buzzerController.playTone(1568, 80);
+        break;
+    case profiles::TouchCardInput::Event::NoFreeCard:
+        Serial.println("[DEV ONLY] Touch ignored: no free profile card or slot");
+        break;
+    case profiles::TouchCardInput::Event::SwitchTap:
+        if (profileSwitch == SwitchPhase::Idle && selectProfileCard(card))
+            Serial.printf("[DEV ONLY] Touch selecting linked card %u\n", static_cast<unsigned>(card));
+        break;
+    default:
+        break;
+    }
 }
 
 static bool readCompanion(void *context, product::Companion &out)
@@ -318,7 +428,7 @@ void setup()
     productProtocol.begin(&robotApi, &bleSink);
 #ifndef ELXIE_SIM_PROFILES
     robotApi.setCompanionSource(readCompanion, &missionStore);
-    robotApi.setLinkPort(&linkService);
+    robotApi.setLinkPort(&linkPort);
     robotApi.setSyncPort(&companionSync);
 #endif
 
@@ -329,7 +439,9 @@ void setup()
     Serial.println("[MISSIONS] Simulated child, RAM-only progress");
     missionHost.begin(&displayController, &ledController, &buzzerController, &simProfiles, &simProfiles);
 #else
-    constexpr uint32_t storageStackBytes = 6144;
+    // Bank load/initialize/commit keep several ProfileState copies and two record buffers on this
+    // stack, below FATFS's own frames. 6144 bytes overflowed on first-boot initialization.
+    constexpr uint32_t storageStackBytes = 16384;
     const bool existingProfiles = missionStore.begin();
     profileWorkerReady = (existingProfiles || missionStore.canProvision()) &&
         xTaskCreate(serviceMissionStorage, "missionStorage", storageStackBytes, &missionStore,
@@ -339,6 +451,7 @@ void setup()
     auto* store = profileWorkerReady ? &missionStore : nullptr;
     if (profileWorkerReady)
         blocks::setProfileCardHandler(routeProfileCard);
+    provisionDevelopmentStore();
     app::configureProfilePrograms(missionStore.protectsPrograms(), store);
     missionHost.begin(&displayController, &ledController, &buzzerController, store, store);
 #endif
@@ -411,6 +524,7 @@ void loop()
 #ifndef ELXIE_SIM_PROFILES
     if (profileWorkerReady)
     {
+        serviceDevelopmentTouch(atHome && profileSwitch == SwitchPhase::Idle && !batteryManager.isLow());
         if (pairingMode) missionStore.cancelLinkCapture();
         // Collect before routing app commands so protected slots are never exposed.
         missionStore.active();
@@ -421,7 +535,11 @@ void loop()
             localMenu.greetProfile(greeting.displayName);
     }
 #endif
-    petMode.update(atHome, atHome && sensorManager.getSnapshot().touchActive);
+    bool touchForPet = sensorManager.getSnapshot().touchActive;
+#ifndef ELXIE_SIM_PROFILES
+    if (profiles::kDevTouchCardsEnabled && touchCards.enrolling(millis())) touchForPet = false;  // enrollment owns touch
+#endif
+    petMode.update(atHome, atHome && touchForPet);
     if (!blocksMode)
     {
         localMenu.update(batteryManager.isLow(), espNowConnected, pairingMode, petMode.blushing());
