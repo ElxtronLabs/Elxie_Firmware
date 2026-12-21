@@ -19,7 +19,7 @@ struct Robot : LinkHost
 {
     ProfileState st;
     TouchCardInput touch;
-    int8_t physical = -1;  // physical card in the slot, -1 = empty
+    int8_t physical = -1;  // valid physical profile card in the slot; -1 empty, -2 unreadable/uncalibrated
     uint32_t now = 1000;
     uint64_t nextRandom = 5001;
     bool jobQueued = false, failSave = false;
@@ -35,11 +35,11 @@ struct Robot : LinkHost
     const ProfileState *state() override { return jobQueued ? nullptr : &st; }
     bool presentCard(uint8_t &card) override
     {
-        if (physical < 0) return touch.presentCard(card, now);
+        if (physical < 0) return touch.presentCard(card, now);  // empty or unreadable: virtual card
         card = static_cast<uint8_t>(physical);
         return true;
     }
-    bool slotEmpty() override { return physical < 0; }
+    bool slotEmpty() override { return physical == -1; }
     bool queueCommit(const profile_storage::LinkIdentity &l, const char *n, uint8_t c) override
     {
         if (jobQueued) return false;
@@ -236,6 +236,18 @@ static void recoveryPaths()
         CHECK(!r.st.children[0].id);
         CHECK(r.touch.presentCard(c, r.now) && c == kOwlCard);
         r.failSave = false;
+        CHECK(r.commit(link, "4001", "Maya", p, cid) == LinkStatus::OK);
+    }
+    // An uncalibrated reader that reads the empty slot as an invalid pattern does not block the tap.
+    {
+        Robot r;
+        r.physical = -2;
+        uint8_t c = 0;
+        r.touch.update(false, true, &r.st, r.now, c);
+        std::string link, card, p, cid;
+        CHECK(r.begin(link, card) == LinkStatus::CARD_NOT_PRESENT);
+        CHECK(r.press(100, true, Event::Presented) == 1);
+        CHECK(r.begin(link, card) == LinkStatus::OK && card == "12");
         CHECK(r.commit(link, "4001", "Maya", p, cid) == LinkStatus::OK);
     }
     // A used card: a child already linked to 12 leaves 13 as the only virtual card.

@@ -125,16 +125,17 @@ public:
     const profiles::ProfileState *state() override { return missionStore.stateView(); }
     bool presentCard(uint8_t &card) override
     {
-        // A physical card in the slot always wins. The virtual card counts only in an empty slot.
-        if (cards::slotEmpty())
-            return profiles::kDevTouchCardsEnabled && touchCards.presentCard(card, millis()) &&
-                   profileRegistration.acceptsCard(card);
-        if (lastCardEvent < 0 || lastCardEvent >= profiles::kCardPatterns ||
-            !(ELXIE_PROFILE_CARD_MASK & (uint32_t{1} << static_cast<uint8_t>(lastCardEvent))) ||
-            !profileRegistration.acceptsCard(static_cast<uint8_t>(lastCardEvent)))
-            return false;
-        card = static_cast<uint8_t>(lastCardEvent);
-        return true;
+        // A valid physical profile card in the slot always wins. Otherwise (empty, unreadable or an
+        // uncalibrated reader) the development virtual card counts, so the reader never blocks it.
+        if (!cards::slotEmpty() && lastCardEvent >= 0 && lastCardEvent < profiles::kCardPatterns &&
+            (ELXIE_PROFILE_CARD_MASK & (uint32_t{1} << static_cast<uint8_t>(lastCardEvent))) &&
+            profileRegistration.acceptsCard(static_cast<uint8_t>(lastCardEvent)))
+        {
+            card = static_cast<uint8_t>(lastCardEvent);
+            return true;
+        }
+        return profiles::kDevTouchCardsEnabled && touchCards.presentCard(card, millis()) &&
+               profileRegistration.acceptsCard(card);
     }
     bool slotEmpty() override
     {
@@ -524,7 +525,8 @@ void loop()
 #ifndef ELXIE_SIM_PROFILES
     if (profileWorkerReady)
     {
-        serviceDevelopmentTouch(atHome && profileSwitch == SwitchPhase::Idle && !batteryManager.isLow());
+        // Enrollment and switching never move the motors, so low battery does not block them.
+        serviceDevelopmentTouch(atHome && profileSwitch == SwitchPhase::Idle);
         if (pairingMode) missionStore.cancelLinkCapture();
         // Collect before routing app commands so protected slots are never exposed.
         missionStore.active();
