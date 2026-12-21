@@ -72,7 +72,8 @@ static profile_storage::ProfilePrograms programStore(missionBanks, programFiles,
 #ifndef ELXIE_PROFILE_CARD_MASK
 #define ELXIE_PROFILE_CARD_MASK 0u
 #endif
-static profile_storage::ProfileRegistration profileRegistration(missionBanks, ELXIE_PROFILE_CARD_MASK);
+static profile_storage::ProfileRegistration profileRegistration(missionBanks,
+    profiles::linkCardMask(ELXIE_PROFILE_CARD_MASK));
 static profiles::MissionStore missionStore(missionBanks, &programStore, &profileRegistration);
 static bool profileWorkerReady = false;
 
@@ -110,16 +111,29 @@ class LinkHostAdapter final : public profiles::LinkHost
 public:
     bool ready() override
     {
-        return profileWorkerReady && ELXIE_PROFILE_CARD_MASK != 0u && blocks::cardScanReady() &&
+        return profileWorkerReady && (ELXIE_PROFILE_CARD_MASK != 0u || profiles::kDevMockCardEnabled) && blocks::cardScanReady() &&
                missionStore.linkReady();
     }
     const profiles::ProfileState *state() override { return missionStore.stateView(); }
     bool presentCard(uint8_t &card) override
     {
-        if (cards::slotEmpty() || lastCardEvent < 0 || !profileRegistration.acceptsCard(static_cast<uint8_t>(lastCardEvent)))
+        if (cards::slotEmpty() || lastCardEvent < 0 || lastCardEvent >= profiles::kCardPatterns ||
+            !(ELXIE_PROFILE_CARD_MASK & (uint32_t{1} << static_cast<uint8_t>(lastCardEvent))) ||
+            !profileRegistration.acceptsCard(static_cast<uint8_t>(lastCardEvent)))
             return false;
         card = static_cast<uint8_t>(lastCardEvent);
         return true;
+    }
+    bool slotEmpty() override
+    {
+        const bool empty = cards::slotEmpty();
+        if constexpr (profiles::kDevMockCardEnabled) {
+            if (empty && !mockWarningShown_)
+                Serial.printf("[DEV ONLY] Mock profile card %u active: physical card absent; links persist in profile storage. Disable ELXIE_DEV_MOCK_CARD_ID before real-card acceptance.\n",
+                              static_cast<unsigned>(profiles::kDevMockCard));
+            mockWarningShown_ = empty;
+        }
+        return empty;
     }
     bool queueCommit(const profile_storage::LinkIdentity &link, const char *name, uint8_t card) override
     {
@@ -128,6 +142,8 @@ public:
     bool takeResult(profile_storage::LinkResult &result) override { return missionStore.takeLinkResult(result); }
     uint64_t randomId() override { return (static_cast<uint64_t>(esp_random()) << 32) | esp_random(); }
     uint32_t nowMs() override { return millis(); }
+private:
+    bool mockWarningShown_ = false;
 };
 static LinkHostAdapter linkHost;
 static profiles::ProfileLinkService linkService(linkHost);

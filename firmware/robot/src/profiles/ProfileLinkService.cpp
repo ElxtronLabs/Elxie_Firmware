@@ -71,6 +71,19 @@ bool ProfileLinkService::sameJob(uint64_t tx, uint32_t profileId, const char* na
     return job_.transactionId == tx && job_.profileId == profileId && job_.name == name;
 }
 
+bool ProfileLinkService::presentCard(uint8_t& card, bool& mockCard) {
+    mockCard = false;
+    if (host_.presentCard(card)) return true;
+    if constexpr (kDevMockCardEnabled) {
+        if (host_.slotEmpty()) {
+            card = kDevMockCard;
+            mockCard = true;
+            return true;
+        }
+    }
+    return false;
+}
+
 LinkStatus ProfileLinkService::begin(std::string& linkId, std::string& cardId) {
     pump();
     if (!host_.ready()) return LinkStatus::INVALID_STATE;
@@ -78,13 +91,14 @@ LinkStatus ProfileLinkService::begin(std::string& linkId, std::string& cardId) {
     const ProfileState* state = host_.state();
     if (!state) return LinkStatus::BUSY;
     uint8_t card = 0;
-    if (!host_.presentCard(card)) return LinkStatus::CARD_NOT_PRESENT;
+    bool mockCard = false;
+    if (!presentCard(card, mockCard)) return LinkStatus::CARD_NOT_PRESENT;
     if (childForCard(*state, card)) return LinkStatus::CARD_IN_USE;
     if (!hasFreeSlot(*state)) return LinkStatus::PROFILE_LIMIT;
 
     const uint32_t now = host_.nowMs();
     const bool fresh = session_.open && now - session_.startedMs < kLinkTtlMs;
-    if (!fresh || session_.card != card) {
+    if (!fresh || session_.card != card || session_.mockCard != mockCard) {
         uint64_t tx = 0;
         for (unsigned attempt = 0; attempt < 8 && !tx; ++attempt) {
             const uint64_t candidate = host_.randomId();
@@ -92,7 +106,7 @@ LinkStatus ProfileLinkService::begin(std::string& linkId, std::string& cardId) {
                 candidate != state->pendingLink.transactionId) tx = candidate;
         }
         if (!tx) return LinkStatus::STORAGE_FAILURE;
-        session_ = {true, tx, card, now};
+        session_ = {true, tx, card, now, mockCard};
     }
     linkId = std::to_string(static_cast<unsigned long long>(session_.transactionId));
     cardId = std::to_string(static_cast<unsigned>(card));
@@ -148,7 +162,9 @@ LinkStatus ProfileLinkService::commit(const char* linkId, const char* profileId,
         return LinkStatus::LINK_EXPIRED;
     }
     uint8_t card = 0;
-    if (!host_.presentCard(card) || card != session_.card) return LinkStatus::CARD_CHANGED;
+    bool mockCard = false;
+    if (!presentCard(card, mockCard) || card != session_.card || mockCard != session_.mockCard)
+        return LinkStatus::CARD_CHANGED;
     if (childForCard(*state, card)) return LinkStatus::CARD_IN_USE;
     for (const auto& child : state->children)
         if (child.id == profileNumber) return LinkStatus::INVALID_PROFILE;

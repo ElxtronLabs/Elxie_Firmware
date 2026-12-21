@@ -8,6 +8,30 @@
 
 namespace profiles {
 
+// Explicit development opt-in only. Card IDs use the existing numeric pattern space.
+// Example: -DELXIE_DEV_BUILD=1 -DELXIE_DEV_MOCK_CARD_ID=31
+// Never set these in release builds. The standalone sync fixture does not use this path.
+#ifndef ELXIE_DEV_MOCK_CARD_ID
+#define ELXIE_DEV_MOCK_CARD_ID -1
+#endif
+#if ELXIE_DEV_MOCK_CARD_ID != -1 && !defined(ELXIE_SYNC_FIXTURE) && !defined(ELXIE_SIM_PROFILES)
+#if !defined(ELXIE_DEV_BUILD) || !ELXIE_DEV_BUILD
+#error "ELXIE_DEV_MOCK_CARD_ID requires explicit ELXIE_DEV_BUILD=1; disable it for release"
+#endif
+static_assert(ELXIE_DEV_MOCK_CARD_ID == 0 ||
+              (ELXIE_DEV_MOCK_CARD_ID >= 12 && ELXIE_DEV_MOCK_CARD_ID < 32),
+              "Mock card must be 0 or 12..31; Blocks card patterns are reserved");
+inline constexpr bool kDevMockCardEnabled = true;
+inline constexpr uint8_t kDevMockCard = ELXIE_DEV_MOCK_CARD_ID;
+#else
+inline constexpr bool kDevMockCardEnabled = false;
+inline constexpr uint8_t kDevMockCard = 0;
+#endif
+
+inline constexpr uint32_t linkCardMask(uint32_t physicalMask) {
+    return physicalMask | (kDevMockCardEnabled ? (uint32_t{1} << kDevMockCard) : 0u);
+}
+
 // What the link service needs from the robot. Every call is made from the main loop.
 class LinkHost {
 public:
@@ -19,6 +43,8 @@ public:
     // The valid profile card that is in the slot right now. False when the slot is empty,
     // unreadable, or holds a card that is not a profile card.
     virtual bool presentCard(uint8_t& card) = 0;
+    // False also for unreadable/occupied slots; only a confirmed empty slot can mock.
+    virtual bool slotEmpty() { return false; }
     virtual bool queueCommit(const profile_storage::LinkIdentity& link, const char* name, uint8_t card) = 0;
     virtual bool takeResult(profile_storage::LinkResult& result) = 0;
     virtual uint64_t randomId() = 0;
@@ -49,6 +75,7 @@ private:
         uint64_t transactionId = 0;
         uint8_t card = 0;
         uint32_t startedMs = 0;
+        bool mockCard = false;
     };
     struct Job {
         bool running = false;
@@ -60,6 +87,7 @@ private:
     };
 
     void pump();
+    bool presentCard(uint8_t& card, bool& mockCard);
     bool sameJob(uint64_t tx, uint32_t profileId, const char* name) const;
     static void fill(const Child& child, std::string& profileId, std::string& cardId);
 
