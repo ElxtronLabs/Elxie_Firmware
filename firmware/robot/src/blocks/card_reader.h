@@ -13,8 +13,9 @@
 
 namespace cards {
 
-// Card codes (printed on the cards: tools/cards/Elxie_Code_Cards.pdf). 12..15 are printed but not
-// handled yet (Owl, Turtle, Oops, Clear); 0 and 16..31 are free.
+// Card codes (printed on the cards: tools/cards/Elxie_Code_Cards.pdf). 12 and 13 (Owl, Turtle) are
+// the player cards: main.cpp routes them to profile registration and switching when
+// ELXIE_PROFILE_CARD_MASK includes them. 14 and 15 (Oops, Clear) are Card Magic. 0 and 16..31 are free.
 enum : uint8_t {
   CARD_START = 1,
   CARD_STOP = 2,
