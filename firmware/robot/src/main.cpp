@@ -113,6 +113,11 @@ static uint8_t switchCard = 0;
 static int8_t lastCardEvent = cards::NONE; // the card that went into the slot most recently
 static profiles::TouchCardInput touchCards;  // development virtual card; idle unless enabled
 static bool devProvisioning = false;
+#if defined(ELXIE_DEV_BUILD) && ELXIE_DEV_BUILD
+static constexpr bool kDevBuild = true;   // development setup (empty roster, erase-profiles)
+#else
+static constexpr bool kDevBuild = false;
+#endif
 
 // What the companion link flow needs from the card slot and the profile store.
 class LinkHostAdapter final : public profiles::LinkHost
@@ -278,7 +283,15 @@ static bool prepareProfileDirectory(void *context)
 // The robot ID scopes storage and caches; it is not an ownership credential.
 static void provisionDevelopmentStore()
 {
-    if (!profiles::kDevTouchCardsEnabled || !profileWorkerReady || !missionStore.canProvision()) return;
+    if (!kDevBuild) return;
+    const profiles::ProfileState *state = missionStore.stateView();
+    unsigned linked = 0;
+    if (state) for (const auto &child : state->children) linked += child.id != 0;
+    Serial.printf("[DEV ONLY] Profile store at boot: worker %s, %s, %u linked child(ren)\n",
+                  profileWorkerReady ? "ready" : "NOT ready",
+                  state ? "roster loaded" : missionStore.canProvision() ? "empty (no roster yet)" : "no roster, cannot initialize",
+                  linked);
+    if (!profileWorkerReady || !missionStore.canProvision()) return;
     const uint64_t mac = ESP.getEfuseMac();
     uint32_t robotId = static_cast<uint32_t>(mac ^ (mac >> 32));
     if (!robotId) robotId = 1;
@@ -333,8 +346,7 @@ bool devSerialCommand(const char *line)
 
 static void serviceDevelopmentTouch(bool idleHome)
 {
-    if (!profiles::kDevTouchCardsEnabled) return;
-    if (devProvisioning)
+    if (devProvisioning)  // development builds: the empty roster set up at boot (not tied to touch cards)
     {
         profile_storage::LinkResult result;
         if (missionStore.takeLinkResult(result))
@@ -345,6 +357,7 @@ static void serviceDevelopmentTouch(bool idleHome)
                 : "[DEV ONLY] Profile roster initialization failed; check storage");
         }
     }
+    if (!profiles::kDevTouchCardsEnabled) return;  // head-touch virtual cards: off unless enabled
     uint8_t card = 0;
     const auto now = millis();
     switch (touchCards.update(sensorManager.getSnapshot().touchActive, idleHome, missionStore.stateView(), now, card))
