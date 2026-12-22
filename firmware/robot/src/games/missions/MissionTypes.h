@@ -41,6 +41,42 @@ struct AttemptKey
     bool operator!=(const AttemptKey &o) const { return !(*this == o); }
 };
 
+// Adventure 2 (Card Magic): one program run on the grid mat, as the robot executed it.
+// Squares 1..16 from the top left; every run starts on square 14 facing up.
+constexpr uint8_t CARD_MAX_STEPS = 5; // the program strip holds 5 cards
+struct CardRun
+{
+    uint8_t steps[CARD_MAX_STEPS] = {}; // card codes of the program that was started
+    uint8_t count = 0;
+    uint8_t done = 0;                   // steps that finished (== count: ran to the end)
+    uint8_t path[CARD_MAX_STEPS + 1] = {}; // start square, then one per finished Forward
+    uint8_t pathLen = 0;
+    bool offMat = false;                // stopped because a Forward would leave the mat
+    uint8_t secret = 0;                 // 2.4: which secret program ran
+    bool completed() const { return count > 0 && done == count && !offMat; }
+    uint8_t finalSquare() const { return pathLen ? path[pathLen - 1] : 0; }
+};
+
+// Adventure 2: what the child did with the cards since the last step (one event per step).
+// Other missions always see NONE.
+struct CardEvent
+{
+    enum class Kind : uint8_t
+    {
+        NONE,
+        ADD,      // code: an action card went in
+        OOPS,     // remove the last card
+        CLEAR,    // remove all cards
+        RUN_DONE, // run: the program ran (or stopped)
+        ANSWER,   // yes: 2.4 "was your guess right?"
+        LEAVE     // the child left the mission: finish with the stars earned so far
+    };
+    Kind kind = Kind::NONE;
+    uint8_t code = 0;
+    bool yes = false;
+    CardRun run;
+};
+
 // What the robot observed since the last step. Wheel values are what the motion gate let through
 // (-255..255), not what the stick asked for: a rejected command earns nothing.
 struct Observation
@@ -52,6 +88,7 @@ struct Observation
     bool touch = false;      // head touch pad pressed
     int16_t distanceCm = -1; // front distance sensor in cm; <= 0 = no echo
     bool bump = false;       // sudden motion felt by the IMU
+    CardEvent card;          // Adventure 2 only
 };
 
 enum class Phase : uint8_t
@@ -82,7 +119,16 @@ enum class FeedbackKind : uint8_t
     PARK_BUMP,        // 1.3: bumped the wall; park again gently
     DELIVERY_SHORT,   // 1.4: stopped before the set distance
     DELIVERY_LONG,    // 1.4: went past the set distance
-    DELIVERY_OK       // 1.4: delivered; arg = 1 for a gentle stop, 0 otherwise
+    DELIVERY_OK,      // 1.4: delivered; arg = 1 for a gentle stop, 0 otherwise
+    // Adventure 2 (Card Magic)
+    CARD_ADDED,       // arg: card code, now in the program
+    CARD_REFUSED,     // arg: adv2::Refusal
+    CARD_REMOVED,     // arg: card code removed by Oops
+    CARDS_CLEARED,
+    CARD_SECRET,      // 2.4: arg = secret program to run on the next GO
+    CARD_RESULT,      // arg: adv2::Msg (what the run showed)
+    CARD_ASK,         // 2.4: ask "was your guess right?"
+    CARD_STARS        // arg: stars earned so far in this attempt (1 or 3)
 };
 
 struct Feedback

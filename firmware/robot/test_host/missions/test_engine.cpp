@@ -108,7 +108,11 @@ static void begin_rules()
     t.store.kids[101].best[3] = 1;                                                              // old out-of-order checkride
     CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::LOCKED);
     for (uint8_t i = 0; i < 3; ++i) t.store.kids[101].best[i] = 1;
-    CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
+    CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::OK);        // Adventure 1 done: 2.1 opens
+    CHECK(t.run.startAttempt(MissionId::M3_1, t.now) == MissionRunner::BeginResult::BUSY);
+    Sim t2;
+    for (uint8_t i = 0; i < 10; ++i) t2.store.kids[101].best[i] = 1;
+    CHECK(t2.run.startAttempt(MissionId::M3_1, t2.now) == MissionRunner::BeginResult::UNKNOWN_MISSION); // not written yet
     // the other child's progress does not unlock anything for this one
     Sim u;
     for (uint8_t i = 0; i < 4; ++i) u.store.kids[102].best[i] = 3;
@@ -221,6 +225,7 @@ int main()
     sim_profiles_behave();
     one_runner_many_missions();
     run_adventure1_tests();
+    run_adventure2_tests();
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
     printf("mission engine tests passed\n");
     return 0;

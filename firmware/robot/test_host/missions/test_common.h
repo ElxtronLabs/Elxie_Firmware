@@ -112,3 +112,4 @@ struct Sim
 
 // One function per adventure; each covers that adventure's missions end to end.
 void run_adventure1_tests();
+void run_adventure2_tests();

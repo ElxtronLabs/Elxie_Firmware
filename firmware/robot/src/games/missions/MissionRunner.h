@@ -3,6 +3,7 @@
 
 #include "Mission.h"
 #include "adventure1/Adventure1.h"
+#include "adventure2/Adventure2.h"
 #include "Ports.h"
 
 namespace mission
@@ -44,7 +45,7 @@ private:
     ProgressPort *progress_ = nullptr;
     // The mission of the current attempt lives here: one block, large enough for the biggest
     // mission of any adventure (add each adventure's Storage to this list as it is written).
-    std::aligned_union_t<1, adventure1::Storage> storage_;
+    std::aligned_union_t<1, adventure1::Storage, adventure2::Storage> storage_;
     Mission *live_ = nullptr; // the object built in storage_, if any
 
     Phase phase_ = Phase::IDLE;
