@@ -13,7 +13,8 @@
 
 namespace cards {
 
-// Card codes (printed on the cards: docs/product/Elxie_Code_Cards.pdf). 0 and 12..31 are free.
+// Card codes (printed on the cards: tools/cards/Elxie_Code_Cards.pdf). 12..15 are printed but not
+// handled yet (Owl, Turtle, Oops, Clear); 0 and 16..31 are free.
 enum : uint8_t {
   CARD_START = 1,
   CARD_STOP = 2,
