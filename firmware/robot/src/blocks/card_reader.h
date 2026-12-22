@@ -3,6 +3,8 @@
 // Strip cells as printed on the card (top to bottom: b0 b1 b2 b3 b4 P) and the mux channel that
 // reads each one: b0 = ch 14, b1 = ch 8, b2 = ch 10, b3 = ch 12, b4 = ch 13, P = ch 11
 // (CARD_CHANNELS). Check: the Happy card (11) reads W W B W B B, and P (black) is on ch 11.
+// Some robots' slots are built mirror-image (b0 = ch 11 ... P = ch 14): CALIBRATE_CARDS step 4
+// ("calcard orient", Forward card in the slot) detects it and saves it with the thresholds.
 // White cell = 1. Odd parity over all 6 cells, so "no card" (all black) and an all-white
 // card are both invalid. A card counts once it reads the same valid code for
 // CARD_DEBOUNCE_MS; the slot must read empty again before the next card counts.
@@ -36,7 +38,7 @@ void poll(uint32_t nowMs);      // every main-loop pass; reads the slot at 50 Hz
 int8_t takeEvent();             // a card just went in: its code 0..31, INVALID, or NONE
 bool slotEmpty();               // debounced: nothing in the slot
 const char* name(uint8_t code); // "Forward", ... ("?" for unused codes)
-bool serialCommand(const char* line);  // "cardtest", "calcards"
+bool serialCommand(const char* line);  // "cardtest", "calcards", "calcard empty|white|black|save|orient", "cards?"
 
 // Pure helpers (also used by the host tests). cells bit i = cell i (b0..b4, P), 1 = white.
 inline uint8_t codeToCells(uint8_t code) {  // the 6 cells printed for a code

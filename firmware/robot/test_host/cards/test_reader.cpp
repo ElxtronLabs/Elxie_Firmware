@@ -59,5 +59,32 @@ int main(){
   // timed serial-monitor version runs through its three steps
   cmd("calcards"); emptySlot(); run(5200); set(168,169,170,168,154,191); run(5200); set(2054,2741,3225,3060,3557,3684); run(5200);
   emptySlot(); run(300); assert(cards::slotEmpty());
+
+  // --- Robot ..16:FB:C8 (22 Dec 2026): slot built mirror-image. Real readings, P b4 b3 b2 b1 b0.
+  auto emptyC8=[&]{ set(2744,2706,2929,3081,2697,3266); };
+  emptyC8(); cmd("calcard empty"); run(1200);
+  set(149,156,162,170,152,169); cmd("calcard white"); run(1200);
+  set(1259,1508,2063,2150,1355,2365); cmd("calcard black"); run(1200);
+  cmd("calcard save");
+  auto fwdC8=[&]{ set(159,169,1439,2107,1075,171); };   // Forward as this robot sees it
+  emptyC8(); run(300); fwdC8(); assert(run(300)==17);    // before orient: read backwards (code 17)
+  run(500); cmd("calcard orient"); run(500);            // Forward held in: orient -> mirrored, no play event
+  assert(run(500)==cards::NONE);
+  emptyC8(); run(300); assert(cards::slotEmpty());
+  fwdC8(); assert(run(300)==3);                          // Forward
+  emptyC8(); run(300);
+  set(155,574,170,2019,1151,171); assert(run(300)==5);   // Turn left (ch13 only half black: still read)
+  emptyC8(); run(300);
+  set(1246,199,2080,2455,1301,1375); assert(run(300)==2); // STOP
+  emptyC8(); run(300);
+  cmd("cards?"); cmd("cardtest"); set(155,574,170,2019,1151,171); run(300); cmd("cardtest"); emptyC8(); run(300);
+  // orient with the wrong card: refused, direction unchanged
+  set(155,574,170,2019,1151,171); run(300); cmd("calcard orient"); emptyC8(); run(300);
+  fwdC8(); assert(run(300)==3);
+  emptyC8(); run(300);
+  // --- back to a normal slot (robot ..CB:98 Forward reading): orient -> normal
+  set(169,2065,2667,1189,154,191); run(300); cmd("calcard orient"); emptyC8(); run(300);
+  set(169,2065,2667,1189,154,191); assert(run(300)==3);
+  emptyC8(); run(300);
   puts("reader OK");
 }

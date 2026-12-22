@@ -8,12 +8,15 @@ Six TCRT5000 sensors in the slot read a 6-cell black/white strip on the card's s
 
 | Cell on the card (top to bottom) | b0 | b1 | b2 | b3 | b4 | P |
 |---|---|---|---|---|---|---|
-| Mux channel | 14 | 8 | 10 | 12 | 13 | 11 |
+| Mux channel (normal slot) | 14 | 8 | 10 | 12 | 13 | 11 |
+| Mux channel (mirrored slot) | 11 | 13 | 12 | 10 | 8 | 14 |
+
+**Mirrored slots.** Some robots' slots are built mirror-image, so the strip is read in reverse. First seen on robot `…16:FB:C8` (22 Dec 2026): every card read backwards (Forward W W B B B W read as W B B B W W, code 17), while robot `…16:CB:98` reads normally. Each robot finds its own direction in step 4 of `CALIBRATE_CARDS.bat` (Forward card in the slot) and saves it with its lines in `/cardcal.bin`. A robot never calibrated for direction reads normally.
 
 - White cell = 1. The card code is b0..b4 (0-31). P makes the number of white cells odd, so an empty slot (all black) and an all-white card never count, and any single misread cell is caught.
 - The slot is read 50 times a second. A card counts when it reads the same valid code for 150 ms. It counts once: the slot must be empty again before the next card counts.
 - A card that still reads wrong after 0.7 s gives "Try again" once. Pushing it in properly still counts.
-- A cell is white when its reading is below the cell's line: 800 by default. White cells read about 150-200; black cells 1200-3700 (lighter next to a white cell); the empty slot 1650-2850. `CALIBRATE_CARDS.bat` measures the empty slot, the all-white and the all-black card and puts each line a quarter of the way from white to the lower of black / empty.
+- A cell is white when its reading is below the cell's line: 800 by default. White cells read about 150-200; black cells 1200-3700 (lighter next to a white cell); the empty slot 1650-2850. `CALIBRATE_CARDS.bat` measures the empty slot, the white end and the black end of the calibration card, puts each line a quarter of the way from white to the lower of black / empty, then (step 4) reads the Forward card to find the slot direction.
 
 ## Cards
 
@@ -57,10 +60,11 @@ The robot's main menu (remote: stick left / right, stick press = select) is: Gam
 
 | Command | What it does |
 |---|---|
-| `cardtest` | Live print 4 times a second: raw value and W/B of each cell, and the decoded card. Send again to stop. |
+| `cardtest` | Live print 4 times a second: raw value and W/B of each cell (with the channel that reads it on this robot), and the decoded card. Send again to stop. |
 | `calcards` | Serial-monitor calibration, 5 s per step: empty slot, all-white card, all-black card. Prints and saves the lines. (`CALIBRATE_CARDS.bat` does the same with Enter between steps.) |
-| `calcard empty` / `white` / `black` / `save` | The steps `CALIBRATE_CARDS.bat` sends (1 s measurement each, then save). |
-| `cards?` | Prints the saved white/black lines. |
+| `calcard empty` / `white` / `black` / `save` | The steps `CALIBRATE_CARDS.bat` sends (1 s measurement each, then save). Saving keeps the slot direction. |
+| `calcard orient` | Forward card fully in the slot: finds whether this slot reads normally or mirrored and saves it (`CALCARDS ORIENT OK slot mirrored`). Needs a calibration first. |
+| `cards?` | Prints the saved white/black lines per sensor, whether they are calibrated, and the slot direction. |
 | `irstream on` / `off` | Streams all 16 IR channels 20 times a second for the IR test page (`IR v0,...,v15 cells code`). |
 | `irinfo?` | Prints the IR channel map and card lines (used by the IR test page). |
 
