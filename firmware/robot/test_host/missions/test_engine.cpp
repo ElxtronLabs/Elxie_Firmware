@@ -105,10 +105,13 @@ static void begin_rules()
     Sim t;
     CHECK(t.run.startAttempt(MissionId::NONE, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
     CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::LOCKED);    // adventure 2 is closed
-    t.store.kids[101].best[3] = 1;                                                              // 1.4 checkride passed
+    t.store.kids[101].best[3] = 1;                                                              // old out-of-order checkride
+    CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::LOCKED);
+    for (uint8_t i = 0; i < 3; ++i) t.store.kids[101].best[i] = 1;
     CHECK(t.run.startAttempt(MissionId::M2_1, t.now) == MissionRunner::BeginResult::UNKNOWN_MISSION);
     // the other child's progress does not unlock anything for this one
-    Sim u; u.store.kids[102].best[3] = 3;
+    Sim u;
+    for (uint8_t i = 0; i < 4; ++i) u.store.kids[102].best[i] = 3;
     CHECK(u.run.startAttempt(MissionId::M2_1, u.now) == MissionRunner::BeginResult::LOCKED);
     // while nothing is running the runner asks for nothing
     Sim v; StepResult r = v.run.step(v.now, Observation());
@@ -122,11 +125,16 @@ static void progression_rules()
 {
     uint8_t best[MISSION_COUNT] = {};
     using namespace progression;
-    CHECK(unlocked(MissionId::M1_3, best) && !unlocked(MissionId::M2_1, best) && !unlocked(MissionId::M4_1, best));
-    best[3] = 1;                                      // 1.4 with one star opens adventure 2 only
-    CHECK(unlocked(MissionId::M2_6, best) && !unlocked(MissionId::M3_1, best));
-    best[9] = 1; best[14] = 1; best[21] = 3;
-    CHECK(unlocked(MissionId::M3_5, best) && unlocked(MissionId::M4_7, best));
+    CHECK(!unlocked(MissionId::NONE, best) && !unlocked(static_cast<MissionId>(MISSION_COUNT + 1), best));
+    best[3] = 2;  // A saved checkride star cannot skip missing prerequisites.
+    CHECK(!unlocked(MissionId::M2_1, best));
+    best[3] = 0;
+    for (uint8_t i = 0; i < MISSION_COUNT; ++i)
+    {
+        CHECK(unlocked(static_cast<MissionId>(i + 1), best));
+        if (i + 1 < MISSION_COUNT) CHECK(!unlocked(static_cast<MissionId>(i + 2), best));
+        best[i] = 1;
+    }
     CHECK(isCheckride(MissionId::M1_4) && isCheckride(MissionId::M2_6) && !isCheckride(MissionId::M2_5));
     uint8_t full[MISSION_COUNT];
     for (auto &b : full) b = 3;
@@ -186,6 +194,7 @@ static void one_runner_many_missions()
     // the mission object is rebuilt in the runner's single storage block for each attempt:
     // different missions in turn behave as themselves, with nothing left over from the last one
     Sim s;
+    for (uint8_t i = 0; i < 3; ++i) s.store.kids[101].best[i] = 1;
     const MissionId order[] = {MissionId::M1_3, MissionId::M1_4, MissionId::M1_1, MissionId::M1_3, MissionId::M1_2, MissionId::M1_4};
     for (MissionId m : order)
     {

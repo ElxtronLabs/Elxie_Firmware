@@ -3,9 +3,9 @@
 
 #include "MissionTypes.h"
 
-// Unlock and total rules (Game Guide, ARCHITECTURE §7): all missions of an open adventure are
-// available, passing the adventure's last mission (the checkride) with one star opens the next
-// adventure. Stars: best per mission, 0..3, replay keeps the highest.
+// Each mission opens after all earlier missions have at least one star. The first
+// mission of an adventure therefore requires the preceding adventure to be complete.
+// Replays keep the best score per mission, 0..3.
 
 namespace mission
 {
@@ -37,10 +37,11 @@ inline bool isCheckride(MissionId m) { return m != MissionId::NONE && checkrideO
 
 inline bool unlocked(MissionId m, const uint8_t (&best)[MISSION_COUNT])
 {
-    const uint8_t adv = adventureOf(m);
-    if (adv == 0) return false;
-    if (adv == 1) return true;
-    return best[(uint8_t)checkrideOf(adv - 1) - 1] >= 1;
+    const uint8_t mission = static_cast<uint8_t>(m);
+    if (!mission || mission > MISSION_COUNT) return false;
+    for (uint8_t i = 0; i < mission - 1; ++i)
+        if (!best[i]) return false;
+    return true;
 }
 
 // Sum of best stars, each capped at 3 (66 in all, 30 for the first ten missions).

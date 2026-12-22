@@ -25,10 +25,12 @@ void missionName(uint8_t mission, char (&out)[8]) {
 
 void unlocks(const mission::ProgressView& progress, product::SyncProfileInfo& out) {
     out.unlockedCount = 0;
+    auto firstMission = mission::MissionId::M1_1;
     for (uint8_t adventure = 1; adventure <= 4; ++adventure) {
-        if (adventure == 1 ||
-            progress.bestStars[static_cast<uint8_t>(mission::progression::checkrideOf(adventure - 1)) - 1] >= 1)
+        if (mission::progression::unlocked(firstMission, progress.bestStars))
             out.unlockedAdventures[out.unlockedCount++] = adventure;
+        firstMission = static_cast<mission::MissionId>(
+            static_cast<uint8_t>(mission::progression::checkrideOf(adventure)) + 1);
     }
 }
 
