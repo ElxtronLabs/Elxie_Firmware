@@ -102,6 +102,26 @@ MissionStep Mission13Park::step(Ms now, const Observation &obs)
         }
     }
 
+    // Strip cue (the host flashes it): yellow past the zone, solid green once this park is counted
+    // and the robot is still in the zone, otherwise green that flashes faster the nearer the zone.
+    if (valid)
+    {
+        uint8_t cue;
+        if (d < cfg::PARK_NEAR_CM)
+            cue = LIGHT_YELLOW;
+        else if (stage_ == Stage::WAIT_LEAVE && d <= cfg::PARK_FAR_CM)
+            cue = LIGHT_SOLID;
+        else if (d <= cfg::PARK_FAR_CM)
+            cue = LIGHT_FLASH_MAX;
+        else if (d >= cfg::PARK_FLASH_FAR_CM)
+            cue = 0;
+        else
+            cue = (uint8_t)((cfg::PARK_FLASH_FAR_CM - d) * LIGHT_FLASH_MAX / (cfg::PARK_FLASH_FAR_CM - cfg::PARK_FAR_CM));
+        out.add(FeedbackKind::DRIVE_LIGHT, cue);
+    }
+    else if (since(now, lastValid_) > cfg::PARK_DROPOUT_MS) // a short missing echo keeps the last cue
+        out.add(FeedbackKind::DRIVE_LIGHT, 0);
+
     if (stage_ == Stage::FIRST)
     {
         // stopped nearer than the zone: ask once to back up a little

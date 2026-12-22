@@ -117,6 +117,7 @@ enum class FeedbackKind : uint8_t
     ROUND_MISS_STOP,  // 1.2: did not stop on STOP; arg = clean rounds so far
     PARK_OK,          // 1.3: a clean park; arg = parks so far (1 or 2)
     PARK_BUMP,        // 1.3: bumped the wall; park again gently
+    DRIVE_LIGHT,      // 1.3, 1.4: strip state, sent every step; arg = LIGHT_* below
     DELIVERY_SHORT,   // 1.4: stopped before the set distance
     DELIVERY_LONG,    // 1.4: went past the set distance
     DELIVERY_OK,      // 1.4: delivered; arg = 1 for a gentle stop, 0 otherwise
@@ -130,6 +131,12 @@ enum class FeedbackKind : uint8_t
     CARD_ASK,         // 2.4: ask "was your guess right?"
     CARD_STARS        // arg: stars earned so far in this attempt (1 or 3)
 };
+
+// DRIVE_LIGHT args: 0..LIGHT_FLASH_MAX = green flash level (0 slowest, nearer the goal = faster),
+// then solid green (goal reached), then yellow flash (past the goal).
+constexpr uint8_t LIGHT_FLASH_MAX = 7;
+constexpr uint8_t LIGHT_SOLID = 8;
+constexpr uint8_t LIGHT_YELLOW = 9;
 
 struct Feedback
 {

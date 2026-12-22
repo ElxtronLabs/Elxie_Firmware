@@ -107,6 +107,21 @@ MissionStep Mission14Delivery::step(Ms now, const Observation &obs)
         }
     }
 
+    // Strip cue from the estimate of this drive: green that flashes faster towards the window,
+    // fastest inside it, yellow past it. The finished delivery lights solid green (host).
+    {
+        const int32_t mm = acc_ > 0 ? distanceMm(acc_) : 0;
+        const int32_t low = cfg::DELIVERY_TARGET_MM - cfg::DELIVERY_TOLERANCE_MM;
+        uint8_t cue;
+        if (mm > cfg::DELIVERY_TARGET_MM + cfg::DELIVERY_TOLERANCE_MM)
+            cue = LIGHT_YELLOW;
+        else if (mm >= low)
+            cue = LIGHT_FLASH_MAX;
+        else
+            cue = (uint8_t)(mm * LIGHT_FLASH_MAX / low);
+        out.add(FeedbackKind::DRIVE_LIGHT, cue);
+    }
+
     if (hintLevel_ == 0 && since(now, lastProgress_) >= cfg::HINT_NUDGE_MS)
     {
         hintLevel_ = 1;

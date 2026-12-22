@@ -38,6 +38,7 @@ public:
 
 private:
     void present(const mission::StepResult &r);
+    void driveLight(uint32_t now); // 1.3/1.4 strip flashing
     void say(const char *big, const char *small, uint32_t ms);
     void light(uint8_t r, uint8_t g, uint8_t b); // steady colour until the next change
 
@@ -56,6 +57,8 @@ private:
     uint32_t screenUntil_ = 0;   // a reaction is on the screen until then
     uint32_t endScreenUntil_ = 0;
     uint32_t ledOffAt_ = 0;
+    uint8_t lightCue_ = 0xFF;          // 1.3/1.4: last DRIVE_LIGHT arg (0xFF = none yet)
+    uint32_t lightShown_ = 0xFFFFFFFF; // 1.3/1.4: colour last sent to the strip, to send changes only
 };
 
 #endif // MISSION_HOST_H
