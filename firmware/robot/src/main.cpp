@@ -285,12 +285,17 @@ static void provisionDevelopmentStore()
 {
     if (!kDevBuild) return;
     const profiles::ProfileState *state = missionStore.stateView();
-    unsigned linked = 0;
-    if (state) for (const auto &child : state->children) linked += child.id != 0;
-    Serial.printf("[DEV ONLY] Profile store at boot: worker %s, %s, %u linked child(ren)\n",
-                  profileWorkerReady ? "ready" : "NOT ready",
-                  state ? "roster loaded" : missionStore.canProvision() ? "empty (no roster yet)" : "no roster, cannot initialize",
-                  linked);
+    char detail[48];
+    if (state)
+    {
+        unsigned linked = 0;
+        for (const auto &child : state->children) linked += child.id != 0;
+        snprintf(detail, sizeof detail, "roster loaded, %u linked child%s", linked, linked == 1 ? "" : "ren");
+    }
+    else
+        snprintf(detail, sizeof detail, "%s", missionStore.canProvision() ? "empty (no roster yet)"
+                 : profileWorkerReady ? "roster loaded, saving at boot" : "no roster, cannot initialize");
+    Serial.printf("[DEV ONLY] Profile store at boot: worker %s, %s\n", profileWorkerReady ? "ready" : "NOT ready", detail);
     if (!profileWorkerReady || !missionStore.canProvision()) return;
     const uint64_t mac = ESP.getEfuseMac();
     uint32_t robotId = static_cast<uint32_t>(mac ^ (mac >> 32));
