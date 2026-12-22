@@ -31,8 +31,8 @@ Why these sizes (22 Dec 2026): with the old 43 × 11 mm strip, `CHECK_ALL_CARDS`
 
 | Code | Card | What it does |
 |---|---|---|
-| 1 | START card coding | Nothing (reserved). Card Coding opens from the menu |
-| 2 | STOP card coding | Clears the steps (you stay in Card Coding) |
+| 1 | GO (printed START before Dec 2026) | Runs the cards (Card Coding and Card Magic). Card Coding opens from the menu |
+| 2 | STOP | Clears the steps (Card Coding and Card Magic) |
 | 3 | Forward | Drive forward at 50 % for 1 s |
 | 4 | Back | Drive backward at 50 % for 1 s |
 | 5 | Turn left | Turn left 90° (gyro) |
@@ -42,12 +42,15 @@ Why these sizes (22 Dec 2026): with the old 43 × 11 mm strip, `CHECK_ALL_CARDS`
 | 9 | Beep | Beep |
 | 10 | Flash lights | Blink the lights white for 1 s |
 | 11 | Happy | Happy reaction (face, sound) |
+| 12 / 13 | Owl / Turtle player cards | Not used yet (child profiles) |
+| 14 | Oops | Card Magic: removes the last card |
+| 15 | Clear | Card Magic: removes all cards |
 
-Codes 12-15 are printed (Owl and Turtle player cards, Oops, Clear) but not handled by the firmware yet. Codes 0 and 16-31 are free.
+Codes 0 and 16-31 are free. In Card Magic (Adventure 2, [ADVENTURE_2.md](ADVENTURE_2.md)) Forward is one grid square instead of 1 s, and Back is not used.
 
 ## Card Coding
 
-The robot's main menu (remote: stick left / right, stick press = select) is: Games, Free Ride, Block Coding, Card Coding. Block Coding and Card Coding open only from this menu. Double-tapping the touch pad does nothing any more (holding it still pets Elxie), and cards do nothing outside Card Coding.
+The robot's main menu (remote: stick left / right, stick press = select) is: Games, Free Ride, Block Coding, Card Coding, Card Magic. Block Coding and Card Coding open only from this menu. Double-tapping the touch pad does nothing any more (holding it still pets Elxie), and cards do nothing outside Card Coding and Card Magic.
 
 1. Choose **Card Coding** in the menu: the face shows "Card Coding".
 2. Put in action cards one by one (take each one out before the next). The face shows each new step, for example "3 Turn left". Max 20 steps.

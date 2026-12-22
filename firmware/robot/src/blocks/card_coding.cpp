@@ -76,9 +76,14 @@ void end() {
   g_redraw = false;
 }
 
+static void run();
+
 void onCard(int8_t ev) {
   if (g_mode != CODING || app::running()) return;  // cards are ignored while the program runs
-  if (ev == cards::CARD_START) return;              // reserved: nothing to do
+  if (ev == cards::CARD_GO) {                       // GO card (code 1, was START): run the steps
+    run();
+    return;
+  }
   if (ev == cards::CARD_STOP) {
     Serial.println("[Cards] STOP card: steps cleared");
     g_count = 0;

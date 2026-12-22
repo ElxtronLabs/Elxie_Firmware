@@ -10,10 +10,11 @@ static const char *MAIN_MENU_ITEMS[] = {
     "Games",
     "Free Ride",
     "Block Coding",
-    "Card Coding"};
+    "Card Coding",
+    "Card Magic"};
 static const uint8_t MAIN_MENU_ICONS[] = {homeicon::GAMES, homeicon::FREE_RIDE, homeicon::MY_PROGRAMS,
-                                          homeicon::CARD_CODING};
-static const uint8_t MAIN_MENU_COUNT = 4;
+                                          homeicon::CARD_CODING, homeicon::CARD_CODING};
+static const uint8_t MAIN_MENU_COUNT = 5;
 
 // No games yet: the Games list shows one non-selectable placeholder until new games are added.
 static const uint8_t GAME_COUNT = 1;
@@ -274,6 +275,10 @@ void LocalMenu::selectCurrentItem()
         else if (selectedIndex == 3)
         { // Card Coding: build a program with the code cards (remote B comes back)
             blocks::openCardCoding();
+        }
+        else if (selectedIndex == 4)
+        { // Card Magic: Adventure 2 missions on the grid mat (remote B comes back)
+            blocks::openCardMagic();
         }
         else if (selectedIndex == 1)
         { // Free Ride Mode

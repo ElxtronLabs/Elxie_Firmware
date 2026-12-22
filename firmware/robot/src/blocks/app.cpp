@@ -7,6 +7,7 @@
 
 #include "blocks_config.h"
 #include "card_coding.h"
+#include "card_magic.h"
 #include "sensor_hub.h"
 #include "protocol.h"
 #include "robot_host.h"
@@ -248,6 +249,13 @@ void tick(uint32_t dtMs) {
     cardcode::tick(dtMs);
     g_prevTouch = s.touch[0];
     g_ignorePress = true;  // a press from Card Coding never reaches the list afterwards
+    return;
+  }
+  // ---- Card Magic (Adventure 2 missions: src/blocks/card_magic) likewise
+  if (cardmagic::active()) {
+    cardmagic::tick(dtMs);
+    g_prevTouch = s.touch[0];
+    g_ignorePress = true;
     return;
   }
   if (run) {  // while a program runs, the robot belongs to the program

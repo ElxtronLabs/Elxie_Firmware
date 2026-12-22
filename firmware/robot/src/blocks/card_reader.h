@@ -27,7 +27,12 @@ enum : uint8_t {
   CARD_BEEP = 9,
   CARD_LIGHTS = 10,
   CARD_HAPPY = 11,
-  CARD_COUNT = 12
+  CARD_GO = CARD_START,  // code 1 is printed as GO (runs the program)
+  CARD_OWL = 12,         // player cards: not used yet
+  CARD_TURTLE = 13,
+  CARD_OOPS = 14,        // Card Magic: remove the last card
+  CARD_CLEAR = 15,       // Card Magic: remove all cards
+  CARD_COUNT = 16
 };
 
 constexpr uint8_t NUM_CELLS = 6;

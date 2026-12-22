@@ -13,6 +13,7 @@
 #include "ble_transport.h"
 #include "blocks_config.h"
 #include "card_coding.h"
+#include "card_magic.h"
 #include "card_reader.h"
 #include "face.h"
 #include "grid.h"
@@ -66,6 +67,7 @@ static void leave() {
   g_active = false;
   g_local = false;
   cardcode::end();
+  cardmagic::end();
   g_tiltStep = TILT_OFF;
   g_live = false;
   app::stopProgram();  // also stops motion, sound and light effects
@@ -87,6 +89,10 @@ static void onCommand(uint8_t) {
     cardcode::end();
     app::showIdle();
   }
+  if (cardmagic::active()) {
+    cardmagic::end();
+    app::showIdle();
+  }
 }
 
 // A code card went into the slot.
@@ -94,6 +100,10 @@ static void onCard(int8_t ev) {
   if (EspNowManager::getInstance().isPairing()) return;
   if (cardcode::active()) {
     cardcode::onCard(ev);
+    return;
+  }
+  if (cardmagic::active()) {
+    cardmagic::onCard(ev);
     return;
   }
   // Cards only do something inside Card Coding (opened from the robot's menu).
@@ -253,6 +263,13 @@ void openCardCoding() {
   remote.update();  // fresh buttons: the menu's select press must not also start a run
   cardcode::start();
 }
+void openCardMagic() {
+  if (EspNowManager::getInstance().isPairing()) return;
+  enter();
+  g_local = true;
+  remote.update();  // fresh buttons: the menu's select press must not also choose a mission
+  cardmagic::start();
+}
 void deactivate() { leave(); }
 
 void loop() {
@@ -289,14 +306,14 @@ void loop() {
 
   // Remote B in "My Programs": back to the games, also with the app connected (if the app's
   // Blocks page sends again, Blocks mode simply starts again).
-  if (cardcode::takeLeave() || (app::takeLeaveRequest() && !app::running())) {
+  if (cardcode::takeLeave() || cardmagic::takeLeave() || (app::takeLeaveRequest() && !app::running())) {
     leave();
     return;
   }
 
   // Nothing running and no app: give the robot back to the games, after 3 s, or after
   // LAUNCHER_TIMEOUT_MS without input when "My Programs" was opened on the robot.
-  const bool busy = app::running() || cardcode::active() || app::magCalibrating() || sensors.calibrating() || g_tiltStep != TILT_OFF || g_live || gridcmd::busy();
+  const bool busy = app::running() || cardcode::active() || cardmagic::active() || app::magCalibrating() || sensors.calibrating() || g_tiltStep != TILT_OFF || g_live || gridcmd::busy();
   // Opened from the robot's menu: the app being connected does not keep it open.
   if ((vmlink::bleConnected() && !g_local) || busy) {
     g_idleSince = 0;
