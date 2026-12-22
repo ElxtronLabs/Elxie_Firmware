@@ -314,7 +314,10 @@ static bool removeTree(const char *path, unsigned depth)
 bool devSerialCommand(const char *line);  // strong override of the weak default in RemotePairing.cpp
 bool devSerialCommand(const char *line)
 {
-    if (!profiles::kDevTouchCardsEnabled || strncmp(line, "erase-profiles", 14) != 0) return false;
+#if !defined(ELXIE_DEV_BUILD) || !ELXIE_DEV_BUILD
+    return false;  // development builds only
+#endif
+    if (strncmp(line, "erase-profiles", 14) != 0) return false;
     if (strcmp(line, "erase-profiles ERASE") != 0)
     {
         Serial.println("[DEV ONLY] To erase every child profile on this robot, send exactly: erase-profiles ERASE");

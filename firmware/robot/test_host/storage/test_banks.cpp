@@ -6,6 +6,7 @@
 #include "games/missions/MissionRunner.h"
 #include "games/missions/adventure2/Mission2xCardMagic.h"
 #include "games/missions/Progression.h"
+#include "games/missions/adventure1/Adventure1Config.h"
 
 #include <assert.h>
 #include <string.h>
@@ -311,7 +312,7 @@ static void testAdventure1Persistence(const profiles::ProfileState& initial) {
     start(mission::MissionId::M1_3);
     for (int tick = 0; tick < 75; ++tick)
         step(120, 120, static_cast<int16_t>(40 - 30 * tick / 75));
-    hold(16400, 0, 0, 10);
+    hold(mission::cfg::PARK_HOLD_MS + mission::cfg::PARK_LEAVE_WAIT_MS + 1400, 0, 0, 10);  // one park, then the bonus window closes
     commit(3);
 
     start(mission::MissionId::M1_4);
