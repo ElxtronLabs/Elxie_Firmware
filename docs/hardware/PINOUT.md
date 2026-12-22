@@ -110,7 +110,7 @@ All 16 IR reflectance sensors reach the ESP32-S3 through one CD4067: the firmwar
 | 14 | Card slot, cell b0 (was corner C4, rear-right) | Card reader | Card |
 | 15 | Corner C2, front-right | Obstacle | Outward |
 
-Six sensors (TCRT5000, 7 mm apart) were moved into the code-card slot because sunlight made them trigger falsely. Seen from the front of the slot, right to left: ch 11, 13, 12, 10, 8, 14 (P, b4, b3, b2, b1, b0). The firmware no longer uses them for table edges, "picked up" or rear obstacles. See [docs/firmware/CODE_CARDS.md](../firmware/CODE_CARDS.md).
+Six sensors (TCRT5000; measured on robot `…FB:C8`: 37 mm from first to last centre, i.e. 7.4 mm apart, about 9 mm above the slot bottom) were moved into the code-card slot because sunlight made them trigger falsely. Seen from the front of the slot, right to left: ch 11, 13, 12, 10, 8, 14 (P, b4, b3, b2, b1, b0). The firmware no longer uses them for table edges, "picked up" or rear obstacles. See [docs/firmware/CODE_CARDS.md](../firmware/CODE_CARDS.md).
 
 The firmware marks the left-to-right order of line channels 0-7 as "CHECK order": confirm it on the board before relying on it. A corner sensor reports an obstacle when its reading drops below 4000.
 

@@ -11,6 +11,7 @@ One-click tools for building, flashing, pairing, calibrating and testing Elxie r
 | `CALIBRATE_COMPASS.bat` | Compass calibration, once per robot (it spins for 6 s) |
 | `CALIBRATE_CARDS.bat` | Card slot calibration, once per robot (empty slot, white card, black card), then a card check |
 | `CALIBRATE_GRID.bat` | Grid mat calibration, once per robot, on the printed mat: line sensors (by hand), 3-square speed run, stop trim from 3 measured steps |
+| `CHECK_ALL_CARDS.bat` | Reads every code card one by one (plus calibration card and empty slot), records the 6 slot sensors and saves a report `logs\card_check_<date>_<time>.txt` to send to the developers. Read-only |
 | `IR_TEST.bat` | IR sensor test page (Edge/Chrome): live view of all 16 IR sensors in their real places, order finder, stuck/dead check, card decode. Uses the Home firmware |
 | `TILT_TEST.bat` | Checks the tilt (pitch/roll) settings on a robot |
 | `TESTBENCH.bat` / `TESTBENCH_UI.bat` | Robot hardware testbench (`firmware/testbench/robot`), with or without the dashboard |

@@ -40,3 +40,4 @@ id_ed25519
 *.swp
 *.swo
 *~
+tools/cards/cards.html
