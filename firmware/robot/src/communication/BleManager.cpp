@@ -8,6 +8,11 @@
 static const uint8_t TX_CHUNK_MAX = 150;      // the size the app has always been sent
 static const uint32_t TX_CHUNK_GAP_MS = 15;   // pause between notifications, as before
 
+namespace
+{
+BLE2902 *s_txCccd = nullptr; // cleared per connection so each client must subscribe itself
+} // namespace
+
 void BleManager::begin(const char *deviceName)
 {
     BLEDevice::init(deviceName);
@@ -20,7 +25,8 @@ void BleManager::begin(const char *deviceName)
     pTxCharacteristic = pService->createCharacteristic(
         NUS_CHAR_TX_UUID,
         BLECharacteristic::PROPERTY_NOTIFY);
-    pTxCharacteristic->addDescriptor(new BLE2902());
+    s_txCccd = new BLE2902();
+    pTxCharacteristic->addDescriptor(s_txCccd);
 
     pRxCharacteristic = pService->createCharacteristic(
         NUS_CHAR_RX_UUID,
@@ -56,6 +62,7 @@ void BleManager::onConnect(BLEServer *server)
     deviceConnected = true;
     connections = connections + 1;
     mtu = 0;
+    if (s_txCccd) s_txCccd->setNotifications(false); // the new client must subscribe itself
     portENTER_CRITICAL(&rxMux);
     rx.reset();
     portEXIT_CRITICAL(&rxMux);
@@ -66,6 +73,7 @@ void BleManager::onConnect(BLEServer *server)
 void BleManager::onDisconnect(BLEServer *server)
 {
     deviceConnected = false;
+    if (s_txCccd) s_txCccd->setNotifications(false);
     portENTER_CRITICAL(&rxMux);
     rx.reset(); // an incomplete frame never survives a disconnect
     portEXIT_CRITICAL(&rxMux);
@@ -137,6 +145,13 @@ void BleManager::update()
 
 bool BleManager::popFrame(char *out, size_t cap, size_t &len)
 {
+    // A reconnect flags a TX reset from the BLE task. Apply it before any request of the new
+    // connection is answered, or a reset left for the next update() erases the device.hello reply.
+    if (txResetRequested)
+    {
+        txResetRequested = false;
+        tx.reset();
+    }
     portENTER_CRITICAL(&rxMux);
     const bool have = rx.pop(out, cap, len);
     portEXIT_CRITICAL(&rxMux);
