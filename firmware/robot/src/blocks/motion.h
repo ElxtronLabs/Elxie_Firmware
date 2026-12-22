@@ -5,6 +5,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "grid_step.h"
+
 class Motion {
  public:
   void begin();
@@ -17,6 +19,9 @@ class Motion {
   uint32_t moveUntil(bool forward, float speed, uint8_t until);  // 1 obstacle, 2 line, 3 edge
   uint32_t followLine(float speed, float secs);                    // secs 0 = until a junction
   uint32_t joystickDrive(float secs);                              // secs 0 = until stopped
+  // One grid square forward (or the speed calibration run), lines + calibrated speed: see grid_step.h
+  uint32_t gridStep(float mmPerS, float trimMm, bool calibrate, uint8_t speedPct);
+  const grid::Step& gridState() const { return grid_; }
   void setBrakeOnStop(bool brake) { brakeOnStop_ = brake; }
   void stop();
   void emergencyStop();
@@ -28,7 +33,7 @@ class Motion {
   float outRight() const { return outR_; }
 
  private:
-  enum Mode : uint8_t { IDLE, TIMED, TURN, CONTINUOUS, SPIN, ARC, UNTIL, FOLLOW, JOYSTICK };
+  enum Mode : uint8_t { IDLE, TIMED, TURN, CONTINUOUS, SPIN, ARC, UNTIL, FOLLOW, JOYSTICK, GRID };
   uint32_t newJob(Mode m);
   Mode mode_ = IDLE;
   uint32_t token_ = 0;
@@ -43,6 +48,7 @@ class Motion {
   uint8_t until_ = 0;
   bool untilMet_ = false;
   bool arcLeft_ = false;
+  grid::Step grid_;
 };
 
 extern Motion motion;

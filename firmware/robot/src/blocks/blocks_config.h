@@ -97,6 +97,42 @@
 #define CARD_DRIVE_SECS    1       // seconds, Forward / Back cards
 #define CARD_HINT_MS       2500    // "Insert START card first" stays this long
 
+// ---------------------------------------------------------------- Grid mat (Adventure 2)
+// Measured on the printed mat (Dec 2026): 4 x 4 white squares numbered 1-16 row by row from
+// the top left, black lines between and around them, start on square 14 facing up.
+// Grid step = cross the next line, stop centred in the next square (src/blocks/grid_step.h).
+// No wheel encoders: distance = calibrated speed x time, re-synced on every line.
+// Card Coding's Forward card still drives CARD_DRIVE_SECS; grid steps run only from the
+// serial commands in src/blocks/grid.cpp (gridcal, gridstep, ...) until Adventure 2 uses them.
+// Calibration (line sensors, speed, trim) is saved in /ircal.bin and /gridcal.bin.
+#define GRID_SQUARE_MM     275     // white square side
+#define GRID_LINE_MM       20      // black line width
+#define GRID_PITCH_MM      (GRID_SQUARE_MM + GRID_LINE_MM)   // 295: one Forward, centre to centre
+#define GRID_SIZE          4       // squares per side (outer edge to outer edge = 4*275 + 5*20 = 1200 mm)
+#define GRID_START_SQUARE  14      // bottom row, second from the left
+#define GRID_SENSOR_OFFSET_MM 48   // line sensor bar ahead of the wheel axle (estimate; gridtrim corrects)
+#define GRID_SPEED_DEFAULT 20      // %, one speed for the whole step. 35 % was ~0.65 m/s and still speeding up
+                                   // after 2 s (robot test 21 Dec 2026). gridcal speed <pct> picks another;
+                                   // the chosen speed is saved with its calibration and used by gridstep.
+#define GRID_SPEED_MIN     12
+#define GRID_SPEED_MAX     50
+#define GRID_LINE_MIN_SENSORS 3    // this many of the 8 line sensors on black = a grid line
+#define GRID_LINE_MAX_MM   60      // black longer than this is not a 2 cm grid line
+#define GRID_SEEK_MAX_MM   (GRID_PITCH_MM + 60)  // no line within this: stop ("no line")
+#define GRID_TIMEOUT_MS    6000    // one step never takes longer
+#define GRID_TRIM_MAX_MM   60      // gridtrim limit, either way
+#define GRID_TURN_DEG      90.0f   // gridturn: quarter turn (gyro)
+// Speed calibration run: from the START pad below square 14, up the column. The bottom border
+// is run-up only (the motors are still speeding up); then 3 timed lines (14/10, 10/6, 6/2:
+// 2 gaps of GRID_PITCH_MM). Ends centred on square 2.
+#define GRID_CAL_RUNUP_LINES 1
+#define GRID_CAL_LINES     3
+#define GRID_CAL_TIMEOUT_MS 15000
+#define GRID_CAL_GAP_MAX_MS 5000   // no line this long during the run (speed not known yet): stop
+#define GRID_CAL_MAX_SPREAD_PCT 10 // the 2 gaps must agree this closely (%)
+#define GRID_MMPS_MIN      40      // sane measured speed, mm/s
+#define GRID_MMPS_MAX      800
+
 // ---------------------------------------------------------------- Ultrasonic (HC-SR04)
 #define PIN_US_TRIG        15
 #define PIN_US_ECHO        16      // 5 V sensor: needs a divider on ECHO

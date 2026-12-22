@@ -88,6 +88,12 @@ uint32_t Motion::joystickDrive(float secs) {
   return newJob(JOYSTICK);
 }
 
+uint32_t Motion::gridStep(float mmPerS, float trimMm, bool calibrate, uint8_t speedPct) {
+  grid_.start(mmPerS, trimMm, calibrate, speedPct);
+  startYaw_ = sensors.state().yaw;
+  return newJob(grid_.running() ? GRID : IDLE);
+}
+
 void Motion::stop() {
   cmdL_ = cmdR_ = 0;
   newJob(IDLE);
@@ -188,6 +194,20 @@ void Motion::update(uint32_t dtMs) {
       tr = clampSpeed(y - x * 0.6f);
       break;
     }
+    case GRID: {
+      grid::Input in;
+      in.speedFrac = (outL_ + outR_) * 0.5f / grid_.speedPct();  // ramped output of the last tick
+      in.lineCount = 0;
+      for (uint8_t i = 0; i < 8; ++i) in.lineCount += sensors.lineAt(i) ? 1 : 0;
+      in.dtMs = dtMs;
+      const grid::Output o = grid_.update(in);
+      if (!grid_.running()) { stop(); break; }
+      float c = s.imuOk ? HEADING_HOLD_KP * (s.yaw - startYaw_) : 0;  // keep straight
+      c = constrain(c, -15.0f, 15.0f);
+      tl = o.speed + c;
+      tr = o.speed - c;
+      break;
+    }
     case IDLE:
       break;
   }
@@ -205,7 +225,7 @@ void Motion::update(uint32_t dtMs) {
     tl = max(tl, 0.0f);
     tr = max(tr, 0.0f);
   }
-  if (guardActive_ && (mode_ == TIMED || mode_ == ARC)) stop();  // finish the block so the program continues
+  if (guardActive_ && (mode_ == TIMED || mode_ == ARC || mode_ == GRID)) stop();  // finish the block so the program continues
 #endif
 
   // Ramp toward target (stopping is immediate).

@@ -15,6 +15,7 @@
 #include "card_coding.h"
 #include "card_reader.h"
 #include "face.h"
+#include "grid.h"
 #include "lights.h"
 #include "motion.h"
 #include "motors.h"
@@ -181,6 +182,17 @@ static void serialChecksTick(uint32_t now) {
 bool serialCommand(const char* line) {
   if (g_robot && g_robot->profileSwitching()) return false;
   if (cards::serialCommand(line)) return true;  // cardtest, calcards
+  if (const uint8_t g = gridcmd::kind(line)) {  // grid mat calibration / test (grid.h)
+    if (g == 1) {
+      if (EspNowManager::getInstance().isPairing()) {
+        Serial.println("BUSY pairing");
+        return true;
+      }
+      enter();  // grid steps run in Blocks mode (block engine owns sensors and motors)
+    }
+    gridcmd::run(line);
+    return true;
+  }
   const bool known = !strcmp(line, "calmag") || !strcmp(line, "compass?") || !strcmp(line, "tilttest") ||
                      !strcmp(line, "tilt");
   if (!known) return false;
@@ -229,6 +241,7 @@ void begin(LedController& leds, DisplayController& display, RobotController& rob
   vmlink::begin(onCommand);
   app::begin();
   cards::begin();
+  gridcmd::begin();
   Serial.printf("[Blocks] ready: bytecode v%d, %d slots\n", elx::BYTECODE_VERSION, elx::LIMIT_NUM_SLOTS);
 }
 
@@ -291,6 +304,7 @@ void loop() {
   vmlink::periodic();    // telemetry / trace
 
   serialChecksTick(now);
+  gridcmd::tick();
 
   // Remote B in "My Programs": back to the games, also with the app connected (if the app's
   // Blocks page sends again, Blocks mode simply starts again).
@@ -301,7 +315,7 @@ void loop() {
 
   // Nothing running and no app: give the robot back to the games, after 3 s, or after
   // LAUNCHER_TIMEOUT_MS without input when "My Programs" was opened on the robot.
-  const bool busy = app::running() || cardcode::active() || app::magCalibrating() || sensors.calibrating() || g_tiltStep != TILT_OFF || g_live;
+  const bool busy = app::running() || cardcode::active() || app::magCalibrating() || sensors.calibrating() || g_tiltStep != TILT_OFF || g_live || gridcmd::busy();
   // Opened from the robot's menu: the app being connected does not keep it open.
   if ((vmlink::bleConnected() && !g_local) || busy) {
     g_idleSince = 0;
