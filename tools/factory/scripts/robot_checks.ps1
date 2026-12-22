@@ -57,12 +57,12 @@ if ($Action -eq "calmag") {
 
 if ($Action -eq "calcards") {
     Write-Host ""
-    Write-Host "Card slot calibration. You need the ALL-WHITE and ALL-BLACK calibration cards." -ForegroundColor Yellow
-    Write-Host "Push each card fully down into the slot and keep it still while it measures (1 second)." -ForegroundColor Yellow
+    Write-Host "Card slot calibration. You need the CALIBRATE card (white strip on one end, black on the other)" -ForegroundColor Yellow
+    Write-Host "and the FORWARD card. Push each card fully down and keep it still while it measures (1 second)." -ForegroundColor Yellow
     $steps = @(
-        @{ Cmd = "empty"; Ask = "1/3  Take every card out: the slot must be EMPTY." },
-        @{ Cmd = "white"; Ask = "2/3  Put the ALL-WHITE calibration card in, fully down." },
-        @{ Cmd = "black"; Ask = "3/3  Put the ALL-BLACK calibration card in, fully down." })
+        @{ Cmd = "empty"; Ask = "1/4  Take every card out: the slot must be EMPTY." },
+        @{ Cmd = "white"; Ask = "2/4  Put the CALIBRATE card in WHITE end first, fully down." },
+        @{ Cmd = "black"; Ask = "3/4  Turn the CALIBRATE card round: BLACK end first, fully down." })
     foreach ($st in $steps) {
         Write-Host ""
         Read-Host "$($st.Ask)  Then press Enter"
@@ -77,6 +77,21 @@ if ($Action -eq "calcards") {
         Write-Host "CARDS_RESULT=FAILED  (see the line above; push the cards fully in and run again)" -ForegroundColor Red
         Done 1
     }
+
+    # 4/4: which way round this robot's slot reads the strip (some slots are built mirror-image)
+    Write-Host ""
+    Read-Host "4/4  Take the calibration card out and put the FORWARD card in, fully down, and hold it still.  Then press Enter"
+    Start-Sleep -Milliseconds 400
+    $null = $sp.ReadExisting()
+    $sp.WriteLine("calcard orient")
+    $res = ReadUntil "^CALCARDS (ORIENT|FAILED)" 5
+    if (-not ($res -match "^CALCARDS ORIENT OK")) {
+        $sp.Close()
+        if ($res -match "use calcard") { Write-Host "This robot's firmware has no 'calcard orient': flash the latest Home firmware first." -ForegroundColor Red }
+        Write-Host "CARDS_RESULT=FAILED  (direction not found: use the Forward card, pushed fully in, and run again)" -ForegroundColor Red
+        Done 1
+    }
+    Read-Host "Take the Forward card out.  Then press Enter"
 
     Write-Host ""
     Write-Host "Check: put action cards in one at a time (take each out before the next). 20 seconds..." -ForegroundColor Yellow

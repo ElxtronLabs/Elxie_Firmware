@@ -83,7 +83,8 @@
 // look outward. With CARD_SLOT_SENSORS 1 the Blocks engine ignores the moved channels:
 // no table-edge detection, no "picked up", and "object near" only at the front corners.
 #define CARD_SLOT_SENSORS  1
-#define CARD_CHANNELS      { 14, 8, 10, 12, 13, 11 }    // cells b0, b1, b2, b3, b4, P (card top to bottom)
+#define CARD_CHANNELS      { 14, 8, 10, 12, 13, 11 }    // cells b0, b1, b2, b3, b4, P (card top to bottom); reversed on a
+                                                    // robot whose slot is mirrored (calcard orient, saved per robot)
 #define CARD_DEFAULT_THRESHOLD 800   // raw ADC; below = white cell (until CALIBRATE_CARDS saves real ones).
                                      // White cells read ~150-200; black cells 1200-3700; empty slot 1650-2850
 #define CARD_WHITE_FRACTION 0.25f    // calibration: line this far from white towards black / empty

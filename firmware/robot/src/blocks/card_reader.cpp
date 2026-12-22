@@ -10,19 +10,25 @@
 
 namespace cards {
 
-static const uint8_t kCh[NUM_CELLS] = CARD_CHANNELS;  // b0, b1, b2, b3, b4, P
+// Slot sensors in CARD_CHANNELS order. Thresholds and raw readings are per sensor. Which
+// cell a sensor reads depends on the robot: normally sensor i reads cell i (b0..P), but on a
+// robot whose slot is built mirror-image (first seen on robot ..16:FB:C8, 22 Dec 2026)
+// sensor i reads cell 5 - i. "calcard orient" with the Forward card finds out and saves it.
+static const uint8_t kCh[NUM_CELLS] = CARD_CHANNELS;
 static const char* const kNames[CARD_COUNT] = {"?",         "START",      "STOP", "Forward", "Back",   "Turn left",
                                                "Turn right", "Spin",      "Wait", "Beep",    "Lights", "Happy"};
 
 struct Cal {
   uint8_t magic = 0xC7;  // 0xC6 = old midpoint calibration (ignored: it set the line too high)
-  uint8_t reserved = 0;
+  uint8_t mirrored = 0;  // 1 = this robot's slot reads the strip in reverse (was "reserved", always 0)
   uint16_t threshold[NUM_CELLS];
 };
 static Cal g_cal;
 
-static uint16_t g_raw[NUM_CELLS];
-static uint8_t g_cells = 0;         // last raw read (bit i = cell i white)
+static bool g_calLoaded = false;   // thresholds come from a calibration (not the defaults)
+static uint16_t g_raw[NUM_CELLS];   // per sensor (CARD_CHANNELS order)
+static uint8_t g_sensors = 0;       // last read, bit i = sensor i sees white
+static uint8_t g_cells = 0;         // last read as cells (bit i = cell i white)
 static uint8_t g_candidate = 0;     // pattern being debounced
 static uint32_t g_candidateAt = 0;
 static uint8_t g_stable = 0;        // debounced pattern (0 = empty slot)
@@ -61,6 +67,16 @@ static const uint32_t kTimedStepMs = 5000;  // serial-monitor calcards: time to 
 
 static bool calibrating() { return g_measuring >= 0 || g_timedStep; }
 
+// Sensor index that reads cell c (0 = b0 .. 5 = P) on this robot.
+static uint8_t sensorOf(uint8_t c) { return g_cal.mirrored ? (uint8_t)(NUM_CELLS - 1 - c) : c; }
+static uint8_t reverseBits(uint8_t v) {
+  uint8_t r = 0;
+  for (uint8_t i = 0; i < NUM_CELLS; ++i)
+    if (v & (1u << i)) r |= (uint8_t)(1u << (NUM_CELLS - 1 - i));
+  return r;
+}
+static uint8_t sensorsToCells(uint8_t sensors) { return g_cal.mirrored ? reverseBits(sensors) : sensors; }
+
 const char* name(uint8_t code) { return code < CARD_COUNT ? kNames[code] : "?"; }
 
 static uint16_t readChannel(uint8_t ch) {
@@ -84,8 +100,13 @@ void begin() {
   for (uint8_t i = 0; i < NUM_CELLS; ++i) g_cal.threshold[i] = CARD_DEFAULT_THRESHOLD;
   Cal c;
   const bool loaded = storage::loadBlob("/cardcal.bin", &c, sizeof c) && c.magic == 0xC7;
-  if (loaded) g_cal = c;
-  Serial.printf("[Cards] reader ready (thresholds %s)\n", loaded ? "calibrated" : "default, run CALIBRATE_CARDS");
+  if (loaded) {
+    if (c.mirrored > 1) c.mirrored = 0;
+    g_cal = c;
+  }
+  g_calLoaded = loaded;
+  Serial.printf("[Cards] reader ready (thresholds %s, slot %s)\n", loaded ? "calibrated" : "default, run CALIBRATE_CARDS",
+                g_cal.mirrored ? "mirrored" : "normal");
 }
 
 static void startMeasure(Ref r) {
@@ -103,25 +124,29 @@ static bool calSave() {
       return false;
     }
   Cal c;
+  c.mirrored = g_cal.mirrored;  // the slot direction is kept (calcard orient sets it)
   for (uint8_t i = 0; i < NUM_CELLS; ++i) {
     // in "darkness" units: higher = darker, whichever way the sensor is wired
     auto dark = [](int raw) { return IR_DARK_IS_HIGH ? raw : 4095 - raw; };
     const int w = dark(g_ref[REF_WHITE][i]);
     const int d = min(dark(g_ref[REF_BLACK][i]), dark(g_ref[REF_EMPTY][i]));
     if (d - w < CARD_MIN_CONTRAST) {
-      Serial.printf("CALCARDS FAILED ch %u (cell %s): white %u, black %u, empty %u - white and black too close. "
+      Serial.printf("CALCARDS FAILED ch %u: white %u, black %u, empty %u - white and black too close. "
                     "Push the card fully in, check the sensor isn't blocked.\n",
-                    kCh[i], kCellName[i], g_ref[REF_WHITE][i],
+                    kCh[i], g_ref[REF_WHITE][i],
                     g_ref[REF_BLACK][i], g_ref[REF_EMPTY][i]);
       return false;
     }
     c.threshold[i] = (uint16_t)dark(w + (int)((d - w) * CARD_WHITE_FRACTION));
   }
-  g_cal = c;
-  const bool saved = storage::saveBlob("/cardcal.bin", &g_cal, sizeof g_cal);
-  Serial.printf("CALCARDS OK thresholds ch14 %u, ch8 %u, ch10 %u, ch12 %u, ch13 %u, ch11 %u%s\n", c.threshold[0],
-                c.threshold[1], c.threshold[2], c.threshold[3], c.threshold[4], c.threshold[5],
-                saved ? " (saved)" : " (NOT SAVED)");
+  const bool saved = storage::saveBlob("/cardcal.bin", &c, sizeof c);
+  if (saved) {  // keep the old lines if the write failed
+    g_cal = c;
+    g_calLoaded = true;
+  }
+  Serial.printf("CALCARDS OK thresholds ch%u %u, ch%u %u, ch%u %u, ch%u %u, ch%u %u, ch%u %u%s\n", kCh[0],
+                c.threshold[0], kCh[1], c.threshold[1], kCh[2], c.threshold[2], kCh[3], c.threshold[3], kCh[4],
+                c.threshold[4], kCh[5], c.threshold[5], saved ? " (saved)" : " (NOT SAVED)");
   return saved;
 }
 
@@ -138,8 +163,8 @@ static void calTick(uint32_t now) {
     for (uint8_t i = 0; i < NUM_CELLS; ++i) g_ref[r][i] = (uint16_t)(g_calSum[i] / (g_calN ? g_calN : 1));
     g_haveRef[r] = true;
     const uint16_t* v = g_ref[r];
-    Serial.printf("CALCARDS %s ch14 %u, ch8 %u, ch10 %u, ch12 %u, ch13 %u, ch11 %u\n", kRefName[r], v[0], v[1],
-                  v[2], v[3], v[4], v[5]);
+    Serial.printf("CALCARDS %s ch%u %u, ch%u %u, ch%u %u, ch%u %u, ch%u %u, ch%u %u\n", kRefName[r], kCh[0], v[0],
+                  kCh[1], v[1], kCh[2], v[2], kCh[3], v[3], kCh[4], v[4], kCh[5], v[5]);
     if (g_timedStep) {  // serial-monitor calcards: next step
       if (g_timedStep == 3) {
         g_timedStep = 0;
@@ -165,11 +190,13 @@ void poll(uint32_t now) {
   if ((int32_t)(now - g_nextPoll) < 0) return;
   g_nextPoll = now + CARD_POLL_MS;
 
-  uint8_t cells = 0;
+  uint8_t sensors = 0;
   for (uint8_t i = 0; i < NUM_CELLS; ++i) {
     g_raw[i] = readChannel(kCh[i]);
-    if (isWhite(i, g_raw[i])) cells |= (uint8_t)(1u << i);
+    if (isWhite(i, g_raw[i])) sensors |= (uint8_t)(1u << i);
   }
+  g_sensors = sensors;
+  const uint8_t cells = sensorsToCells(sensors);
   g_cells = cells;
 
   if (!g_sampled) {
@@ -228,10 +255,14 @@ void poll(uint32_t now) {
     g_liveAt = now + 250;
     bool ok;
     uint8_t code = cellsToCode(cells, &ok);
-    Serial.printf("CARD P(ch%u)=%u%c b4(ch%u)=%u%c b3(ch%u)=%u%c b2(ch%u)=%u%c b1(ch%u)=%u%c b0(ch%u)=%u%c | ", kCh[5],
-                  g_raw[5], (cells & 32) ? 'W' : 'B', kCh[4], g_raw[4], (cells & 16) ? 'W' : 'B', kCh[3], g_raw[3],
-                  (cells & 8) ? 'W' : 'B', kCh[2], g_raw[2], (cells & 4) ? 'W' : 'B', kCh[1], g_raw[1],
-                  (cells & 2) ? 'W' : 'B', kCh[0], g_raw[0], (cells & 1) ? 'W' : 'B');
+    char line[160];
+    int n = snprintf(line, sizeof line, "CARD");
+    for (int c = NUM_CELLS - 1; c >= 0; --c) {  // P b4 b3 b2 b1 b0, each with the sensor that reads it
+      const uint8_t si = sensorOf((uint8_t)c);
+      n += snprintf(line + n, sizeof line - n, " %s(ch%u)=%u%c", kCellName[c], kCh[si], g_raw[si],
+                    (cells >> c) & 1 ? 'W' : 'B');
+    }
+    Serial.printf("%s | ", line);
     if (cells == 0) Serial.println("empty");
     else if (!ok) Serial.println("bad parity");
     else Serial.printf("code %u %s\n", code, name(code));
@@ -247,6 +278,43 @@ int8_t takeEvent() {
 bool initialScanReady() { return g_initialScanReady; }
 
 bool slotEmpty() { return g_stable == 0; }
+
+// "calcard orient": the Forward card is in the slot. Its strip is W W B B B W (b0..P); read the
+// other way round it is W B B B W W, which is a different valid code (17), so the two can't be
+// confused. Saves the slot direction with the thresholds.
+static void calOrient(uint32_t now) {
+  if (!g_calLoaded) {
+    Serial.println("CALCARDS ORIENT FAILED: calibrate first (calcard empty / white / black / save)");
+    return;
+  }
+  if (g_sensors == 0 || g_candidate != g_cells || now - g_candidateAt < CARD_DEBOUNCE_MS) {
+    Serial.println("CALCARDS ORIENT FAILED: put the Forward card fully in and hold it still, then try again");
+    return;
+  }
+  const uint8_t forward = codeToCells(CARD_FORWARD);
+  uint8_t mirrored;
+  if (g_sensors == forward) mirrored = 0;
+  else if (g_sensors == reverseBits(forward)) mirrored = 1;
+  else {
+    char got[NUM_CELLS + 1];
+    for (uint8_t i = 0; i < NUM_CELLS; ++i) got[i] = (g_sensors >> i) & 1 ? 'W' : 'B';
+    got[NUM_CELLS] = 0;
+    Serial.printf("CALCARDS ORIENT FAILED: sensors read %s (ch%u first), Forward reads WWBBBW (normal) or WBBBWW "
+                  "(mirrored). Is it the Forward card, pushed fully in?\n", got, kCh[0]);
+    return;
+  }
+  Cal c = g_cal;
+  c.mirrored = mirrored;
+  if (!storage::saveBlob("/cardcal.bin", &c, sizeof c)) {
+    Serial.println("CALCARDS ORIENT FAILED: could not save");
+    return;
+  }
+  g_cal = c;
+  g_candidate = g_stable = g_cells = sensorsToCells(g_sensors);  // the card in the slot, in the new direction
+  g_candidateAt = now;
+  g_armed = false;  // it doesn't count as a play; taking it out arms the slot again
+  Serial.printf("CALCARDS ORIENT OK slot %s (saved)\n", mirrored ? "mirrored" : "normal");
+}
 
 bool serialCommand(const char* line) {
   if (!strcmp(line, "cardtest")) {
@@ -278,7 +346,11 @@ bool serialCommand(const char* line) {
         startMeasure((Ref)r);
         return true;
       }
-    Serial.println("CALCARDS FAILED: use calcard empty | white | black | save");
+    if (!strcmp(arg, "orient")) {
+      calOrient(millis());
+      return true;
+    }
+    Serial.println("CALCARDS FAILED: use calcard empty | white | black | save | orient");
     return true;
   }
   if (!strcmp(line, "irstream on") || !strcmp(line, "irstream off")) {
@@ -290,14 +362,18 @@ bool serialCommand(const char* line) {
   if (!strcmp(line, "irinfo?")) {  // the channel map the IR test page draws
     static const uint8_t line_[8] = IR_LINE_CHANNELS;
     Serial.printf("IRINFO line %u,%u,%u,%u,%u,%u,%u,%u corner %u,%u card %u,%u,%u,%u,%u,%u thr %u,%u,%u,%u,%u,%u\n",
-                  line_[0], line_[1], line_[2], line_[3], line_[4], line_[5], line_[6], line_[7], 9, 15, kCh[0], kCh[1],
-                  kCh[2], kCh[3], kCh[4], kCh[5], g_cal.threshold[0], g_cal.threshold[1], g_cal.threshold[2],
-                  g_cal.threshold[3], g_cal.threshold[4], g_cal.threshold[5]);
+                  line_[0], line_[1], line_[2], line_[3], line_[4], line_[5], line_[6], line_[7], 9, 15,
+                  kCh[sensorOf(0)], kCh[sensorOf(1)], kCh[sensorOf(2)], kCh[sensorOf(3)], kCh[sensorOf(4)],
+                  kCh[sensorOf(5)], g_cal.threshold[sensorOf(0)], g_cal.threshold[sensorOf(1)],
+                  g_cal.threshold[sensorOf(2)], g_cal.threshold[sensorOf(3)], g_cal.threshold[sensorOf(4)],
+                  g_cal.threshold[sensorOf(5)]);  // card channels and lines in cell order b0..P
     return true;
   }
   if (!strcmp(line, "cards?")) {
-    Serial.printf("CARDS thresholds ch14 %u, ch8 %u, ch10 %u, ch12 %u, ch13 %u, ch11 %u\n", g_cal.threshold[0],
-                  g_cal.threshold[1], g_cal.threshold[2], g_cal.threshold[3], g_cal.threshold[4], g_cal.threshold[5]);
+    Serial.printf("CARDS thresholds ch%u %u, ch%u %u, ch%u %u, ch%u %u, ch%u %u, ch%u %u | %s | slot %s\n", kCh[0],
+                  g_cal.threshold[0], kCh[1], g_cal.threshold[1], kCh[2], g_cal.threshold[2], kCh[3], g_cal.threshold[3],
+                  kCh[4], g_cal.threshold[4], kCh[5], g_cal.threshold[5], g_calLoaded ? "calibrated" : "default",
+                  g_cal.mirrored ? "mirrored" : "normal");
     return true;
   }
   return false;
