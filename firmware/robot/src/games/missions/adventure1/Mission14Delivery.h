@@ -23,7 +23,7 @@ class Mission14Delivery : public Mission
 {
 public:
     static constexpr uint8_t EVIDENCE_BASE = 1;
-    static constexpr uint8_t EVIDENCE_GENTLE = 2;
+    static constexpr uint8_t EVIDENCE_GENTLE = 4;
     static constexpr uint8_t HINT_DELIVER = 0; // HINT_NUDGE / HINT_EXAMPLE arg: drive a bit, then stop
 
     MissionId id() const override { return MissionId::M1_4; }

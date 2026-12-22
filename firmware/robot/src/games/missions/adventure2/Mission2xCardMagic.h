@@ -18,12 +18,12 @@ namespace mission
 //   ★★★ (bonus reached) ends the attempt at once. LEAVE ends it with the stars earned so far; with
 //   none, the robot cancels the attempt (nothing is saved).
 //   ★★ is not defined for Adventure 2 yet and never awarded.
-// Evidence bits: BASE (a win), BONUS.
+// Evidence bits: BASE (a win) = 1, BONUS = 4 (bit 2 is "another approach" on the wire, unused here).
 class Mission2xCardMagic : public Mission
 {
 public:
     static constexpr uint8_t EVIDENCE_BASE = 1;
-    static constexpr uint8_t EVIDENCE_BONUS = 2;
+    static constexpr uint8_t EVIDENCE_BONUS = 4;
 
     explicit Mission2xCardMagic(MissionId id) : id_(id) {}
     MissionId id() const override { return id_; }

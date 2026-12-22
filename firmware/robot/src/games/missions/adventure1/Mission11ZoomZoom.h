@@ -21,7 +21,7 @@ class Mission11ZoomZoom : public Mission
 public:
     enum Action : uint8_t { FORWARD = 0, BACKWARD, LEFT, RIGHT, STOP, SPIN, ACTION_COUNT };
     static constexpr uint8_t EVIDENCE_BASE = 1;
-    static constexpr uint8_t EVIDENCE_SPIN = 2;
+    static constexpr uint8_t EVIDENCE_SPIN = 4;
 
     MissionId id() const override { return MissionId::M1_1; }
     void begin(Ms now, uint32_t seed) override;

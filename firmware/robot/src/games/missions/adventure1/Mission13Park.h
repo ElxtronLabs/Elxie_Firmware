@@ -25,7 +25,7 @@ class Mission13Park : public Mission
 {
 public:
     static constexpr uint8_t EVIDENCE_BASE = 1;
-    static constexpr uint8_t EVIDENCE_TWICE = 2;
+    static constexpr uint8_t EVIDENCE_TWICE = 4;
     static constexpr uint8_t HINT_DRIVE_IN = 0; // HINT_NUDGE / HINT_EXAMPLE arg
     static constexpr uint8_t HINT_BACK_UP = 1;  // too close to the wall
 
