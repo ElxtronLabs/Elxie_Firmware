@@ -80,19 +80,25 @@ static void first_sync_is_snapshot_with_both_children() {
     FakeStore f;
     f.star(0, 1, 2, 5, 8);
     f.star(1, 1, 1, 1, 9);
-    f.star(1, 4, 1, 1, 10);  // checkride of adventure 1 opens adventure 2
+    f.star(1, 4, 1, 1, 10);  // Legacy out-of-order result.
     CompanionSync s(f);
     auto m = begin(s, false, 0, {});
     CHECK(m.profileCount == 2 && m.throughRevision == 10 && m.generation == 5);
     CHECK(m.profiles[0].snapshot && m.profiles[0].recordCount == 1);
     CHECK(m.profiles[1].snapshot && m.profiles[1].recordCount == 2);
     CHECK(m.profiles[0].unlockedCount == 1 && m.profiles[0].unlockedAdventures[0] == 1);
-    CHECK(m.profiles[1].unlockedCount == 2 && m.profiles[1].unlockedAdventures[1] == 2);
+    CHECK(m.profiles[1].unlockedCount == 1 && m.profiles[1].unlockedAdventures[0] == 1);
     product::SyncRecord r;
     CHECK(s.page(m.syncId, 11, 0, r) == SyncStatus::OK);
     CHECK(!strcmp(r.missionId, "1.1") && r.bestStars == 2 && r.completion && !r.anotherApproach && r.bonus);
     CHECK(s.page(m.syncId, 22, 0, r) == SyncStatus::OK && !strcmp(r.missionId, "1.1") && r.revision == 10);
     CHECK(s.page(m.syncId, 22, 1, r) == SyncStatus::OK && !strcmp(r.missionId, "1.4"));
+    CHECK(s.finish(m.syncId) == SyncStatus::OK);
+    f.star(1, 2, 1, 1, 11);
+    f.star(1, 3, 1, 1, 12);
+    m = begin(s, true, 5, {{11, 10}, {22, 10}});
+    CHECK(m.profiles[0].unlockedCount == 1);
+    CHECK(m.profiles[1].unlockedCount == 2 && m.profiles[1].unlockedAdventures[1] == 2);
 }
 
 static void one_child_and_empty_roster() {

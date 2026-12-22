@@ -116,6 +116,14 @@ static void spin_bonus()
 }
 
 
+// Seed only the earlier missions so each exercise can test a later mission in isolation.
+static void introWithPrerequisites(Sim& sim, MissionId mission)
+{
+    const uint8_t earlierMissions = static_cast<uint8_t>(mission) - 1;
+    for (uint8_t i = 0; i < earlierMissions; ++i) sim.store.kids[101].best[i] = 1;
+    sim.intro(mission);
+}
+
 // ---- Mission 1.2: a scripted child that reacts to the signals
 enum class B { PERFECT, NO_GO, LATE_GO, SLOW_STOP, NEVER_STOP, CREEP, FLICKER };
 struct Bot
@@ -176,7 +184,7 @@ static void play12(Sim &s, Bot &b, int maxMs, bool stopAtFirstResult = false)
 }
 static FeedbackKind firstResult12(B behaviour)
 {
-    Sim s; s.intro(MissionId::M1_2);
+    Sim s; introWithPrerequisites(s, MissionId::M1_2);
     Bot b; b.script = {behaviour};
     play12(s, b, 40000, true);
     for (auto &f : s.log) if (isResult(f.kind)) return f.kind;
@@ -186,7 +194,7 @@ static FeedbackKind firstResult12(B behaviour)
 static void go_and_stop()
 {
     {   // a perfect child: five clean rounds, the streak bonus, and only then the stars
-        Sim s; s.store.pendingCalls = 30; s.intro(MissionId::M1_2);
+        Sim s; s.store.pendingCalls = 30; introWithPrerequisites(s, MissionId::M1_2);
         Bot b;
         play12(s, b, 200000);
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
@@ -199,7 +207,7 @@ static void go_and_stop()
         for (auto &f : s.log) if (f.kind == FeedbackKind::ROUND_CLEAN) CHECK(f.arg == expect++);
     }
     {   // misses never end the game: a missed round is played again; no streak of three = one star
-        Sim s; s.intro(MissionId::M1_2);
+        Sim s; introWithPrerequisites(s, MissionId::M1_2);
         Bot b; b.script = {B::PERFECT, B::NO_GO, B::PERFECT, B::PERFECT, B::NEVER_STOP, B::PERFECT, B::PERFECT};
         play12(s, b, 400000);
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 1);
@@ -207,7 +215,7 @@ static void go_and_stop()
         CHECK(s.store.kids[101].evidence[1] == Mission12GoStop::EVIDENCE_BASE);
     }
     {   // a streak of three anywhere earns the bonus, even after an early miss
-        Sim s; s.intro(MissionId::M1_2);
+        Sim s; introWithPrerequisites(s, MissionId::M1_2);
         Bot b; b.script = {B::NO_GO, B::PERFECT, B::PERFECT, B::PERFECT, B::PERFECT, B::PERFECT};
         play12(s, b, 400000);
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
@@ -221,14 +229,14 @@ static void go_and_stop()
     CHECK(firstResult12(B::CREEP) == FeedbackKind::ROUND_MISS_STOP);     // a slow creep is not stopped
     CHECK(firstResult12(B::PERFECT) == FeedbackKind::ROUND_CLEAN);
     {   // after two misses in a row ELXIE nudges (about the right thing), and again after four
-        Sim s; s.intro(MissionId::M1_2);
+        Sim s; introWithPrerequisites(s, MissionId::M1_2);
         Bot b; b.script = {B::NO_GO, B::NO_GO, B::NO_GO, B::NO_GO, B::PERFECT};
         for (int t = 0; t < 300000 && s.count(FeedbackKind::ROUND_CLEAN) < 1; t += 20) { const int16_t o = b.out(s.now + 20); s.tick(o, o); b.react(s); }
         CHECK(s.count(FeedbackKind::ROUND_MISS_GO) == 4 && s.count(FeedbackKind::HINT_NUDGE) == 2);
         for (auto &f : s.log) if (f.kind == FeedbackKind::HINT_NUDGE) CHECK(f.arg == Mission12GoStop::HINT_GO);
     }
     {   // signal lengths stay inside their limits; the same attempt repeats exactly
-        Sim s; s.intro(MissionId::M1_2);
+        Sim s; introWithPrerequisites(s, MissionId::M1_2);
         Bot b;
         play12(s, b, 200000);
         Ms goAt = 0, stopAt = 0;
@@ -239,13 +247,13 @@ static void go_and_stop()
             if (s.log[i].kind == FeedbackKind::SIGNAL_STOP) { const Ms d = s.logT[i] - goAt; CHECK(d >= 3000 && d <= 5000 + 60); checked++; stopAt = s.logT[i]; }
         }
         CHECK(checked >= 8);
-        Sim t; t.intro(MissionId::M1_2);
+        Sim t; introWithPrerequisites(t, MissionId::M1_2);
         Bot c;
         play12(t, c, 200000);
         CHECK(t.log.size() == s.log.size() && t.logT == s.logT);   // same attempt id, same schedule
     }
     {   // the remote may drive through every part of a round; cancelling leaves nothing behind
-        Sim s; s.intro(MissionId::M1_2);
+        Sim s; introWithPrerequisites(s, MissionId::M1_2);
         CHECK(s.last.manualDriveAllowed);
         Bot b;
         for (int t = 0; t < 6000; t += 20) { const int16_t o = b.out(s.now + 20); s.tick(o, o); b.react(s); CHECK(s.last.manualDriveAllowed); }
@@ -255,7 +263,7 @@ static void go_and_stop()
         CHECK(s.store.commits == 0);
     }
     {   // the other child switching in mid-round cancels it as in 1.1
-        Sim s; s.intro(MissionId::M1_2);
+        Sim s; introWithPrerequisites(s, MissionId::M1_2);
         Bot b;
         for (int t = 0; t < 4000; t += 20) { const int16_t o = b.out(s.now + 20); s.tick(o, o); b.react(s); }
         s.prof.active_ = 1;
@@ -281,7 +289,7 @@ static void park_leave(Sim &s, int16_t from = 10, int16_t to = 40)
 static void parking()
 {
     {   // a gentle park: one star, only after the bonus window closes; nothing before the commit
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         CHECK(s.last.obstacleStopCm == Mission13Park().obstacleStopCm() && s.last.obstacleStopCm == cfg::PARK_STOP_CM);
         park_in(s, 1500, 40, 10);
         park_stop(s, 10, 500);
@@ -297,7 +305,7 @@ static void parking()
         CHECK(s.count(FeedbackKind::CELEBRATE) == 1);
     }
     {   // park twice: three stars, and the second park needs a real drive out and back in
-        Sim s; s.store.pendingCalls = 10; s.intro(MissionId::M1_3);
+        Sim s; s.store.pendingCalls = 10; introWithPrerequisites(s, MissionId::M1_3);
         park_in(s, 1500, 40, 10); park_stop(s, 10, 900);
         CHECK(s.count(FeedbackKind::PARK_OK) == 1);
         park_stop(s, 10, 3000);                               // staying put is not a second park
@@ -314,7 +322,7 @@ static void parking()
         CHECK(s.store.awards(101, MissionId::M1_3) == 1);
     }
     {   // leaving but never parking again: one star when the second window closes
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         park_in(s, 1500, 40, 10); park_stop(s, 10, 900);
         park_leave(s);
         s.dist = 40; s.hold(44000, 0, 0);
@@ -323,7 +331,7 @@ static void parking()
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 1);
     }
     {   // a bump spoils the park; backing out and parking gently is fine; no game over
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         park_in(s, 1000, 40, 12);
         s.dist = 8; s.bump = true; s.tick(120, 120); s.bump = false;
         CHECK(s.count(FeedbackKind::PARK_BUMP) == 1);
@@ -334,7 +342,7 @@ static void parking()
         CHECK(s.count(FeedbackKind::PARK_OK) == 1 && s.count(FeedbackKind::PARK_BUMP) == 1);
     }
     {   // the start-up jolt, a stop jolt and a bump with no wall near are not bumps
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         s.dist = 15; s.bump = true; s.tick(120, 120); s.tick(120, 120);   // just started driving, wall near
         s.bump = false; s.hold(1000, 120, 120);
         s.bump = true; s.dist = 60; s.tick(120, 120); s.bump = false;      // far from any wall
@@ -342,7 +350,7 @@ static void parking()
         CHECK(s.count(FeedbackKind::PARK_BUMP) == 0);
     }
     {   // being stopped near a wall without having driven in is not a park
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         park_stop(s, 10, 5000);
         CHECK(s.count(FeedbackKind::PARK_OK) == 0);
         park_in(s, 200, 10, 10);                               // a tap forward, not a drive
@@ -350,12 +358,12 @@ static void parking()
         CHECK(s.count(FeedbackKind::PARK_OK) == 0);
     }
     {   // zone edges: too far and too close are not parked
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         park_in(s, 1000, 40, 20); park_stop(s, 20, 3000);      // too far
         CHECK(s.count(FeedbackKind::PARK_OK) == 0);
         park_in(s, 600, 20, 14); park_stop(s, 14, 900);        // far edge: in
         CHECK(s.count(FeedbackKind::PARK_OK) == 1);
-        Sim t; t.intro(MissionId::M1_3);
+        Sim t; introWithPrerequisites(t, MissionId::M1_3);
         park_in(t, 1000, 40, 5); park_stop(t, 6, 1000);        // too close
         CHECK(t.count(FeedbackKind::PARK_OK) == 0);
         park_stop(t, 6, 1000);
@@ -368,18 +376,18 @@ static void parking()
         CHECK(t.count(FeedbackKind::PARK_OK) == 1);
     }
     {   // sensor trouble: short dropouts are tolerated, a long one restarts the hold, stale readings never park
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         park_in(s, 1500, 40, 10);
         s.dist = 10; s.hold(300, 0, 0);
         s.dist = -1; s.hold(200, 0, 0);
         s.dist = 10; s.hold(300, 0, 0);
         CHECK(s.count(FeedbackKind::PARK_OK) == 1);
-        Sim t; t.intro(MissionId::M1_3);
+        Sim t; introWithPrerequisites(t, MissionId::M1_3);
         park_in(t, 1500, 40, 10);
         t.dist = 10; t.hold(300, 0, 0);
         t.dist = -1; t.hold(600, 0, 0);
         CHECK(t.count(FeedbackKind::PARK_OK) == 0);
-        Sim w; w.intro(MissionId::M1_3);                       // after a long dropout the hold starts again
+        Sim w; introWithPrerequisites(w, MissionId::M1_3);                       // after a long dropout the hold starts again
         park_in(w, 1500, 40, 10);
         w.dist = 10; w.hold(300, 0, 0);
         w.dist = -1; w.hold(600, 0, 0);
@@ -387,13 +395,13 @@ static void parking()
         CHECK(w.count(FeedbackKind::PARK_OK) == 0);
         w.hold(500, 0, 0);
         CHECK(w.count(FeedbackKind::PARK_OK) == 1);
-        Sim u; u.intro(MissionId::M1_3);
+        Sim u; introWithPrerequisites(u, MissionId::M1_3);
         park_in(u, 1500, 40, 10);
         u.dist = -1; u.hold(5000, 0, 0);                       // no echo at all: never a park
         CHECK(u.count(FeedbackKind::PARK_OK) == 0);
     }
     {   // moving again during the hold restarts it
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         park_in(s, 1500, 40, 10);
         park_stop(s, 10, 400);
         park_in(s, 100, 10, 9);
@@ -403,7 +411,7 @@ static void parking()
         CHECK(s.count(FeedbackKind::PARK_OK) == 1);
     }
     {   // help: nudge at 20 s, example at 40 s, never the answer; progress restarts the ladder
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         s.dist = 50; s.hold(19000, 0, 0);
         CHECK(s.count(FeedbackKind::HINT_NUDGE) == 0);
         s.hold(2000, 0, 0);
@@ -415,20 +423,21 @@ static void parking()
         CHECK(s.count(FeedbackKind::HINT_NUDGE) == 2);
     }
     {   // cancel and child switch leave nothing, even after a clean park
-        Sim s; s.intro(MissionId::M1_3);
+        Sim s; introWithPrerequisites(s, MissionId::M1_3);
         park_in(s, 1500, 40, 10); park_stop(s, 10, 900);
         CHECK(s.count(FeedbackKind::PARK_OK) == 1);
         const StepResult r = s.run.cancel(s.now);
         CHECK(r.phase == Phase::CANCELLED && r.stopMotion && r.obstacleStopCm == 0);
         s.hold(20000, 0, 0);
         CHECK(s.store.commits == 0);
-        Sim t; t.intro(MissionId::M1_3);
+        Sim t; introWithPrerequisites(t, MissionId::M1_3);
         park_in(t, 1500, 40, 10); park_stop(t, 10, 900);
         t.prof.active_ = 1; t.tick(0, 0);
         CHECK(t.run.phase() == Phase::CANCELLED && t.store.commits == 0);
     }
-    {   // unlocked as part of Adventure 1; the closer collision stop is only asked for while running
+    {   // The closer collision stop is only asked for while running.
         Sim s;
+        s.store.kids[101].best[0] = 1; s.store.kids[101].best[1] = 1;
         CHECK(s.run.startAttempt(MissionId::M1_3, s.now) == MissionRunner::BeginResult::OK);
         s.tick(0, 0);
         CHECK(s.last.obstacleStopCm == 0);                     // introduction: Free Ride values
@@ -453,7 +462,7 @@ static void delivery()
 {
     CHECK(Mission14Delivery::distanceMm(255LL * 1000) == 300);   // full output for a second = 30 cm
     {   // a gentle stop in the window: three stars, only after the commit
-        Sim s; s.store.pendingCalls = 10; s.intro(MissionId::M1_4);
+        Sim s; s.store.pendingCalls = 10; introWithPrerequisites(s, MissionId::M1_4);
         d_roll(s, 3000); d_ease(s, 150, 600); d_rest(s);
         CHECK(s.count(FeedbackKind::DELIVERY_OK) == 1 && count14(s, FeedbackKind::DELIVERY_OK, 1) == 1);
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
@@ -463,42 +472,42 @@ static void delivery()
         CHECK(s.last.obstacleStopCm == 0);                      // normal Free Ride collision stop
     }
     {   // a hard stop in the window still delivers, one star, and says how to do better
-        Sim s; s.intro(MissionId::M1_4);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4);
         d_roll(s, 3400); d_rest(s);
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 1);
         CHECK(count14(s, FeedbackKind::DELIVERY_OK, 0) == 1);
         CHECK(s.store.kids[101].evidence[3] == Mission14Delivery::EVIDENCE_BASE);
     }
     {   // the gentleness boundary: about 300 ms of easing from 150 is the limit
-        Sim a; a.intro(MissionId::M1_4); d_roll(a, 3000); d_ease(a, 150, 100); d_rest(a);
+        Sim a; introWithPrerequisites(a, MissionId::M1_4); d_roll(a, 3000); d_ease(a, 150, 100); d_rest(a);
         CHECK(a.last.stars == 1);
-        Sim b; b.intro(MissionId::M1_4); d_roll(b, 3000); d_ease(b, 150, 200); d_rest(b);
+        Sim b; introWithPrerequisites(b, MissionId::M1_4); d_roll(b, 3000); d_ease(b, 150, 200); d_rest(b);
         CHECK(b.last.stars == 1);
-        Sim c; c.intro(MissionId::M1_4); d_roll(c, 3000); d_ease(c, 150, 500); d_rest(c);
+        Sim c; introWithPrerequisites(c, MissionId::M1_4); d_roll(c, 3000); d_ease(c, 150, 500); d_rest(c);
         CHECK(c.last.stars == 3);
     }
     {   // the ramp is timed from 80 % of the cruise level: 360 ms of easing from 150 is exactly the limit
-        Sim s; s.intro(MissionId::M1_4); d_roll(s, 3000); d_ease(s, 150, 360); d_rest(s);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4); d_roll(s, 3000); d_ease(s, 150, 360); d_rest(s);
         CHECK(s.last.stars == 3);
         // a two-step stop (hard drop to a creep, then off) is judged on the whole slowing from 80 %
-        Sim t; t.intro(MissionId::M1_4); d_roll(t, 3000); d_roll(t, 400, 40); d_rest(t);
+        Sim t; introWithPrerequisites(t, MissionId::M1_4); d_roll(t, 3000); d_roll(t, 400, 40); d_rest(t);
         CHECK(t.last.stars == 3);
         // a hard stop to rest from a creep after reversing is not gentle: forward 90 cm, back 25 cm, then off
-        Sim u; u.intro(MissionId::M1_4); d_roll(u, 5100); d_roll(u, 1400, -150); d_rest(u);
+        Sim u; introWithPrerequisites(u, MissionId::M1_4); d_roll(u, 5100); d_roll(u, 1400, -150); d_rest(u);
         CHECK(u.run.phase() == Phase::COMPLETED && u.last.stars == 1);
     }
     {   // a slow cruise and a short stop is gentle: the limit is a rate, not a time
-        Sim s; s.intro(MissionId::M1_4); d_roll(s, 5200, 100); d_ease(s, 100, 300); d_rest(s);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4); d_roll(s, 5200, 100); d_ease(s, 100, 300); d_rest(s);
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
-        Sim t; t.intro(MissionId::M1_4); d_roll(t, 5200, 100); d_ease(t, 100, 100); d_rest(t);
+        Sim t; introWithPrerequisites(t, MissionId::M1_4); d_roll(t, 5200, 100); d_ease(t, 100, 100); d_rest(t);
         CHECK(t.run.phase() == Phase::COMPLETED && t.last.stars == 1);
     }
     {   // easing off early, then a hard stop from a creep, is judged on the last second
-        Sim s; s.intro(MissionId::M1_4); d_roll(s, 1500, 200); d_ease(s, 200, 1000); d_roll(s, 1000, 150); d_rest(s);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4); d_roll(s, 1500, 200); d_ease(s, 200, 1000); d_roll(s, 1000, 150); d_rest(s);
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 1);
     }
     {   // too short, too long: told apart, nothing awarded, played again; then a good one counts
-        Sim s; s.intro(MissionId::M1_4);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4);
         d_roll(s, 1500); d_rest(s);                             // about 26 cm
         CHECK(s.count(FeedbackKind::DELIVERY_SHORT) == 1 && s.run.phase() == Phase::RUNNING && s.store.commits == 0);
         d_roll(s, 5500); d_rest(s);                             // about 97 cm
@@ -507,17 +516,17 @@ static void delivery()
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3 && s.count(FeedbackKind::DELIVERY_OK) == 1);
     }
     {   // window edges (40 and 80 cm at output 150: 2.27 s and 4.55 s)
-        Sim a; a.intro(MissionId::M1_4); d_roll(a, 2200); d_rest(a);
+        Sim a; introWithPrerequisites(a, MissionId::M1_4); d_roll(a, 2200); d_rest(a);
         CHECK(a.count(FeedbackKind::DELIVERY_SHORT) == 1);
-        Sim b; b.intro(MissionId::M1_4); d_roll(b, 2400); d_rest(b);
+        Sim b; introWithPrerequisites(b, MissionId::M1_4); d_roll(b, 2400); d_rest(b);
         CHECK(b.count(FeedbackKind::DELIVERY_OK) == 1);
-        Sim c; c.intro(MissionId::M1_4); d_roll(c, 4400); d_rest(c);
+        Sim c; introWithPrerequisites(c, MissionId::M1_4); d_roll(c, 4400); d_rest(c);
         CHECK(c.count(FeedbackKind::DELIVERY_OK) == 1);
-        Sim d; d.intro(MissionId::M1_4); d_roll(d, 4700); d_rest(d);
+        Sim d; introWithPrerequisites(d, MissionId::M1_4); d_roll(d, 4700); d_rest(d);
         CHECK(d.count(FeedbackKind::DELIVERY_LONG) == 1);
     }
     {   // taps are ignored, turning on the spot and backing up are not distance
-        Sim s; s.intro(MissionId::M1_4);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4);
         d_roll(s, 300); d_rest(s);
         s.hold(1500, -150, 150); d_rest(s);
         d_roll(s, 3000, -150); d_rest(s);
@@ -526,23 +535,23 @@ static void delivery()
         CHECK(s.run.phase() == Phase::COMPLETED && s.last.stars == 3);
     }
     {   // reversing during a drive takes distance back
-        Sim s; s.intro(MissionId::M1_4);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4);
         d_roll(s, 3400); d_roll(s, 1700, -150); d_rest(s);      // 60 cm forward, 30 cm back: 30 cm net
         CHECK(s.count(FeedbackKind::DELIVERY_SHORT) == 1 && s.count(FeedbackKind::DELIVERY_OK) == 0);
     }
     {   // a short pause is not a stop: the drive goes on; a real stop ends it
-        Sim s; s.intro(MissionId::M1_4);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4);
         d_roll(s, 1500); d_rest(s, 200); d_roll(s, 1900); d_rest(s);
         CHECK(s.count(FeedbackKind::DELIVERY_SHORT) == 0 && s.count(FeedbackKind::DELIVERY_OK) == 1);
     }
     {   // a stalled loop does not invent distance
-        Sim s; s.intro(MissionId::M1_4);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4);
         d_roll(s, 800); s.now += 60000; d_roll(s, 800); d_rest(s);
         CHECK(s.count(FeedbackKind::DELIVERY_SHORT) + s.count(FeedbackKind::DELIVERY_OK) + s.count(FeedbackKind::DELIVERY_LONG) == 1);
         CHECK(s.count(FeedbackKind::DELIVERY_SHORT) == 1);
     }
     {   // help: nudge at 20 s, example at 40 s, never the answer; driving restarts the ladder
-        Sim s; s.intro(MissionId::M1_4);
+        Sim s; introWithPrerequisites(s, MissionId::M1_4);
         s.hold(19000, 0, 0);
         CHECK(s.count(FeedbackKind::HINT_NUDGE) == 0);
         s.hold(2000, 0, 0);
@@ -553,24 +562,24 @@ static void delivery()
         s.hold(21000, 0, 0);
         CHECK(s.count(FeedbackKind::HINT_NUDGE) == 2);
         // a verdict (here "too far") is progress too: the ladder starts over from it
-        Sim t; t.intro(MissionId::M1_4); d_roll(t, 5500); d_rest(t);
+        Sim t; introWithPrerequisites(t, MissionId::M1_4); d_roll(t, 5500); d_rest(t);
         CHECK(t.count(FeedbackKind::DELIVERY_LONG) == 1);
         t.hold(19000, 0, 0);
         CHECK(t.count(FeedbackKind::HINT_NUDGE) == 0);
         t.hold(2000, 0, 0);
         CHECK(t.count(FeedbackKind::HINT_NUDGE) == 1);
     }
-    {   // checkride: the star opens Adventure 2; cancel and a child switch leave nothing
-        Sim s; s.intro(MissionId::M1_4);
+    {   // Completing the last remaining mission opens Adventure 2; cancel and a child switch leave nothing
+        Sim s; introWithPrerequisites(s, MissionId::M1_4);
         d_roll(s, 2000);
         const StepResult r = s.run.cancel(s.now);
         CHECK(r.phase == Phase::CANCELLED && r.stopMotion);
         s.hold(2000, 0, 0);
         CHECK(s.store.commits == 0);
-        Sim t; t.intro(MissionId::M1_4);
+        Sim t; introWithPrerequisites(t, MissionId::M1_4);
         d_roll(t, 3000); t.prof.active_ = 1; t.tick(0, 0);
         CHECK(t.run.phase() == Phase::CANCELLED && t.store.commits == 0);
-        Sim u; u.intro(MissionId::M1_4); d_roll(u, 3400); d_rest(u);
+        Sim u; introWithPrerequisites(u, MissionId::M1_4); d_roll(u, 3400); d_rest(u);
         ProgressView v; u.store.read(101, 1, v);
         CHECK(progression::unlocked(MissionId::M2_1, v.bestStars));
     }
