@@ -17,4 +17,6 @@ uint8_t kind(const char* line);     // 0 = not a grid command, 1 = needs Blocks 
 void run(const char* line);         // Blocks mode must be on for kind 1
 void tick();                        // every Blocks control tick: reports finished steps / turns
 bool busy();                        // a grid step, turn or line calibration is running
+// Saved grid calibration for other users of grid steps (Card Magic). false: speed not calibrated.
+bool stepParams(float* mmPerS, float* trimMm, uint8_t* speedPct);
 }  // namespace gridcmd

@@ -10,7 +10,8 @@ class RobotController; // Forward declaration
 enum class MenuScreen : uint8_t
 {
     MAIN_MENU = 0,
-    GAME_SELECT,
+    ADVENTURE_SELECT, // Games: Adventure 1 / Adventure 2
+    GAME_SELECT,      // the missions of one adventure
     FREE_RIDE_ACTIVE,
     GAME_ACTIVE
 };
@@ -37,6 +38,8 @@ private:
     bool inMenuScreens() const;
     bool missionsOn() const;
     uint8_t gameCount() const;
+    uint8_t entryIndex(uint8_t shown) const; // GAME_ENTRIES index of the shown mission
+    bool missionUnlocked(uint8_t entry) const;
     void wake();
     void selectCurrentItem();
     void goBack();
@@ -46,6 +49,8 @@ private:
 
     MenuScreen currentScreen = MenuScreen::MAIN_MENU;
     uint8_t selectedIndex = 0;
+    uint8_t currentAdventure = 1;      // GAME_SELECT shows this adventure's missions
+    char gameLabel[32] = {};
     unsigned long lastBtn2ClickMs = 0;
     bool menuVisible = false;          // icon menu shown (else the eyes)
     unsigned long lastInputMs = 0;

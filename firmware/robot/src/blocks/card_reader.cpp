@@ -15,8 +15,9 @@ namespace cards {
 // robot whose slot is built mirror-image (first seen on robot ..16:FB:C8, 22 Dec 2026)
 // sensor i reads cell 5 - i. "calcard orient" with the Forward card finds out and saves it.
 static const uint8_t kCh[NUM_CELLS] = CARD_CHANNELS;
-static const char* const kNames[CARD_COUNT] = {"?",         "START",      "STOP", "Forward", "Back",   "Turn left",
-                                               "Turn right", "Spin",      "Wait", "Beep",    "Lights", "Happy"};
+static const char* const kNames[16] = {"?",          "GO",   "STOP", "Forward", "Back",   "Turn left",
+                                       "Turn right", "Spin", "Wait", "Beep",    "Lights", "Happy",
+                                       "Owl",        "Turtle", "Oops", "Clear"};
 
 struct Cal {
   uint8_t magic = 0xC7;  // 0xC6 = old midpoint calibration (ignored: it set the line too high)
@@ -77,7 +78,7 @@ static uint8_t reverseBits(uint8_t v) {
 }
 static uint8_t sensorsToCells(uint8_t sensors) { return g_cal.mirrored ? reverseBits(sensors) : sensors; }
 
-const char* name(uint8_t code) { return code < CARD_COUNT ? kNames[code] : "?"; }
+const char* name(uint8_t code) { return code < 16 ? kNames[code] : "?"; }
 
 static uint16_t readChannel(uint8_t ch) {
   hal::pinWrite(PIN_MUX_S0, ch & 1);

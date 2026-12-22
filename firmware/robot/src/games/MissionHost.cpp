@@ -47,6 +47,19 @@ void MissionHost::say(const char *big, const char *small, uint32_t ms)
     screenUntil_ = millis() + ms;
 }
 
+bool MissionHost::progress(uint8_t (&best)[MISSION_COUNT]) const
+{
+    if (!profile_ || !progress_)
+        return false;
+    const ProfileInfo who = profile_->active();
+    ProgressView view;
+    if (!who.valid || !progress_->read(who.profileId, who.generation, view))
+        return false;
+    for (uint8_t i = 0; i < MISSION_COUNT; i++)
+        best[i] = view.bestStars[i];
+    return true;
+}
+
 bool MissionHost::start(MissionId id)
 {
     if (!available() || active_)
@@ -211,6 +224,8 @@ void MissionHost::present(const StepResult &r)
             break;
         case FeedbackKind::SAVE_PROBLEM:
             say("Oops", "Can't save", 3000);
+            break;
+        default: // Adventure 2 card feedback: shown by Card Magic (src/blocks/card_magic), not here
             break;
         }
     }

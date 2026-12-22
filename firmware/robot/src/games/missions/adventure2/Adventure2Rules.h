@@ -17,7 +17,7 @@ namespace mission
 namespace adv2
 {
 constexpr uint8_t kMissions = 6;
-constexpr uint8_t kMaxSteps = CARD_MAX_STEPS;
+constexpr uint8_t kMaxSteps = CARD_PROGRAM_MAX;
 constexpr uint8_t kStartSquare = 14;
 
 // Card codes used as steps (same numbers as the printed cards).

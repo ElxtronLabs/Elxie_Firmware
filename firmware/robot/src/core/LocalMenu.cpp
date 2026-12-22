@@ -5,6 +5,7 @@
 
 #include "../blocks/blocks.h"
 #include "../blocks/face.h"
+#include "../games/missions/Progression.h"
 
 // Home screen: one icon at a time, joystick left / right, stick press = select, B = back.
 static const char *MAIN_MENU_ITEMS[] = {
@@ -21,9 +22,30 @@ static constexpr GameEntry GAME_ENTRIES[] = {
     {"1.1 Zoom Zoom", mission::MissionId::M1_1},
     {"1.2 Go & Stop", mission::MissionId::M1_2},
     {"1.3 Park in Garage", mission::MissionId::M1_3},
-    {"1.4 Special Delivery", mission::MissionId::M1_4}
+    {"1.4 Special Delivery", mission::MissionId::M1_4},
+    {"2.1 Dance Party", mission::MissionId::M2_1}, // Adventure 2 (Card Magic) runs in Blocks mode
+    {"2.2 Mix It Up", mission::MissionId::M2_2},
+    {"2.3 Find the Cake", mission::MissionId::M2_3},
+    {"2.4 Guess Where!", mission::MissionId::M2_4},
+    {"2.5 Catch the Star", mission::MissionId::M2_5},
+    {"2.6 Dodge the Rock", mission::MissionId::M2_6}
 };
 static constexpr uint8_t GAME_ENTRY_COUNT = sizeof GAME_ENTRIES / sizeof GAME_ENTRIES[0];
+
+static uint8_t entryIndexOf(mission::MissionId id)
+{
+    for (uint8_t i = 0; i < GAME_ENTRY_COUNT; i++)
+        if (GAME_ENTRIES[i].id == id) return i;
+    return 0;
+}
+
+static uint8_t adventureEntries(uint8_t adventure)
+{
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < GAME_ENTRY_COUNT; i++)
+        if (mission::progression::adventureOf(GAME_ENTRIES[i].id) == adventure) n++;
+    return n;
+}
 
 static const unsigned long HOME_MENU_TIMEOUT_MS = 15000; // back to the eyes after this without input
 static const unsigned long MISSION_NOTICE_MS = 2500;
@@ -49,12 +71,30 @@ bool LocalMenu::missionsOn() const
 
 uint8_t LocalMenu::gameCount() const
 {
-    return missionsOn() ? GAME_ENTRY_COUNT : 1;
+    return missionsOn() ? adventureEntries(currentAdventure) : 1;
+}
+
+uint8_t LocalMenu::entryIndex(uint8_t shown) const
+{
+    uint8_t n = 0;
+    for (uint8_t i = 0; i < GAME_ENTRY_COUNT; i++)
+        if (mission::progression::adventureOf(GAME_ENTRIES[i].id) == currentAdventure && n++ == shown) return i;
+    return 0;
+}
+
+// Locks follow the engine's rule (Progression.h): a mission opens once every earlier mission has a
+// star, so Adventure 2 opens after all of Adventure 1. The runner checks again when a mission starts.
+bool LocalMenu::missionUnlocked(uint8_t entry) const
+{
+    uint8_t best[mission::MISSION_COUNT] = {};
+    return pRobotController && pRobotController->missionProgress(best) &&
+           mission::progression::unlocked(GAME_ENTRIES[entry].id, best);
 }
 
 bool LocalMenu::inMenuScreens() const
 {
-    return currentScreen == MenuScreen::MAIN_MENU || currentScreen == MenuScreen::GAME_SELECT;
+    return currentScreen == MenuScreen::MAIN_MENU || currentScreen == MenuScreen::ADVENTURE_SELECT ||
+           currentScreen == MenuScreen::GAME_SELECT;
 }
 
 void LocalMenu::wake()
@@ -220,10 +260,34 @@ void LocalMenu::drawCarousel()
         face.carousel("Elxie", MAIN_MENU_ICONS[selectedIndex], MAIN_MENU_ITEMS[selectedIndex], selectedIndex,
                       MAIN_MENU_COUNT);
         break;
+    case MenuScreen::ADVENTURE_SELECT:
+        if (!missionsOn())
+        {
+            face.carousel("Games", homeicon::GAMES, "Select a profile", 0, 1);
+            break;
+        }
+        snprintf(gameLabel, sizeof gameLabel, "Adventure %u%s", (unsigned)(selectedIndex % 2 + 1),
+                 selectedIndex % 2 == 1 && !missionUnlocked(entryIndexOf(mission::MissionId::M2_1)) ? " (locked)" : "");
+        face.carousel("Games", homeicon::GAMES, gameLabel, selectedIndex % 2, 2);
+        break;
     case MenuScreen::GAME_SELECT:
-        face.carousel("Games", homeicon::GAMES,
-                      missionsOn() ? GAME_ENTRIES[selectedIndex % GAME_ENTRY_COUNT].label : "Select a profile",
-                      selectedIndex % gameCount(), gameCount());
+        if (!missionsOn())
+        {
+            face.carousel("Games", homeicon::GAMES, "Select a profile", 0, 1);
+            break;
+        }
+        {
+            const uint8_t e = entryIndex(selectedIndex % gameCount());
+            uint8_t best[mission::MISSION_COUNT] = {};
+            const bool have = pRobotController && pRobotController->missionProgress(best);
+            const uint8_t stars = have ? best[(uint8_t)GAME_ENTRIES[e].id - 1] : 0;
+            if (have && !mission::progression::unlocked(GAME_ENTRIES[e].id, best))
+                snprintf(gameLabel, sizeof gameLabel, "%s (locked)", GAME_ENTRIES[e].label);
+            else
+                snprintf(gameLabel, sizeof gameLabel, "%s %.*s", GAME_ENTRIES[e].label, (int)(stars > 3 ? 3 : stars), "***");
+            face.carousel(currentAdventure == 2 ? "Adventure 2" : "Adventure 1", homeicon::GAMES, gameLabel,
+                          selectedIndex % gameCount(), gameCount());
+        }
         break;
     default:
         break;
@@ -332,7 +396,9 @@ void LocalMenu::handleInput(const InputEvent &event)
     if (event.type == InputEventType::JOYSTICK && inMenuScreens())
     {
         const int16_t x = event.data.joystick.x;
-        const uint8_t count = currentScreen == MenuScreen::MAIN_MENU ? MAIN_MENU_COUNT : gameCount();
+        const uint8_t count = currentScreen == MenuScreen::MAIN_MENU        ? MAIN_MENU_COUNT
+                              : currentScreen == MenuScreen::ADVENTURE_SELECT ? (uint8_t)(missionsOn() ? 2 : 1)
+                                                                              : gameCount();
         if (!navLatched && (x > 80 || x < -80))
         {
             navLatched = true;
@@ -353,8 +419,8 @@ void LocalMenu::selectCurrentItem()
     {
     case MenuScreen::MAIN_MENU:
         if (selectedIndex == 0)
-        { // Game Mode
-            currentScreen = MenuScreen::GAME_SELECT;
+        { // Games: choose the adventure first
+            currentScreen = MenuScreen::ADVENTURE_SELECT;
             selectedIndex = 0;
         }
         else if (selectedIndex == 2)
@@ -378,13 +444,40 @@ void LocalMenu::selectCurrentItem()
         }
         break;
 
+    case MenuScreen::ADVENTURE_SELECT:
+        if (missionsOn())
+        {
+            const uint8_t adventure = (uint8_t)(selectedIndex % 2 + 1);
+            if (adventure == 2 && !missionUnlocked(entryIndexOf(mission::MissionId::M2_1)))
+            {
+                showMissionNotice("Locked", "finish Adventure 1");
+                break;
+            }
+            currentAdventure = adventure;
+            currentScreen = MenuScreen::GAME_SELECT;
+            selectedIndex = 0;
+        }
+        break;
+
     case MenuScreen::GAME_SELECT:
         if (missionsOn())
         {
+            const uint8_t e = entryIndex(selectedIndex % gameCount());
+            if (!missionUnlocked(e))
+            {
+                showMissionNotice("Locked", "finish earlier missions");
+                break;
+            }
+            if (mission::progression::adventureOf(GAME_ENTRIES[e].id) == 2)
+            { // Card Magic: cards and grid steps run in Blocks mode (remote B comes back here)
+                currentScreen = MenuScreen::GAME_ACTIVE;
+                blocks::openCardMagic(static_cast<uint8_t>(GAME_ENTRIES[e].id));
+                break;
+            }
             RobotCommand cmd;
             cmd.type = CommandType::START_MISSION;
             cmd.source = InputSource::ESP_NOW;
-            cmd.mission.id = static_cast<uint8_t>(GAME_ENTRIES[selectedIndex % GAME_ENTRY_COUNT].id);
+            cmd.mission.id = static_cast<uint8_t>(GAME_ENTRIES[e].id);
             pRobotController->handleCommand(cmd);
             if (pRobotController->getState().mode == TopLevelState::GAME)
                 currentScreen = MenuScreen::GAME_ACTIVE;
@@ -405,7 +498,12 @@ void LocalMenu::goBack()
         menuVisible = false;
         break;
 
-    case MenuScreen::GAME_SELECT:
+    case MenuScreen::GAME_SELECT: // back to the adventures
+        currentScreen = MenuScreen::ADVENTURE_SELECT;
+        selectedIndex = (uint8_t)(currentAdventure - 1);
+        break;
+
+    case MenuScreen::ADVENTURE_SELECT:
     case MenuScreen::FREE_RIDE_ACTIVE:
         currentScreen = MenuScreen::MAIN_MENU;
         selectedIndex = 0;

@@ -6,6 +6,11 @@
 // the block engine owns motors, OLED, LEDs and buzzer. Starting RC or a game from
 // the app ends Blocks mode, and so does the app leaving once no program runs.
 #pragma once
+
+namespace mission {
+class ProfilePort;
+class ProgressPort;
+}
 #include <stdint.h>
 
 class BLEServer;
@@ -31,6 +36,11 @@ bool active();      // true while the block engine owns the robot
 void deactivate();  // leave Blocks mode now (e.g. remote pairing starts)
 void openPrograms();   // "Block Coding" in the robot's menu: the saved programs list
 void openCardCoding(); // "Card Coding" in the robot's menu
+// Adventure 2 (Card Magic): from the Games menu. missionId = mission::MissionId (5..10 = 2.1..2.6).
+void openCardMagic(uint8_t missionId);
+// The mission engine's ports for Card Magic (same as the MissionHost's; null = unavailable).
+void setMissionPorts(mission::ProfilePort* profile, mission::ProgressPort* progress);
+bool missionSavePending();  // a Card Magic result is still being saved (profile switches wait)
 // USB serial factory commands (calmag, compass?, tilttest, tilt). Returns false if the
 // line is not one of them. See docs/BLOCKS_README.md.
 bool serialCommand(const char* line);

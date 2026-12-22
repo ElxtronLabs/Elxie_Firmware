@@ -72,6 +72,13 @@ uint8_t kind(const char* line) {
 
 bool busy() { return g_job != NONE || g_lineCal; }
 
+bool stepParams(float* mmPerS, float* trimMm, uint8_t* speedPct) {
+  *mmPerS = g_cal.mmPerS;
+  *trimMm = g_cal.trimMm;
+  *speedPct = g_cal.speedPct;
+  return g_cal.mmPerS > 0;
+}
+
 static void lineCalDone() {
   const IrCalibration& scan = sensors.calibrationScan();
   char bad[40] = "";

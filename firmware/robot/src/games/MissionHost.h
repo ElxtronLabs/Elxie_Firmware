@@ -18,6 +18,10 @@ public:
     void begin(DisplayController *display, LedController *leds, BuzzerController *buzzer,
                mission::ProfilePort *profile, mission::ProgressPort *progress);
     bool available() const { return profile_ && progress_ && profile_->active().valid; }
+    // Best stars of the active child (menu locks and stars). False: no child or unreadable.
+    bool progress(uint8_t (&best)[mission::MISSION_COUNT]) const;
+    mission::ProfilePort *profilePort() const { return profile_; }
+    mission::ProgressPort *progressPort() const { return progress_; }
 
     // Begin an attempt for the active child. False: not started (no child, locked, unknown, busy).
     bool start(mission::MissionId id);

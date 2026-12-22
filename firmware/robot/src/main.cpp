@@ -377,7 +377,7 @@ static void serviceProfileSwitch()
     {
         // Cancelling the host hides its feedback. A submitted result still runs to completion.
         missionHost.service();
-        if (missionHost.savePending()) return;
+        if (missionHost.savePending() || blocks::missionSavePending()) return;
         result = missionStore.selectLinkedCard(switchCard);
         if (result == Selection::Busy) return;
         if (result == Selection::Pending)
@@ -480,6 +480,7 @@ void setup()
 #ifdef ELXIE_SIM_PROFILES
     Serial.println("[MISSIONS] Simulated child, RAM-only progress");
     missionHost.begin(&displayController, &ledController, &buzzerController, &simProfiles, &simProfiles);
+    blocks::setMissionPorts(&simProfiles, &simProfiles); // Adventure 2 (Card Magic) runs in Blocks mode
 #else
     // Bank load/initialize/commit keep several ProfileState copies and two record buffers on this
     // stack, below FATFS's own frames. 6144 bytes overflowed on first-boot initialization.
@@ -496,6 +497,7 @@ void setup()
     provisionDevelopmentStore();
     app::configureProfilePrograms(missionStore.protectsPrograms(), store);
     missionHost.begin(&displayController, &ledController, &buzzerController, store, store);
+    blocks::setMissionPorts(store, store); // Adventure 2 (Card Magic) runs in Blocks mode
 #endif
     robotController.setMissionHost(&missionHost);
 

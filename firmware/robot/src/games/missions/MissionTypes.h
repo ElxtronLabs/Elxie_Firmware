@@ -43,13 +43,13 @@ struct AttemptKey
 
 // Adventure 2 (Card Magic): one program run on the grid mat, as the robot executed it.
 // Squares 1..16 from the top left; every run starts on square 14 facing up.
-constexpr uint8_t CARD_MAX_STEPS = 5; // the program strip holds 5 cards
+constexpr uint8_t CARD_PROGRAM_MAX = 5; // the program strip holds 5 cards
 struct CardRun
 {
-    uint8_t steps[CARD_MAX_STEPS] = {}; // card codes of the program that was started
+    uint8_t steps[CARD_PROGRAM_MAX] = {}; // card codes of the program that was started
     uint8_t count = 0;
     uint8_t done = 0;                   // steps that finished (== count: ran to the end)
-    uint8_t path[CARD_MAX_STEPS + 1] = {}; // start square, then one per finished Forward
+    uint8_t path[CARD_PROGRAM_MAX + 1] = {}; // start square, then one per finished Forward
     uint8_t pathLen = 0;
     bool offMat = false;                // stopped because a Forward would leave the mat
     uint8_t secret = 0;                 // 2.4: which secret program ran

@@ -33,6 +33,7 @@ public:
     // Missions (games/MissionHost): null or without ports = not available in this build
     void setMissionHost(MissionHost *host) { pMissions = host; }
     bool missionsAvailable() const { return pMissions && pMissions->available(); }
+    bool missionProgress(uint8_t (&best)[mission::MISSION_COUNT]) const { return pMissions && pMissions->progress(best); }
 
     // Elxie Blocks (src/blocks/blocks.cpp)
     void enterBlocks();
