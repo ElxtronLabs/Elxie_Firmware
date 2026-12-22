@@ -40,8 +40,8 @@ Why these sizes (22 Dec 2026): with the old 43 × 11 mm strip, `CHECK_ALL_CARDS`
 
 | Code | Card | Strip b0..P | Current firmware behavior |
 |---|---|---|---|
-| 1 | START card coding | WBBBBB | Nothing (reserved). Card Coding opens from the menu |
-| 2 | STOP card coding | BWBBBB | Clears the steps (you stay in Card Coding) |
+| 1 | GO (printed START before 2026-12-22) | WBBBBB | Runs the cards: Card Coding and Card Magic (Adventure 2) |
+| 2 | STOP card coding | BWBBBB | Card Coding: clears the steps (legacy). Card Magic: does nothing |
 | 3 | Forward | WWBBBW | Drive forward at 50 % for 1 s |
 | 4 | Back | BBWBBB | Drive backward at 50 % for 1 s |
 | 5 | Turn left | WBWBBW | Turn left 90° (gyro) |
@@ -53,8 +53,8 @@ Why these sizes (22 Dec 2026): with the old 43 × 11 mm strip, `CHECK_ALL_CARDS`
 | 11 | Happy | WWBWBB | Happy reaction (face, sound) |
 | 12 | Profile A · Owl | BBWWBW | Reader decodes 12; normal profile linking/selection requires configured mask and provisioned storage. Simulator does not use real profile selection. |
 | 13 | Profile B · Turtle | WBWWBB | Reader decodes 13; same profile readiness requirements as Owl. |
-| 14 | Oops | BWWWBB | Designed: remove last entered step. Editing behavior not implemented. |
-| 15 | Clear | WWWWBW | Designed: empty sequence. Editing behavior not implemented. |
+| 14 | Oops | BWWWBB | Card Magic: removes the last card. Not in Card Coding yet |
+| 15 | Clear | WWWWBW | Card Magic: removes all cards. Not in Card Coding yet |
 
 The revised calibration card has `WWWWWW` (white) on its left edge and `BBBBBB` (black) on its right edge. Insert the white end for the WHITE step, then rotate the same card in its plane and insert the black end for the BLACK step, keeping the printed side facing the sensors. They are raw reflectance references, not game commands or profile cards. Both fail odd parity; the black reference is indistinguishable from an empty slot at the decoded-pattern level. Outside calibration the white reference may produce "Try again", while black reads as empty.
 

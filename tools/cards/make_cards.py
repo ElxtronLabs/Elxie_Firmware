@@ -38,7 +38,7 @@ ICONS = {
 }
 
 CARDS = [  # code, title, subtitle, icon, colour group
- (1, 'START', 'card coding', 'start', 'ctrl'),
+ (1, 'GO', 'run my cards', 'start', 'ctrl'),
  (2, 'STOP', 'card coding', 'stop', 'stop'),
  (3, 'FORWARD', 'drive ahead', 'fwd', 'move'),
  (4, 'BACK', 'drive back', 'back', 'move'),
@@ -218,7 +218,7 @@ Insert the card <b>strip edge first</b> (◀), printed side facing the sensors. 
 White = 1, black = 0. b0–b4 give the card code (b0 is the lowest bit); P is odd parity, so "no card" (all black) and blank paper (all white) can never read as a card.
 <table><tr><th>Code</th><th>Card</th><th>b0–b4</th><th>P</th><th>Strip, top to bottom</th></tr>{table_rows()}</table>
 <b>Calibration card:</b> all white on the left edge, all black along the whole right edge. In CALIBRATE_CARDS, insert the white end for the WHITE step, then turn the card round and insert the black end for the BLACK step.
-<b>New cards (codes 12–15):</b> Profile A, Profile B, Oops and Clear are designed and coded here, but the robot firmware does not act on them yet: today it shows “Try again · unknown card” for them.
+<b>GO (code 1, was START)</b> runs the cards in Card Coding and in Adventure 2 (Card Magic). <b>Oops (14)</b> and <b>Clear (15)</b> edit the cards in Adventure 2; STOP does nothing there. <b>Owl / Turtle (12, 13)</b> are the player (profile) cards.
 <b>Printing:</b> use a <b>laser printer</b> or pigment-black ink: many inkjet blacks are invisible to infrared, so the sensor would read them as white.
 Use <b>matte</b> card stock (250–350 gsm); don't laminate or use glossy paper. Check that the strip is exactly {STRIP_LEN:g} mm long and {DEPTH:g} mm deep after printing.
 <b>Card size:</b> 85.6 × 54 mm (credit card). The cell depth ({DEPTH:.0f} mm) is deeper than the sensors sit above the slot bottom (about 9 mm, measured 22 Dec 2026), and the {PITCH:.2f} mm cell pitch matches the sensor spacing (37 mm from first to last sensor).
@@ -237,7 +237,7 @@ if TEST:
     html = f"""<!doctype html><html><head><meta charset="utf-8"><style>{CSS}</style></head><body>
 <div class="sheet"><div class="head">TEST PRINT · strip {STRIP_LEN:.1f} mm long ({PITCH:.2f} mm cells) × {DEPTH:.0f} mm deep · print at 100 % · laser · cut on the dashed lines</div>
 <div class="grid">{tcards}</div>{scale}
-<div style="width:171mm;margin:3mm auto 0;font-size:8pt;color:#333">Calibration card, START (1), Back (4), Happy (11), Oops (14), Wait (8), Forward (3), Turn left (5).
+<div style="width:171mm;margin:3mm auto 0;font-size:8pt;color:#333">Calibration card, GO (1), Back (4), Happy (11), Oops (14), Wait (8), Forward (3), Turn left (5).
 Check after printing: each code strip is {STRIP_LEN:.1f} mm long and {DEPTH:.0f} mm deep. Then run CALIBRATE_CARDS.bat and CHECK_ALL_CARDS.bat (skip the cards not on this sheet).</div>
 </div></body></html>"""
     PDF = f'Elxie_Card_Test_{STRIP_LEN:g}x{DEPTH:g}mm.pdf'

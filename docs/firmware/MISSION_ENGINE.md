@@ -130,13 +130,22 @@ Open for hardware: the real speed at each output (calibration), whether a delive
 - Games menu: "1.1 Zoom Zoom", "1.2 Go & Stop" and "1.3 Park in Garage" and "1.4 Special Delivery" start the mission when profile and storage ports exist; otherwise it still says "Coming soon". Leave with a double press of B.
 - `SimProfiles`: one simulated child, RAM only, for development. Built only with `-DELXIE_SIM_PROFILES=1` (development environment in `platformio.ini`); a production environment must not define it. Without it, `MissionHost` gets no ports and missions are unavailable. Replace it by the real `ProfilePort`/`ProgressPort` in `main.cpp` when they exist.
 
-Not yet: Adventure 2, the robot's own mission invitation (Games menu for now), the app-side mission messages, and any physical tuning of the thresholds.
+Not yet: the robot's own mission invitation (Games menu for now), the app-side mission messages, and any physical tuning of the thresholds.
+
+## Adventure 2 (Card Magic): implemented 2026-12-22, not yet tried on the robot
+
+- `games/missions/adventure2/`: `Adventure2Rules` (the six missions' rules), `Mission2xCardMagic` (one `Mission` for 2.1-2.6) and `Adventure2` (factory/storage). Registered in `MissionRunner`; tests in `test_host/missions/test_adventure2.cpp`.
+- A card mission watches cards and runs, not the wheels: `Observation::card` (`CardEvent`: ADD, OOPS, CLEAR, RUN_DONE with a `CardRun`, ANSWER, LEAVE). Other missions always see `NONE`. Replies are `CARD_*` feedback kinds (added / refused / removed / cleared, secret program, result message, ask, stars so far).
+- An attempt ends at the bonus (3 stars), or when the child leaves with a win (LEAVE: the stars earned so far are committed first). Leaving with no win cancels: nothing is stored. Evidence bits: BASE, BONUS. The second star is not defined and never awarded.
+- Robot side: `blocks/card_magic` (Blocks mode: card reader, grid steps from `feat/grid-step`, gyro turns, lift/tilt and A+B safety stops) runs its own `MissionRunner` with the same ports as `MissionHost` (`blocks::setMissionPorts` in `main.cpp`). A save left pending finishes in `cardmagic::service()`; profile switches wait for it.
+- Games menu: Games -> Adventure 1 / Adventure 2 -> missions, with the active child's stars and locks from `Progression.h` (Adventure 2 opens after all of Adventure 1, then in order).
+- Controls: GO (code 1) runs, Oops (14) removes the last card, Clear (15) removes all, STOP (2) does nothing in missions. Rules, scoring choices and the robot checklist: [ADVENTURE_2.md](ADVENTURE_2.md).
 
 ## Adventure 2 card design and integration status
 
 The user-supplied [Elxie_Code_Cards.pdf](../product/Elxie_Code_Cards.pdf) provides action and calibration artwork. [Code cards](CODE_CARDS.md) records the format and missing pack items. User clarification on 2026-12-21: START executes the previously entered sequence; STOP has no defined role and is excluded. The selected revised three-sheet PDF now assigns Owl 12, Turtle 13, Oops 14 and Clear 15. Oops/Clear handlers remain pending. START does not select a mission; printed STOP remains excluded.
 
-Missions 2.1–2.6 have IDs, storage slots and progression rules but no mission implementations, runner construction/storage registration or robot menu entries. The current runtime still ignores START and uses STOP to clear idle steps; the clarified controls require code changes.
+*(Superseded 2026-12-22: missions 2.1–2.6 are now implemented, see "Adventure 2 (Card Magic)" above. The plan below is kept for its acceptance gates.)* Missions 2.1–2.6 had IDs, storage slots and progression rules but no mission implementations, runner construction/storage registration or robot menu entries. The current runtime still ignores START and uses STOP to clear idle steps; the clarified controls require code changes.
 
 The temporary card sequence can be shared. It does not need separate per-child buffers or automatic clearing on a switch. A scored attempt is child-specific: retain its immutable `AttemptKey`, executed sequence and run identity, and collect edit/run evidence only within that attempt. Profile change cancels unfinished play and invalidates its evidence; a previously submitted result still settles for the original child. A new player may explicitly START the same sequence in a new attempt without inheriting earlier completion/edit/bonus evidence. Preserve existing isolation of persistent child programs.
 
