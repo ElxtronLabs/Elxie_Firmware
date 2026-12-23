@@ -77,6 +77,34 @@ struct CardEvent
     CardRun run;
 };
 
+// Adventure 3 (ELXIE Can See!): the THEN part of the child's rule "IF something is in front THEN ...".
+enum class RuleAction : uint8_t
+{
+    NONE = 0,
+    STOP = 1,
+    BEEP = 2,
+    FACE = 3, // a surprised face
+    SPIN = 4
+};
+constexpr uint8_t RULE_ACTION_MAX = 4;
+
+// Adventure 3: what the child did, or what ELXIE's rule did, since the last step (one per step).
+// Other missions always see NONE.
+struct SenseEvent
+{
+    enum class Kind : uint8_t
+    {
+        NONE,
+        RULE_SET,   // action: the child sent a rule (robot menu or app)
+        RULE_FIRED, // action: ELXIE saw something in front and did the rule's action
+        ANSWER,     // yes: "did you use a different thing?"
+        LEAVE       // the child left the mission: finish with the stars earned so far
+    };
+    Kind kind = Kind::NONE;
+    RuleAction action = RuleAction::NONE;
+    bool yes = false;
+};
+
 // What the robot observed since the last step. Wheel values are what the motion gate let through
 // (-255..255), not what the stick asked for: a rejected command earns nothing.
 struct Observation
@@ -89,6 +117,10 @@ struct Observation
     int16_t distanceCm = -1; // front distance sensor in cm; <= 0 = no echo
     bool bump = false;       // sudden motion felt by the IMU
     CardEvent card;          // Adventure 2 only
+    // Adventure 3 only: ELXIE's own behaviour is running (it drives, freezes or guards by itself;
+    // the wheel values are then its own). False while it waits, asks or the child edits a rule.
+    bool selfDriving = false;
+    SenseEvent sense;        // Adventure 3 only
 };
 
 enum class Phase : uint8_t
@@ -128,7 +160,18 @@ enum class FeedbackKind : uint8_t
     CARD_SECRET,      // 2.4: arg = secret program to run on the next GO
     CARD_RESULT,      // arg: adv2::Msg (what the run showed)
     CARD_ASK,         // 2.4: ask "was your guess right?"
-    CARD_STARS        // arg: stars earned so far in this attempt (1 or 3)
+    CARD_STARS,       // arg: stars earned so far in this attempt (1 or 3)
+    // Adventure 3 (ELXIE Can See!)
+    SENSE_SEEN,       // 3.1: saw something and stopped in time; arg = times so far
+    SENSE_TOO_CLOSE,  // 3.1 / 3.2: it appeared too close, too late to stop in time
+    FREEZE_OK,        // 3.2: a round frozen correctly; arg = round (1..6)
+    FREEZE_MISS,      // 3.2: a round missed; arg = round (1..6)
+    FREEZE_GAME,      // 3.2: a game of 6 rounds ended; arg = correct rounds
+    RULE_OK,          // 3.3-3.5: the rule is accepted and runs; arg = RuleAction
+    RULE_REFUSED,     // 3.3: only STOP for the first rule; arg = RuleAction
+    RULE_TRIGGERED,   // the rule fired and counted; arg = the mission's count (see Mission3xRules)
+    SENSE_ASK,        // ask "did you use a different thing?" (pat = yes)
+    SENSE_STARS       // arg: stars earned so far in this attempt (1 or 3)
 };
 
 struct Feedback
@@ -137,7 +180,8 @@ struct Feedback
     uint8_t arg = 0;
 };
 
-// What a step asks the robot to do. Missions never drive: they watch the child drive.
+// What a step asks the robot to do. Missions never drive: they watch the child drive (in Adventure 3,
+// they watch what ELXIE's own behaviour did).
 struct StepResult
 {
     static constexpr uint8_t MAX_FEEDBACK = 4;
