@@ -1,6 +1,7 @@
 # Elxie HOME firmware (games + Blocks): build or flash with PlatformIO.
 # Used by BUILD_HOME_FIRMWARE.bat and FLASH_HOME_FIRMWARE.bat. Logs: logs\home_build.log / logs\home_flash.log
-param([ValidateSet("build", "flash")][string]$Action = "build")
+param([ValidateSet("build", "flash")][string]$Action = "build",
+      [string]$EnvName = "")  # "" = the default build (esp32s3_dev); e.g. esp32s3_unlocked
 $ErrorActionPreference = "Continue"
 $root = (Resolve-Path (Join-Path (Split-Path -Parent $MyInvocation.MyCommand.Path) "..\..\..")).Path  # tools\factory\scripts\ -> repo root
 $proj = Join-Path $root "firmware\robot"  # the Home firmware PlatformIO project
@@ -56,7 +57,8 @@ if (-not (Test-Path $pio)) {
 
 # ---------------------------------------------------------------- build
 Write-Host "=== Building the Home firmware (first build downloads the ESP32 tools, ~10 min) ==="
-& $pio run -d "$proj" 2>&1 | ForEach-Object { "$_" } | Out-Host
+$envArgs = @(); if ($EnvName) { $envArgs = @("-e", $EnvName); Write-Host "Build: $EnvName" }
+& $pio run -d "$proj" @envArgs 2>&1 | ForEach-Object { "$_" } | Out-Host
 if ($LASTEXITCODE -ne 0) { Write-Host "HOME_RESULT=BUILD_FAILED"; Done 1 }
 Write-Host "HOME_RESULT=BUILD_OK"
 if ($Action -eq "build") { Done 0 }
@@ -73,7 +75,7 @@ $port = @($ports | Sort-Object { [int]($_ -replace "\D", "") })[-1]
 if (@($ports).Count -gt 1) { Write-Host "several ports: $($ports -join ', ') - using $port" }
 
 Write-Host "=== Flashing via $port (close the Test Console / serial monitors first) ==="
-& $pio run -d "$proj" -t upload --upload-port $port 2>&1 | ForEach-Object { "$_" } | Out-Host
+& $pio run -d "$proj" @envArgs -t upload --upload-port $port 2>&1 | ForEach-Object { "$_" } | Out-Host
 if ($LASTEXITCODE -ne 0) { Write-Host "HOME_RESULT=FLASH_FAILED"; Done 1 }
 Write-Host "HOME_RESULT=FLASH_OK"
 

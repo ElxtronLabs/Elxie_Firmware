@@ -35,10 +35,20 @@ inline MissionId checkrideOf(uint8_t adventure)
 
 inline bool isCheckride(MissionId m) { return m != MissionId::NONE && checkrideOf(adventureOf(m)) == m; }
 
+// ELXIE_DEV_UNLOCK_ALL (development build esp32s3_unlocked only): every mission is open, so a later
+// adventure can be tried without first winning the earlier ones. No stars are written.
+#if defined(ELXIE_DEV_UNLOCK_ALL) && !defined(ELXIE_DEV_BUILD)
+#error "ELXIE_DEV_UNLOCK_ALL is for development builds only"
+#endif
+
 inline bool unlocked(MissionId m, const uint8_t (&best)[MISSION_COUNT])
 {
     const uint8_t mission = static_cast<uint8_t>(m);
     if (!mission || mission > MISSION_COUNT) return false;
+#ifdef ELXIE_DEV_UNLOCK_ALL
+    (void)best;
+    return true;
+#endif
     for (uint8_t i = 0; i < mission - 1; ++i)
         if (!best[i]) return false;
     return true;

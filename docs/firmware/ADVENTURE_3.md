@@ -68,6 +68,8 @@ Something first seen closer than 8 cm ("Too close!") came in too late to stop fo
 
 ## Robot test checklist (supervised, on the floor, about 1.5 m clear in front)
 
+To test without winning 1.1-2.6 first, flash `tools\factory\FLASH_HOME_FIRMWARE_UNLOCKED.bat` (PlatformIO build `esp32s3_unlocked`, `-DELXIE_DEV_UNLOCK_ALL`): every mission shows as open and can start; no stars are written, the child's real stars are still saved when a mission is won. Development builds only (a release build refuses the flag). Flash `FLASH_HOME_FIRMWARE.bat` again for the normal locks. Item 1 below needs the normal build.
+
 1. A child profile is active; Adventure 3 says "(locked)" until 2.1-2.6 each have a star (with `SimProfiles`, finish Adventure 2 first).
 2. 3.1: ELXIE rolls after ~1 s. Hand in front at ~15 cm -> it stops, surprised face; hand away -> rolls on, "Peekaboo! 1/3". Three times -> `*`, "2 different things?"; pat -> `***` saved. A hand pushed in at 5 cm -> "Too close!".
 3. 3.1: nothing in front for 8 s -> "Anybody there?"; A -> rolls again. Hold A+B -> "Stopped". Lift it while rolling -> "Put me down".
