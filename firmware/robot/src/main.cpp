@@ -500,6 +500,9 @@ void setup()
     // Blocks mounts FFat before the mission store tries to open its banks.
 #ifdef ELXIE_SIM_PROFILES
     Serial.println("[MISSIONS] Simulated child, RAM-only progress");
+#ifdef ELXIE_SIM_UNLOCK_ALL
+    Serial.println("[TEST ONLY] All missions unlocked");
+#endif
     missionHost.begin(&displayController, &ledController, &buzzerController, &simProfiles, &simProfiles);
     blocks::setMissionPorts(&simProfiles, &simProfiles); // Adventure 2 (Card Magic) runs in Blocks mode
 #else
