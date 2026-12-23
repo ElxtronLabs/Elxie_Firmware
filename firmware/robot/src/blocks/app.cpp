@@ -74,6 +74,42 @@ void configureProfilePrograms(bool protectedSlots, profiles::MissionStore* store
 
 bool profileProgramsProtected() { return g_protectedSlots; }
 
+static bool g_appGranted = false;  // the app link may use programs
+static uint16_t g_scope = 1;       // changes with the active child (spec: never 0)
+static uint8_t g_scopeState = 0;
+static uint32_t g_scopeProfile = 0, g_scopeGeneration = 0;
+static bool g_appRun = false;      // the running program was started from the app link
+enum class LinkJob : uint8_t { None, List, Run, Save, Erase };
+static LinkJob g_linkJob = LinkJob::None;
+static uint8_t g_linkSlot = 0;
+static uint16_t g_linkScope = 0;
+
+static void stopAppRun() {
+  if (g_appRun && g_vm.running()) {
+    stopProgram();
+    vmlink::notifyStatus();
+  }
+  g_appRun = false;
+}
+
+void setAppSession(bool linked, uint8_t state, uint32_t profileId, uint32_t generation) {
+  const uint32_t pid = state == 1 ? profileId : 0;
+  const uint32_t gen = state == 1 ? generation : 0;
+  if (state != g_scopeState || pid != g_scopeProfile || gen != g_scopeGeneration) {
+    g_scopeState = state;
+    g_scopeProfile = pid;
+    g_scopeGeneration = gen;
+    if (++g_scope == 0) g_scope = 1;
+    stopAppRun();
+  }
+  if (!linked) stopAppRun();
+  g_appGranted = linked;
+}
+
+bool appSessionGranted() { return g_appGranted; }
+uint16_t appScope() { return g_scope; }
+uint8_t appScopeState() { return g_scopeState; }
+
 static void addSlot(uint8_t slot, const char* name) {
   g_slots[g_count] = slot;
   snprintf(g_labels[g_count], sizeof g_labels[0], "%u %.16s", (unsigned)(slot + 1), name[0] ? name : "(no name)");
@@ -176,12 +212,72 @@ bool runSlot(uint8_t slot, elx::LoadError* err) {
   return startImage(g_programImage, n, g_launchHold, slot, err);
 }
 
+bool runScratch(const uint8_t* image, size_t length, elx::LoadError* err) {
+  if (!startImage(image, length, false, 0xFE, err)) return false;
+  g_appRun = true;
+  return true;
+}
+
+bool linkProgramActive() { return g_linkJob != LinkJob::None; }
+
+bool linkProgramBegin(LinkOp op, uint8_t slot, const uint8_t* bytes, size_t length) {
+  if (!g_profileStore || !g_protectedSlots || !g_appGranted || g_linkJob != LinkJob::None ||
+      g_programJob != LocalProgramJob::None) return false;
+  const auto owner = g_profileStore->active();
+  if (!owner.valid) return false;
+  using Operation = profiles::MissionStore::ProgramOperation;
+  const Operation operation = op == LinkOp::List ? Operation::List : op == LinkOp::Run ? Operation::Load
+                            : op == LinkOp::Save ? Operation::Save : Operation::Erase;
+  if (!g_profileStore->requestProgram(owner, operation, slot, bytes, length)) return false;
+  g_linkJob = op == LinkOp::List ? LinkJob::List : op == LinkOp::Run ? LinkJob::Run
+            : op == LinkOp::Save ? LinkJob::Save : LinkJob::Erase;
+  g_linkSlot = slot;
+  g_linkScope = g_scope;
+  return true;
+}
+
+bool linkProgramPoll(LinkReply& out) {
+  if (g_linkJob == LinkJob::None || !g_profileStore) return false;
+  profiles::MissionStore::ProgramReply reply{};
+  if (!g_profileStore->takeProgramReply(reply)) return false;
+  const LinkJob job = g_linkJob;
+  g_linkJob = LinkJob::None;
+  out = LinkReply{};
+  using Result = profile_storage::ProgramResult;
+  out.outcome = reply.status == Result::Ok ? LinkOutcome::Ok : reply.status == Result::Empty ? LinkOutcome::Empty
+              : reply.status == Result::Rejected ? LinkOutcome::Rejected : LinkOutcome::Storage;
+  if (out.outcome != LinkOutcome::Ok) return true;
+  if (job == LinkJob::List && reply.slots) {
+    for (uint8_t i = 0; i < elx::LIMIT_NUM_SLOTS; ++i) {
+      out.slots[i].size = (uint16_t)reply.slots[i].size;
+      memcpy(out.slots[i].name, reply.slots[i].name, sizeof out.slots[i].name);
+    }
+  } else if (job == LinkJob::Run) {
+    // The reply is only good while the same child is active and the link still holds its grant.
+    if (!reply.bytes || !reply.length || reply.length > sizeof g_programImage || g_scope != g_linkScope || !g_appGranted) {
+      out.outcome = LinkOutcome::Rejected;
+    } else {
+      memcpy(g_programImage, reply.bytes, reply.length);
+      elx::LoadError le = elx::LoadError::OK;
+      if (startImage(g_programImage, reply.length, false, g_linkSlot, &le)) g_appRun = true;
+      else {
+        out.outcome = le == elx::LoadError::OK ? LinkOutcome::Rejected : LinkOutcome::LoadError;
+        out.loadError = le;
+      }
+    }
+  } else if (job == LinkJob::Save || job == LinkJob::Erase) {
+    slotsChanged();
+  }
+  return true;
+}
+
 bool runImage(const uint8_t* img, size_t len, bool launchHold, elx::LoadError* err) {
   return startImage(img, len, launchHold, 0xFF, err);
 }
 
 static bool startImage(const uint8_t* img, size_t len, bool launchHold, uint8_t slot, elx::LoadError* err) {
   if (g_magCalEnd) return false;
+  g_appRun = false;
   elx::LoadError le = g_vm.load(img, len, RobotHost::syscallSupported, RobotHost::eventSupported);
   if (err) *err = le;
   if (le != elx::LoadError::OK) return false;

@@ -596,6 +596,11 @@ void loop()
         missionStore.active();
         if (missionStore.protectsPrograms() != app::profileProgramsProtected())
             app::configureProfilePrograms(missionStore.protectsPrograms(), &missionStore);
+        {   // saved programs belong to the active child; the app link is granted after its handshake
+            const auto owner = missionStore.active();
+            const uint8_t scopeState = robotController.profileSwitching() ? 2 : (owner.valid ? 1 : 0);
+            app::setAppSession(bleConnected && productProtocol.handshakeDone(), scopeState, owner.profileId, owner.generation);
+        }
         profile_storage::ProfileGreeting greeting;
         if (atHome && !batteryManager.isLow() && missionStore.takeGreeting(greeting))
             localMenu.greetProfile(greeting.displayName);
