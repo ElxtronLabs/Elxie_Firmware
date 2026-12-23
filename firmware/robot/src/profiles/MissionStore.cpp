@@ -8,6 +8,7 @@
 
 #include "../games/missions/Progression.h"
 #include "../games/missions/adventure1/Adventure1.h"
+#include "../games/missions/adventure2/Mission2xCardMagic.h"
 
 namespace profiles {
 namespace {
@@ -37,6 +38,15 @@ bool validOutcome(const mission::Candidate& candidate) {
     case MissionId::M1_4:
         base = Mission14Delivery::EVIDENCE_BASE;
         bonus = Mission14Delivery::EVIDENCE_GENTLE;
+        break;
+    case MissionId::M2_1:
+    case MissionId::M2_2:
+    case MissionId::M2_3:
+    case MissionId::M2_4:
+    case MissionId::M2_5:
+    case MissionId::M2_6: // Card Magic: one evidence pair for all six
+        base = Mission2xCardMagic::EVIDENCE_BASE;
+        bonus = Mission2xCardMagic::EVIDENCE_BONUS;
         break;
     default:
         return false;

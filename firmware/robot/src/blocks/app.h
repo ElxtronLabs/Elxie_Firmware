@@ -9,6 +9,30 @@ namespace profiles { class MissionStore; }
 namespace app {
 void configureProfilePrograms(bool protectedSlots, profiles::MissionStore* store);
 bool profileProgramsProtected();
+// ---- App link with child programs protected (spec/03-protocol.md, v1.1)
+// `linked`: the app link is up and the product handshake is done; that grants the link.
+// `state`: 0 no child active, 1 ready, 2 switching. Saved programs belong to the active child, so
+// every change of child bumps the scope and stops a program the app started.
+void setAppSession(bool linked, uint8_t state, uint32_t profileId, uint32_t generation);
+bool appSessionGranted();
+uint16_t appScope();       // never 0
+uint8_t appScopeState();
+
+struct LinkSlot { uint16_t size; char name[17]; };
+enum class LinkOp : uint8_t { List, Run, Save, Erase };
+enum class LinkOutcome : uint8_t { Ok, Empty, Rejected, Storage, LoadError };
+struct LinkReply {
+  LinkOutcome outcome;
+  elx::LoadError loadError;
+  LinkSlot slots[elx::LIMIT_NUM_SLOTS];  // List only
+};
+// One request to the active child's store at a time; false = busy or no child. The answer arrives
+// through linkProgramPoll (once). Run starts the program itself when the child is still the same.
+bool linkProgramBegin(LinkOp op, uint8_t slot, const uint8_t* bytes = nullptr, size_t length = 0);
+bool linkProgramPoll(LinkReply& reply);
+bool linkProgramActive();
+// Run an image the link keeps in RAM (the "run now" scratch slot 0xFE).
+bool runScratch(const uint8_t* image, size_t length, elx::LoadError* err = nullptr);
 void pollProfilePrograms(bool allowList);
 void begin();
 void tick(uint32_t dtMs);  // launcher input + emergency-stop checks (every control tick)

@@ -21,7 +21,7 @@ class Mission12GoStop : public Mission
 {
 public:
     static constexpr uint8_t EVIDENCE_BASE = 1;
-    static constexpr uint8_t EVIDENCE_STREAK = 2;
+    static constexpr uint8_t EVIDENCE_STREAK = 4;
     static constexpr uint8_t HINT_GO = 0;   // HINT_NUDGE arg: drive when it is green
     static constexpr uint8_t HINT_STOP = 1; // ... and let go when it is red
 

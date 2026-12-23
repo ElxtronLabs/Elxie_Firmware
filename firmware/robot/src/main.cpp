@@ -113,6 +113,11 @@ static uint8_t switchCard = 0;
 static int8_t lastCardEvent = cards::NONE; // the card that went into the slot most recently
 static profiles::TouchCardInput touchCards;  // development virtual card; idle unless enabled
 static bool devProvisioning = false;
+#if defined(ELXIE_DEV_BUILD) && ELXIE_DEV_BUILD
+static constexpr bool kDevBuild = true;   // development setup (empty roster, erase-profiles)
+#else
+static constexpr bool kDevBuild = false;
+#endif
 
 // What the companion link flow needs from the card slot and the profile store.
 class LinkHostAdapter final : public profiles::LinkHost
@@ -278,7 +283,20 @@ static bool prepareProfileDirectory(void *context)
 // The robot ID scopes storage and caches; it is not an ownership credential.
 static void provisionDevelopmentStore()
 {
-    if (!profiles::kDevTouchCardsEnabled || !profileWorkerReady || !missionStore.canProvision()) return;
+    if (!kDevBuild) return;
+    const profiles::ProfileState *state = missionStore.stateView();
+    char detail[48];
+    if (state)
+    {
+        unsigned linked = 0;
+        for (const auto &child : state->children) linked += child.id != 0;
+        snprintf(detail, sizeof detail, "roster loaded, %u linked child%s", linked, linked == 1 ? "" : "ren");
+    }
+    else
+        snprintf(detail, sizeof detail, "%s", missionStore.canProvision() ? "empty (no roster yet)"
+                 : profileWorkerReady ? "roster loaded, saving at boot" : "no roster, cannot initialize");
+    Serial.printf("[DEV ONLY] Profile store at boot: worker %s, %s\n", profileWorkerReady ? "ready" : "NOT ready", detail);
+    if (!profileWorkerReady || !missionStore.canProvision()) return;
     const uint64_t mac = ESP.getEfuseMac();
     uint32_t robotId = static_cast<uint32_t>(mac ^ (mac >> 32));
     if (!robotId) robotId = 1;
@@ -314,7 +332,10 @@ static bool removeTree(const char *path, unsigned depth)
 bool devSerialCommand(const char *line);  // strong override of the weak default in RemotePairing.cpp
 bool devSerialCommand(const char *line)
 {
-    if (!profiles::kDevTouchCardsEnabled || strncmp(line, "erase-profiles", 14) != 0) return false;
+#if !defined(ELXIE_DEV_BUILD) || !ELXIE_DEV_BUILD
+    return false;  // development builds only
+#endif
+    if (strncmp(line, "erase-profiles", 14) != 0) return false;
     if (strcmp(line, "erase-profiles ERASE") != 0)
     {
         Serial.println("[DEV ONLY] To erase every child profile on this robot, send exactly: erase-profiles ERASE");
@@ -330,8 +351,7 @@ bool devSerialCommand(const char *line)
 
 static void serviceDevelopmentTouch(bool idleHome)
 {
-    if (!profiles::kDevTouchCardsEnabled) return;
-    if (devProvisioning)
+    if (devProvisioning)  // development builds: the empty roster set up at boot (not tied to touch cards)
     {
         profile_storage::LinkResult result;
         if (missionStore.takeLinkResult(result))
@@ -342,6 +362,7 @@ static void serviceDevelopmentTouch(bool idleHome)
                 : "[DEV ONLY] Profile roster initialization failed; check storage");
         }
     }
+    if (!profiles::kDevTouchCardsEnabled) return;  // head-touch virtual cards: off unless enabled
     uint8_t card = 0;
     const auto now = millis();
     switch (touchCards.update(sensorManager.getSnapshot().touchActive, idleHome, missionStore.stateView(), now, card))
@@ -575,6 +596,11 @@ void loop()
         missionStore.active();
         if (missionStore.protectsPrograms() != app::profileProgramsProtected())
             app::configureProfilePrograms(missionStore.protectsPrograms(), &missionStore);
+        {   // saved programs belong to the active child; the app link is granted after its handshake
+            const auto owner = missionStore.active();
+            const uint8_t scopeState = robotController.profileSwitching() ? 2 : (owner.valid ? 1 : 0);
+            app::setAppSession(bleConnected && productProtocol.handshakeDone(), scopeState, owner.profileId, owner.generation);
+        }
         profile_storage::ProfileGreeting greeting;
         if (atHome && !batteryManager.isLow() && missionStore.takeGreeting(greeting))
             localMenu.greetProfile(greeting.displayName);

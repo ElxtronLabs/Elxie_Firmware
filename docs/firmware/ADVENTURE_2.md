@@ -21,7 +21,7 @@ Status (2026-12-22): implemented and host-tested on `dev`; **not yet tried on th
 4. Feed action cards, up to **5**: Forward, Turn left, Turn right, Spin, Beep, Happy (Wait and Flash lights work too; Back is refused on the grid). **OOPS** removes the last card, **CLEAR** removes all, **STOP does nothing**.
 5. **GO** card, head tap or remote A: ELXIE runs the cards. Forward = one grid square (29.5 cm), Left / Right = quarter turn (gyro), Spin = full turn.
 6. ELXIE shows what happened. A win shows its stars; the attempt goes on so the child can try for the bonus (the cards are kept, fix them with Oops). Put ELXIE back on 14 before each GO.
-7. The attempt ends when the **bonus** is reached, or when the child **leaves with remote B**: the stars earned so far are **saved first**, then ELXIE celebrates ("Well done! *** saved") and goes back to the menu. Leaving without a win saves nothing.
+7. The attempt ends when the **bonus** is reached, or when the child **leaves with remote B**: the stars earned so far are **saved first**, then ELXIE celebrates ("Well done!" with "1 star" or "3 stars", as in Adventure 1) and goes back to the menu. Leaving without a win saves nothing.
 
 Stopping a run: head tap or remote B. Safety stops: remote A + B held, lifted / tilted while driving, the front edge sensors. A Forward that would leave the mat is not driven ("Oops! off the mat").
 
@@ -60,7 +60,7 @@ A run counts only if every step finished: stopped by the child, a safety stop, a
 
 1. A child profile is active; Adventure 1 shows its stars; Adventure 2 says "(locked)" until 1.1-1.4 each have a star.
 2. Grid and cards calibrated (`grid?`, `cards?`).
-3. 2.1: Spin, Beep, Happy, GO -> "Great dance!" `*`; B -> "Saving...", "Well done! * saved", back to the list with `*`. Again with five cards -> `***` at once.
+3. 2.1: Spin, Beep, Happy, GO -> "Great dance!" `*`; B -> "Saving...", "Well done!" "1 star", back to the list with `*`. Again with five cards -> `***` at once.
 4. 2.3: Forward x3, GO -> stops centred on 2 -> `*`; add Happy -> `***`. Forward x4 -> stops on 2, "off the mat".
 5. 2.5: Forward, Forward, Left, Forward -> 5 `*`; Left, Forward, Right, Forward, Forward -> `***`.
 6. 2.6: Right, Forward, Left, Forward, Forward -> 7 `*`; Forward first -> "Bump! Rock!".

@@ -36,14 +36,18 @@ struct BleChannel : Channel {
 };
 
 static BleChannel g_ble;
+static void (*g_onClose)() = nullptr;
 static uint8_t g_out[MAX_PAYLOAD + 7];
 
 static void send(Channel& ch, uint8_t type, const uint8_t* p, uint16_t n) {
   size_t len = buildFrame(type, p, n, g_out);
   ch.write(g_out, len);
 }
+// With child programs protected, the app link is served only while it holds a grant (app::setAppSession).
+static bool scoped() { return app::profileProgramsProtected(); }
+static bool programsOpen() { return !scoped() || app::appSessionGranted(); }
 static void sendAll(uint8_t type, const uint8_t* p, uint16_t n) {
-  if (!app::profileProgramsProtected() && g_ble.up()) send(g_ble, type, p, n);
+  if (programsOpen() && g_ble.up()) send(g_ble, type, p, n);
 }
 static void ack(Channel& ch, uint8_t cmd, uint16_t v = 0) {
   uint8_t p[3] = {cmd, (uint8_t)(v & 0xFF), (uint8_t)(v >> 8)};
@@ -59,6 +63,14 @@ static uint8_t g_up[elx::LIMIT_MAX_PROGRAM_BYTES];
 static uint16_t g_upTotal = 0, g_upGot = 0;
 static uint32_t g_upCrc = 0;
 static uint8_t g_upSlot = 0xFF;
+static uint16_t g_upScope = 0;
+// "Run now" scratch program (slot 0xFE): RAM only, kept for the child that was active at upload.
+static const uint8_t SCRATCH_SLOT = 0xFE;
+static uint8_t g_scratch[elx::LIMIT_MAX_PROGRAM_BYTES];
+static uint16_t g_scratchLen = 0, g_scratchScope = 0;
+// A scoped request answered later, when the child's store has finished.
+static uint8_t g_pendCmd = 0;
+static uint16_t g_pendValue = 0, g_pendScope = 0;
 
 static uint16_t rd16(const uint8_t* p) { return (uint16_t)(p[0] | (p[1] << 8)); }
 static uint32_t rd32(const uint8_t* p) {
@@ -87,6 +99,7 @@ static void sendInfo(Channel& ch) {
   p[42] = NEOPIXEL_COUNT;
   p[43] = TOUCH_PAD_COUNT;
   strncpy((char*)p + 44, ELX_FW_NAME, 15);  // name: 16 bytes at 44..59
+  p[62] = (uint8_t)((scoped() ? 1 : 0) | (programsOpen() ? 2 : 0));  // feature flags (spec v1.1)
   send(ch, INFO, p, 64);
 }
 
@@ -104,8 +117,53 @@ static void sendSlots(Channel& ch) {
   send(ch, SLOTS, p, sizeof p);
 }
 
+static void sendScopedSlots(Channel& ch, const app::LinkReply& r) {
+  uint8_t p[1 + elx::LIMIT_NUM_SLOTS * 20 + 2] = {0};
+  p[0] = elx::LIMIT_NUM_SLOTS;
+  for (uint8_t s = 0; s < elx::LIMIT_NUM_SLOTS; ++s) {
+    uint8_t* e = p + 1 + s * 20;
+    e[0] = s;
+    e[1] = r.slots[s].size ? 1 : 0;  // no autorun while programs are scoped
+    wr16(e + 2, r.slots[s].size);
+    memcpy(e + 4, r.slots[s].name, 16);
+  }
+  wr16(p + 1 + elx::LIMIT_NUM_SLOTS * 20, g_pendScope);
+  send(ch, SLOTS, p, sizeof p);
+}
+
+static void sendScope(Channel& ch) {
+  uint8_t p[3];
+  wr16(p, app::appScope());
+  p[2] = app::appScopeState();
+  send(ch, SCOPE, p, 3);
+}
+
+// Scoped programs: a slot command needs a ready child, and the optional `scope` field (at `scopeAt`)
+// must match. Sends the NAK and returns false otherwise.
+static bool scopeOk(Channel& ch, uint8_t cmd, const uint8_t* p, uint16_t n, uint16_t scopeAt) {
+  if (!scoped()) return true;
+  const uint8_t state = app::appScopeState();
+  if (state == 0) { nak(ch, cmd, E_NO_PROFILE); return false; }
+  if (state == 2) { nak(ch, cmd, E_BUSY); return false; }
+  if (n >= scopeAt + 2 && rd16(p + scopeAt) != app::appScope()) { nak(ch, cmd, E_SCOPE_CHANGED); return false; }
+  return true;
+}
+
+// Starts a request on the active child's store; the reply goes out from servicePending().
+static bool beginScoped(Channel& ch, uint8_t cmd, app::LinkOp op, uint8_t slot, uint16_t value,
+                        const uint8_t* bytes = nullptr, size_t length = 0) {
+  if (!app::linkProgramBegin(op, slot, bytes, length)) { nak(ch, cmd, E_BUSY); return false; }
+  g_pendCmd = cmd;
+  g_pendValue = value;
+  g_pendScope = app::appScope();
+  return true;
+}
+
 static void handle(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
   Channel& ch = *static_cast<Channel*>(ctx);
+  // While a scoped request is waiting for the store, only these are answered.
+  if (app::linkProgramActive() && type != HELLO && type != PING && type != STOP && type != CLOSE && type != TELEMETRY && type != TRACE)
+    return nak(ch, type, E_BUSY);
   switch (type) {
     case HELLO: sendInfo(ch); break;
     case PING: send(ch, PONG, p, n); break;
@@ -114,8 +172,10 @@ static void handle(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
       if (n < 7) return nak(ch, type, E_BAD_ARGS);
       uint8_t slot = p[0];
       uint16_t total = rd16(p + 1);
-      if (slot >= elx::LIMIT_NUM_SLOTS) return nak(ch, type, E_BAD_SLOT);
+      if (slot >= elx::LIMIT_NUM_SLOTS && !(scoped() && slot == SCRATCH_SLOT)) return nak(ch, type, E_BAD_SLOT);
       if (total == 0 || total > sizeof g_up) return nak(ch, type, E_TOO_LARGE);
+      if (!scopeOk(ch, type, p, n, 7)) return;
+      g_upScope = app::appScope();
       g_upSlot = slot;
       g_upTotal = total;
       g_upGot = 0;
@@ -125,6 +185,7 @@ static void handle(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
     }
     case UPLOAD_CHUNK: {
       if (g_upSlot == 0xFF || n < 3) return nak(ch, type, E_BAD_SEQUENCE);
+      if (scoped() && g_upScope != app::appScope()) { g_upSlot = 0xFF; return nak(ch, type, E_SCOPE_CHANGED); }
       uint16_t off = rd16(p);
       uint16_t len = (uint16_t)(n - 2);
       if (off != g_upGot) return nak(ch, type, E_BAD_SEQUENCE);  // app resends from g_upGot
@@ -136,29 +197,76 @@ static void handle(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
     }
     case UPLOAD_END: {
       if (g_upSlot == 0xFF || g_upGot != g_upTotal) return nak(ch, type, E_BAD_SEQUENCE);
+      if (scoped() && g_upScope != app::appScope()) { g_upSlot = 0xFF; return nak(ch, type, E_SCOPE_CHANGED); }
       uint8_t slot = g_upSlot;
-      g_upSlot = 0xFF;
-      if (elx::crc32(g_up, g_upTotal) != g_upCrc) return nak(ch, type, E_CRC_MISMATCH);
+      if (elx::crc32(g_up, g_upTotal) != g_upCrc) { g_upSlot = 0xFF; return nak(ch, type, E_CRC_MISMATCH); }
       elx::Program probe;
       elx::LoadError le = elx::parseProgram(g_up, g_upTotal, probe, RobotHost::syscallSupported,
                                             RobotHost::eventSupported);
-      if (le != elx::LoadError::OK) return nak(ch, type, (uint8_t)le);
-      if (!storage::saveSlot(slot, g_up, g_upTotal)) return nak(ch, type, E_STORAGE);
-      app::slotsChanged();
-      ack(ch, type, g_upTotal);
+      if (le != elx::LoadError::OK) { g_upSlot = 0xFF; return nak(ch, type, (uint8_t)le); }
+      if (scoped() && slot == SCRATCH_SLOT) {
+        if (app::runningSlot() == SCRATCH_SLOT) app::stopProgram();  // the buffer is about to change
+        memcpy(g_scratch, g_up, g_upTotal);
+        g_scratchLen = g_upTotal;
+        g_scratchScope = app::appScope();
+        g_upSlot = 0xFF;
+        ack(ch, type, g_upTotal);
+      } else if (scoped()) {
+        // Saved to the active child; the ACK follows when the store has committed. A busy store
+        // keeps the upload so the app can repeat END.
+        if (!beginScoped(ch, type, app::LinkOp::Save, slot, g_upTotal, g_up, g_upTotal)) return;
+        g_upSlot = 0xFF;
+      } else {
+        g_upSlot = 0xFF;
+        if (!storage::saveSlot(slot, g_up, g_upTotal)) return nak(ch, type, E_STORAGE);
+        app::slotsChanged();
+        ack(ch, type, g_upTotal);
+      }
       break;
     }
     case RUN: {
-      if (n < 1 || p[0] >= elx::LIMIT_NUM_SLOTS) return nak(ch, type, E_BAD_SLOT);
+      if (n < 1) return nak(ch, type, E_BAD_ARGS);
+      if (scoped()) {
+        if (p[0] >= elx::LIMIT_NUM_SLOTS && p[0] != SCRATCH_SLOT) return nak(ch, type, E_BAD_SLOT);
+        if (!scopeOk(ch, type, p, n, 1)) return;
+        if (p[0] == SCRATCH_SLOT) {
+          if (!g_scratchLen || g_scratchScope != app::appScope()) return nak(ch, type, E_EMPTY_SLOT);
+          elx::LoadError le;
+          if (!app::runScratch(g_scratch, g_scratchLen, &le)) return nak(ch, type, le == elx::LoadError::OK ? (uint8_t)E_BAD_SEQUENCE : (uint8_t)le);
+          ack(ch, type, p[0]);
+        } else {
+          beginScoped(ch, type, app::LinkOp::Run, p[0], p[0]);
+        }
+        break;
+      }
+      if (p[0] >= elx::LIMIT_NUM_SLOTS) return nak(ch, type, E_BAD_SLOT);
       elx::LoadError le;
       if (!app::runSlot(p[0], &le)) return nak(ch, type, le == elx::LoadError::OK ? (uint8_t)E_EMPTY_SLOT : (uint8_t)le);
       ack(ch, type, p[0]);
       break;
     }
     case STOP: app::stopProgram(); ack(ch, type); break;
-    case LIST: sendSlots(ch); break;
+    case CLOSE:  // the editor closed: stop streaming and give the robot back to the menu
+      ch.telemetryMs = 0;
+      ch.trace = false;
+      g_upSlot = 0xFF;
+      if (g_onClose) g_onClose();
+      ack(ch, type);
+      break;
+    case LIST:
+      if (scoped()) {
+        if (scopeOk(ch, type, p, n, 0)) beginScoped(ch, type, app::LinkOp::List, 0, 0);
+        break;
+      }
+      sendSlots(ch);
+      break;
     case DELETE_SLOT:
       if (n < 1 || p[0] >= elx::LIMIT_NUM_SLOTS) return nak(ch, type, E_BAD_SLOT);
+      if (scoped()) {
+        if (!scopeOk(ch, type, p, n, 1)) return;
+        if (beginScoped(ch, type, app::LinkOp::Erase, p[0], p[0]) && app::runningSlot() == p[0]) app::stopProgram();
+        break;
+      }
       if (app::runningSlot() == p[0]) app::stopProgram();
       storage::deleteSlot(p[0]);
       if (app::autorunSlot() == p[0]) app::setAutorun(0xFF);
@@ -166,6 +274,7 @@ static void handle(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
       ack(ch, type, p[0]);
       break;
     case SET_AUTORUN:
+      if (scoped()) return nak(ch, type, E_BAD_ARGS);  // no per-child autorun yet
       if (n < 1 || (p[0] != 0xFF && p[0] >= elx::LIMIT_NUM_SLOTS)) return nak(ch, type, E_BAD_SLOT);
       if (!app::setAutorun(p[0])) return nak(ch, type, E_STORAGE);
       ack(ch, type, p[0]);
@@ -201,15 +310,16 @@ static void handle(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
 static void (*g_onCommand)(uint8_t type) = nullptr;
 
 static void feedHandler(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
-  // The legacy Blocks channel has no authorized child session.
-  if (app::profileProgramsProtected()) {
+  // Protected programs: HELLO, PING and STOP only, until the app link holds a grant.
+  if (!programsOpen()) {
     g_upSlot = 0xFF;
     auto& ch = *static_cast<Channel*>(ctx);
-    if (type == HELLO || type == PING) handle(ctx, type, p, n);
-    else nak(ch, type, E_BAD_SEQUENCE);
+    if (type == HELLO || type == PING || type == CLOSE) handle(ctx, type, p, n);
+    else if (type == STOP) { app::stopProgram(); ack(ch, type); }  // a stop is always honoured
+    else nak(ch, type, E_NOT_AUTHORIZED);
     return;
   }
-  if (g_onCommand) g_onCommand(type);  // lets the glue switch the robot to Blocks mode
+  if (g_onCommand && type != CLOSE) g_onCommand(type);  // lets the glue switch the robot to Blocks mode
   handle(ctx, type, p, n);
 }
 
@@ -284,17 +394,55 @@ static void periodicFor(Channel& ch) {
 }
 
 // ------------------------------------------------------------------ public API
-void begin(void (*onCommand)(uint8_t type)) { g_onCommand = onCommand; }
+void begin(void (*onCommand)(uint8_t type), void (*onClose)()) {
+  g_onCommand = onCommand;
+  g_onClose = onClose;
+}
+
+// Answers a scoped request once the child's store has finished.
+static void servicePending() {
+  app::LinkReply r;
+  if (!app::linkProgramPoll(r)) return;
+  if (!programsOpen() || !g_ble.up()) return;  // the link left meanwhile
+  switch (r.outcome) {
+    case app::LinkOutcome::Ok:
+      if (g_pendCmd == LIST) sendScopedSlots(g_ble, r);
+      else ack(g_ble, g_pendCmd, g_pendValue);
+      return;
+    case app::LinkOutcome::Empty: return nak(g_ble, g_pendCmd, E_EMPTY_SLOT);
+    case app::LinkOutcome::Rejected:
+      return nak(g_ble, g_pendCmd, app::appScope() != g_pendScope ? E_SCOPE_CHANGED : E_BAD_SEQUENCE);
+    case app::LinkOutcome::Storage: return nak(g_ble, g_pendCmd, E_STORAGE);
+    case app::LinkOutcome::LoadError: return nak(g_ble, g_pendCmd, (uint8_t)r.loadError);
+  }
+}
 
 void poll() {
   uint8_t buf[128];
   size_t n;
   while ((n = ble::read(buf, sizeof buf)) > 0)
     for (size_t i = 0; i < n; ++i) g_ble.parser.feed(buf[i], feedHandler, static_cast<Channel*>(&g_ble));
-  if (ble::takeDisconnectEvent()) {  // stop streaming to a phone that left
+  servicePending();
+  static bool wasOpen = false;
+  static uint16_t sentScope = 0;
+  static uint8_t sentState = 0xFF;
+  const bool open = programsOpen();
+  if (ble::takeDisconnectEvent() || (wasOpen && !open)) {  // a phone that left, or a revoked grant: stop streaming
     g_upSlot = 0xFF;
+    g_scratchLen = 0;
     g_ble.telemetryMs = 0;
     g_ble.trace = false;
+    sentState = 0xFF;
+  }
+  wasOpen = open;
+  if (scoped()) {
+    if (g_scratchLen && g_scratchScope != app::appScope()) g_scratchLen = 0;  // another child
+    // Tell a granted link which child is active, on grant and on every change.
+    if (open && g_ble.up() && (app::appScope() != sentScope || app::appScopeState() != sentState)) {
+      sentScope = app::appScope();
+      sentState = app::appScopeState();
+      sendScope(g_ble);
+    }
   }
 }
 

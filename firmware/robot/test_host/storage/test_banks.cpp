@@ -4,7 +4,9 @@
 #include "profiles/MissionStore.h"
 #include "profiles/OfflineSyncSession.h"
 #include "games/missions/MissionRunner.h"
+#include "games/missions/adventure2/Mission2xCardMagic.h"
 #include "games/missions/Progression.h"
+#include "games/missions/adventure1/Adventure1Config.h"
 
 #include <assert.h>
 #include <string.h>
@@ -54,7 +56,7 @@ static void testMissionStore(const profiles::ProfileState& initial) {
     const auto id = store.allocateAttemptId();
     assert(child.valid && id == 1);
     mission::Candidate result{{child.robotId, child.generation, child.profileId, id,
-                               mission::MissionId::M1_1}, 3, 3, 1};
+                               mission::MissionId::M1_1}, 3, 5, 1};
     assert(store.commit(result).status == CommitStatus::CONFLICT);
     result.expectedRevision = 0;
     const auto before = files.writes;
@@ -78,7 +80,7 @@ static void testMissionStore(const profiles::ProfileState& initial) {
     assert(reopened.load(recovered) == LoadResult::Ready && recovered.missionJournalSize == 1);
     assert(recovered.children[0].progress.bestStars[0] == 3);
     assert(recovered.children[1].progress.bestStars[0] == 0);
-    assert(recovered.children[0].evidence[0] == 3 && recovered.syncRevision == 1);
+    assert(recovered.children[0].evidence[0] == 5 && recovered.syncRevision == 1);
 
     profiles::MissionStore afterRestart(reopened);
     assert(afterRestart.begin());
@@ -167,6 +169,78 @@ static void testPetCheckpoint(const profiles::ProfileState& initial) {
     assert(saved.missionJournalSize == 1 && saved.missionJournal[0].syncRevision == 2);
 }
 
+// Card Magic (2.1-2.6) results go through the same store as Adventure 1: win = 1 star, win + bonus = 3.
+// Regression: validOutcome() once refused every 2.x result, so the robot said "Can't save".
+static void testAdventure2Persistence(const profiles::ProfileState& initial) {
+    using mission::CommitStatus;
+    using mission::MissionId;
+    auto state = initial;
+    for (unsigned i = 0; i < 4; ++i) state.children[0].progress.bestStars[i] = 1;  // 1.1-1.4 done: 2.1 is open
+
+    FaultFiles files;
+    ProfileBanks banks(files);
+    assert(banks.initialize(state));
+    profiles::MissionStore store(banks);
+    assert(store.begin());
+    store.service();
+    const auto owner = store.active();
+    assert(owner.valid);
+
+    // One attempt: commit, let the worker write it, and read the committed answer.
+    const auto submit = [&](MissionId id, uint8_t stars, uint8_t evidence) {
+        const uint32_t attempt = store.allocateAttemptId();
+        assert(attempt);
+        mission::ProgressView view;
+        assert(store.read(owner.profileId, owner.generation, view));
+        const mission::Candidate result{{owner.robotId, owner.generation, owner.profileId, attempt, id},
+                                        stars, evidence, view.revision};
+        const auto queued = store.commit(result);
+        if (queued.status != CommitStatus::PENDING) return queued;
+        store.service();
+        return store.commit(result);
+    };
+    const auto best = [&](MissionId id) {
+        mission::ProgressView view;
+        assert(store.read(owner.profileId, owner.generation, view));
+        return view.bestStars[static_cast<uint8_t>(id) - 1];
+    };
+    constexpr MissionId all[] = {MissionId::M2_1, MissionId::M2_2, MissionId::M2_3,
+                                 MissionId::M2_4, MissionId::M2_5, MissionId::M2_6};
+
+    // A plain win (1 star, completion only) saves for every mission, each opening the next.
+    for (const MissionId id : all) {
+        const auto saved = submit(id, 1, mission::Mission2xCardMagic::EVIDENCE_BASE);
+        assert(saved.status == CommitStatus::COMMITTED && saved.bestStars == 1);
+        assert(best(id) == 1);
+    }
+
+    // The bonus (3 stars) raises the best and records completion + bonus.
+    const auto bonus = submit(MissionId::M2_3, 3, mission::Mission2xCardMagic::EVIDENCE_BASE |
+                                                  mission::Mission2xCardMagic::EVIDENCE_BONUS);
+    assert(bonus.status == CommitStatus::COMMITTED && bonus.bestStars == 3 && best(MissionId::M2_3) == 3);
+
+    // A later, lower result never lowers the best.
+    const auto lower = submit(MissionId::M2_3, 1, mission::Mission2xCardMagic::EVIDENCE_BASE);
+    assert(lower.status == CommitStatus::COMMITTED && lower.bestStars == 3 && best(MissionId::M2_3) == 3);
+
+    // Results the mission can never produce are refused: no 2-star result, no bonus without completion.
+    assert(submit(MissionId::M2_1, 2, mission::Mission2xCardMagic::EVIDENCE_BASE).status == CommitStatus::FAILED);
+    assert(submit(MissionId::M2_1, 3, mission::Mission2xCardMagic::EVIDENCE_BASE).status == CommitStatus::FAILED);
+    assert(submit(MissionId::M2_1, 1, 0).status == CommitStatus::FAILED);
+
+    // Everything survives a restart, with the evidence marks.
+    ProfileBanks reopened(files);
+    profiles::ProfileState loaded;
+    assert(reopened.load(loaded) == LoadResult::Ready);
+    for (const MissionId id : all) {
+        const unsigned index = static_cast<uint8_t>(id) - 1;
+        const bool bonused = id == MissionId::M2_3;
+        assert(loaded.children[0].progress.bestStars[index] == (bonused ? 3 : 1));
+        assert(loaded.children[0].evidence[index] == (bonused ? 5u : 1u));
+        assert(loaded.children[1].progress.bestStars[index] == 0);  // the other child is untouched
+    }
+}
+
 static void testAdventure1Persistence(const profiles::ProfileState& initial) {
     FaultFiles files;
     ProfileBanks banks(files);
@@ -238,7 +312,7 @@ static void testAdventure1Persistence(const profiles::ProfileState& initial) {
     start(mission::MissionId::M1_3);
     for (int tick = 0; tick < 75; ++tick)
         step(120, 120, static_cast<int16_t>(40 - 30 * tick / 75));
-    hold(16400, 0, 0, 10);
+    hold(mission::cfg::PARK_HOLD_MS + mission::cfg::PARK_LEAVE_WAIT_MS + 1400, 0, 0, 10);  // one park, then the bonus window closes
     commit(3);
 
     start(mission::MissionId::M1_4);
@@ -705,7 +779,7 @@ static void testOfflineSync(const profiles::ProfileState& initial) {
         assert(store.commit(result).status == mission::CommitStatus::PENDING);
         return result;
     };
-    const auto first = submit(0, 3, 3);
+    const auto first = submit(0, 3, 5);
     assert(store.syncChanges(start, changes) == SyncRead::Ok && !changes.count);
     store.service();
     assert(store.syncChanges(start, changes) == SyncRead::Ok && changes.count == 1);
@@ -861,6 +935,7 @@ int main(int argc, char** argv) {
     testMissionStore(old);
     testPetCheckpoint(old);
     testAdventure1Persistence(old);
+    testAdventure2Persistence(old);
     testProgramSlots(old, argv[1]);
     testProgramWorker(old, argv[1]);
     testRegistration();

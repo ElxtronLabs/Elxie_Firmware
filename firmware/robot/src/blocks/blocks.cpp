@@ -94,6 +94,13 @@ static void onCommand(uint8_t) {
   }
 }
 
+// The app's editor closed. Leave Blocks mode (stops its program), unless the robot's own menu or an
+// adventure (Card Coding / Card Magic) owns it.
+static void onClose() {
+  if (!g_active || g_local || cardcode::active() || cardmagic::active()) return;
+  leave();
+}
+
 static bool (*profileCardHandler)(int8_t) = nullptr;
 
 void setProfileCardHandler(bool (*handler)(int8_t)) {
@@ -102,6 +109,7 @@ void setProfileCardHandler(bool (*handler)(int8_t)) {
 
 // One debounced event, routed once.
 static void onCard(int8_t ev) {
+  Serial.printf("[Cards] event %d, Blocks mode %s\n", (int)ev, g_active ? "on" : "off");
   if (EspNowManager::getInstance().isPairing()) return;
   if (profileCardHandler && profileCardHandler(ev)) return;
   if (cardcode::active()) {
@@ -250,7 +258,7 @@ void begin(LedController& leds, DisplayController& display, RobotController& rob
   sensors.begin();
   sensors.calibrateGyro(1000);  // robot must be still for ~1 s at boot
   remote.begin();
-  vmlink::begin(onCommand);
+  vmlink::begin(onCommand, onClose);
   app::begin();
   cards::begin();
   gridcmd::begin();

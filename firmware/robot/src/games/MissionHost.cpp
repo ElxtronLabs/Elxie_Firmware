@@ -21,6 +21,9 @@ const char *actionName(uint8_t a)
 }
 constexpr uint32_t REACTION_MS = 900;
 constexpr uint32_t END_SCREEN_MS = 3500;
+// 1.3/1.4 strip: full flash period (ms) for green flash levels 0 (slowest) .. 7 (fastest), and for yellow.
+constexpr uint16_t LIGHT_FLASH_PERIOD_MS[8] = {1600, 1300, 1050, 850, 650, 480, 340, 240};
+constexpr uint16_t LIGHT_YELLOW_PERIOD_MS = 300;
 } // namespace
 
 void MissionHost::begin(DisplayController *display, LedController *leds, BuzzerController *buzzer, ProfilePort *profile,
@@ -83,6 +86,8 @@ bool MissionHost::start(MissionId id)
     last_ = StepResult();
     endScreenUntil_ = 0;
     face.setActive(true);
+    lightCue_ = 0xFF;
+    lightShown_ = 0xFFFFFFFF;
     return true;
 }
 
@@ -97,6 +102,8 @@ void MissionHost::cancel()
     if (leds_)
         leds_->setStripColor(0, 0, 0);
     ledOffAt_ = 0;
+    lightCue_ = 0xFF;
+    lightShown_ = 0xFFFFFFFF;
     active_ = false;
     done_ = false;
 }
@@ -105,6 +112,36 @@ void MissionHost::service()
 {
     if (!active_ && runner_.phase() == Phase::EVALUATING)
         runner_.step(millis(), Observation()); // resolves silently for the child who earned it
+}
+
+// 1.3/1.4: green flashes (faster nearer the goal), solid green at the goal, yellow flashes past it.
+void MissionHost::driveLight(uint32_t now)
+{
+    if (!leds_ || lightCue_ == 0xFF)
+        return;
+    uint8_t r = 0, g = 0, b = 0;
+    if (lightCue_ == LIGHT_SOLID)
+        g = 200;
+    else
+    {
+        const bool yellow = lightCue_ == LIGHT_YELLOW;
+        const uint16_t period = yellow ? LIGHT_YELLOW_PERIOD_MS
+                                       : LIGHT_FLASH_PERIOD_MS[lightCue_ > LIGHT_FLASH_MAX ? LIGHT_FLASH_MAX : lightCue_];
+        if ((now % period) < period / 2)
+        {
+            if (yellow)
+                r = 200, g = 140;
+            else
+                g = 200;
+        }
+    }
+    const uint32_t packed = ((uint32_t)r << 16) | ((uint32_t)g << 8) | b;
+    if (packed != lightShown_)
+    {
+        lightShown_ = packed;
+        leds_->setStripColor(r, g, b);
+        ledOffAt_ = 0;
+    }
 }
 
 void MissionHost::present(const StepResult &r)
@@ -182,9 +219,13 @@ void MissionHost::present(const StepResult &r)
             break;
         case FeedbackKind::PARK_OK:
             say("Parked!", f.arg == 1 ? "Once more?" : "Twice!", 2500);
-            light(0, 0, 0);
+            light(0, 200, 0);          // parked: solid green (also while the last park is being saved)
+            lightShown_ = 0xFFFFFFFF; // the strip is redrawn from the next cue
             if (buzzer_)
                 buzzer_->playTone(1800, 150);
+            break;
+        case FeedbackKind::DRIVE_LIGHT:
+            lightCue_ = f.arg; // the strip itself is driven in update()
             break;
         case FeedbackKind::PARK_BUMP:
             say("Bump!", "Back out, go slow", 2500);
@@ -203,6 +244,7 @@ void MissionHost::present(const StepResult &r)
             break;
         case FeedbackKind::DELIVERY_OK:
             say("Delivered!", f.arg ? "Soft stop!" : "Stop softer next time", 2500);
+            light(0, 200, 0); // delivered: solid green while it is saved
             if (buzzer_)
                 buzzer_->playTone(1800, 150);
             break;
@@ -242,6 +284,8 @@ StepResult MissionHost::update(const Observation &obs)
     StepResult r = runner_.step(now, obs);
     last_ = r;
     present(r);
+    if ((id_ == MissionId::M1_3 || id_ == MissionId::M1_4) && r.phase == Phase::RUNNING)
+        driveLight(now);
     if (ledOffAt_ && (int32_t)(now - ledOffAt_) >= 0)
     {
         ledOffAt_ = 0;
