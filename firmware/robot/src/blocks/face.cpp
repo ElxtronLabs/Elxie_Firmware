@@ -498,8 +498,9 @@ static void render(const FaceState& s, uint32_t now) {
       u8g2_SetFont(&oled, u8g2_font_6x10_tr);
       u8g2_DrawStr(&oled, 2, 9, s.text);
       u8g2_DrawHLine(&oled, 0, 11, OLED_WIDTH);
-      uint8_t first = s.selected > 3 ? s.selected - 3 : 0;
-      for (uint8_t i = first; i < s.count && i < first + 4; ++i) {
+      const uint8_t rows = s.small[0] ? 4 : 5;  // no footer: its line shows a fifth item
+      const uint8_t first = s.selected < s.count && s.selected >= rows ? s.selected - rows + 1 : 0;
+      for (uint8_t i = first; i < s.count && i < first + rows; ++i) {
         int y = 22 + (i - first) * 10;
         if (i == s.selected) {
           u8g2_DrawBox(&oled, 0, y - 8, OLED_WIDTH, 10);

@@ -35,7 +35,7 @@ static const char *const kMsg[MSG_COUNT][2] = {
     {"Two dances!", "you mixed 2 dances"},
     {"Not the cake", "count the squares"}, {"Yummy cake!", "end with Happy"}, {"Yummy cake!", "Happy first too?"},
     {"Yummy cake!", "Happy both ends!"},
-    {"Was it right?", "pat my head = yes"}, {"Good try!", "watch it again: GO"}, {"You got it!", "guess the next: GO"},
+    {"Was it right?", "yes: pat me or GO"}, {"Good try!", "try the next plan"}, {"You got it!", "guess the next: GO"},
     {"Mind reader!", "2 secrets guessed"},
     {"No star", "try again"}, {"Use a turn", "try again"}, {"Star caught!", "find another route"},
     {"Facing up!", "find another route"},
@@ -57,10 +57,11 @@ uint8_t secretProgram(uint8_t index, uint8_t* out) {
   return n;
 }
 
-void Session::begin(uint8_t index, uint16_t saved) {
+void Session::begin(uint8_t index, uint16_t saved, uint32_t seed) {
   *this = Session();
   index_ = index < kMissions ? index : 0;
   memory_ = saved;
+  secret_ = (uint8_t)(seed % kSecrets);
 }
 
 AddResult Session::add(uint8_t code) {

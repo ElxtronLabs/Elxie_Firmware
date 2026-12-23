@@ -8,7 +8,7 @@
 //                  (the stars earned so far are saved first)
 //   Running        Forward = one grid square, Left/Right = quarter turn (gyro). ELXIE starts on
 //                  square 14 facing up. Head tap or remote B = stop; remote A+B, lift/tilt = safety stop.
-//   2.4            no cards: GO runs a secret program; then "pat my head" within 8 s = guessed right
+//   2.4            no cards: the screen lists ELXIE's plan, GO runs it; then a pat or GO again within 15 s = guessed right
 #pragma once
 #include <stdint.h>
 

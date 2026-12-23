@@ -26,6 +26,7 @@ class Face {
   void drawRect(int x, int y, int w, int h, bool fill);
   void drawCircle(int cx, int cy, int r, bool fill);
   // System screens (launcher / status). Program blocks override them.
+  // menu: 4 rows, or 5 without a footer. selected >= count: a plain list, nothing highlighted.
   void menu(const char* title, const char* const* items, uint8_t count, uint8_t selected, const char* footer);
   void message(const char* big, const char* small);
   void greeting(const char* name);

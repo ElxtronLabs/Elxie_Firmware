@@ -2,9 +2,10 @@
 
 namespace mission
 {
-void Mission2xCardMagic::begin(Ms, uint32_t, uint16_t saved)
+void Mission2xCardMagic::begin(Ms now, uint32_t seed, uint16_t saved)
 {
-    s_.begin((uint8_t)((uint8_t)id_ - (uint8_t)MissionId::M2_1), saved);
+    // The attempt seed alone repeats one of three plans too often; the start time (ms) evens it out.
+    s_.begin((uint8_t)((uint8_t)id_ - (uint8_t)MissionId::M2_1), saved, seed ^ (uint32_t)now);
     announced_ = false;
 }
 

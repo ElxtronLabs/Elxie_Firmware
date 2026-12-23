@@ -42,6 +42,7 @@ static uint8_t g_stars = 0;   // earned so far in this attempt (CARD_STARS)
 static bool g_leaving = false;
 static uint32_t g_until = 0;  // NOTICE / DONE / ASK end; a short message's end in BUILD
 static bool g_redraw = false;
+static const uint32_t kAnswerMs = 15000;  // 2.4: time to pat, or to take GO out and feed it again
 
 // One card event per control tick goes into the next observation.
 static CardEvent g_pending;
@@ -68,8 +69,16 @@ static void resetInput() {
 // ---- screens
 static void drawBuild() {
   const adv2::MissionInfo& mi = adv2::info(g_index);
-  if (!mi.childProgram) {
-    face.message(mi.title, "place guess, then GO");
+  if (!mi.childProgram) {  // 2.4: ELXIE's plan, to read and predict before GO
+    uint8_t plan[adv2::kMaxSteps];
+    const uint8_t n = adv2::secretProgram(g_secret, plan);
+    char rows[adv2::kMaxSteps][18];
+    const char* items[adv2::kMaxSteps];
+    for (uint8_t i = 0; i < n; ++i) {
+      snprintf(rows[i], sizeof rows[i], "%u %s", (unsigned)(i + 1), adv2::stepName(plan[i]));
+      items[i] = rows[i];
+    }
+    face.menu("Place guess, then GO", items, n, n, "");
     return;
   }
   if (g_count == 0) {
@@ -336,7 +345,7 @@ static void stepRunner(uint32_t now) {
     sound.playEffect(ask ? sfx::BEEP : (won ? sfx::LEVELUP : sfx::SAD));
     if (ask) {
       g_state = ASK;
-      g_until = now + 8000;
+      g_until = now + kAnswerMs;
       resetInput();
     } else {
       g_until = now + 3000;
@@ -434,6 +443,10 @@ void service() {
 }
 
 void onCard(int8_t ev) {
+  if (g_state == ASK) {  // 2.4: GO fed again = guessed right, same as a pat; other cards don't answer
+    if (ev == cards::CARD_GO && queue(CardEvent::Kind::ANSWER, 0, true)) g_state = BUILD;
+    return;
+  }
   if (g_state != BUILD) return;  // cards count only while building
   if (ev == cards::CARD_GO) {
     go();
@@ -505,7 +518,7 @@ void tick(uint32_t dtMs) {
       else runTick(now);
       break;
     }
-    case ASK:  // 2.4: pat = guessed right; no pat in 8 s (or B) = not this time
+    case ASK:  // 2.4: pat, remote A or the GO card (onCard) = guessed right; no answer in time (or B) = not this time
       if (touchPress || aPress) {
         queue(CardEvent::Kind::ANSWER, 0, true);
         g_state = BUILD;

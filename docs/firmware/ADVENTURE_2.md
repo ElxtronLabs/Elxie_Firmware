@@ -34,11 +34,11 @@ Each objective is worth **one star**, saved per child, in any order. The bonus e
 | 2.1 Dance Party | 3+ cards run to the end | A 3-card dance with a card swapped, compared with the child's first successful 3-card dance (remembered over attempts; order alone does not count) | 5 cards |
 | 2.2 Mix It Up | A dance run again with the same cards in a different order, and Oops used at least once in the attempt | Five cards in both the original and the remix | Two different dances (card sets) mixed |
 | 2.3 Find the Cake | Ends on square 2 | Exactly one Happy, as the last card | Happy is the first and the last card |
-| 2.4 Guess Where! | ELXIE's secret program runs and the child answers "was your guess right?" (pat within 8 s = yes; no pat or B = no) | One right guess | Right for 2 different secret programs |
+| 2.4 Guess Where! | ELXIE shows its program, the child predicts the end square, the program runs and the child answers "was your guess right?" (pat, remote A or the GO card fed again within 15 s = yes; no answer or B = no) | One right guess | Right for 2 different secret programs |
 | 2.5 Catch the Star | Ends on square 5 with at least one turn | Ends facing up | A second route over different squares in the same attempt |
 | 2.6 Dodge the Rock (checkride) | Ends on square 11, never entered square 10 | Beep, Happy or Spin as the fifth card, after reaching 11 | On a later try, a different celebration from the one that earned the second star (remembered over attempts) |
 
-2.4 secret programs (in turn, all stay on the mat): Forward, Right, Forward (ends on 11); Forward, Forward, Left, Forward (5); Left, Forward, Right, Forward, Forward (5). Cards are refused in 2.4 ("just use GO").
+2.4 programs (listed on the screen before GO; in turn from a first one that varies per attempt; all stay on the mat): Forward, Right, Forward (ends on 11); Forward, Forward, Left, Forward (5); Left, Forward, Right, Forward, Forward (5). Cards are refused in 2.4 ("just use GO").
 
 A run counts only if every step finished: stopped by the child, a safety stop, a failed grid step (no line, line too wide) or off the mat = "try again".
 
@@ -53,7 +53,7 @@ A run counts only if every step finished: stopped by the child, a safety stop, a
 - Missions are chosen in the robot menu, not with challenge cards (codes 16-31 stay free).
 - Code 1 is printed **GO** (was START) and runs the cards in Card Coding too. STOP does nothing in missions (decision of 2026-12-21); in Card Coding it still clears (legacy).
 - 2.2 "reordered" = same cards (same multiset), different order, compared with any dance run earlier in the attempt.
-- 2.4: no pat in 8 s counts as "no"; both answers count as playing (win), only right guesses count for the second star and the bonus.
+- 2.4: no answer in 15 s counts as "no"; both answers count as playing (win), only right guesses count for the second star and the bonus.
 - Ending an attempt: at the bonus, or by leaving with a win (like 1.3's second park).
 
 ## Robot test checklist (supervised, on the mat)
@@ -64,7 +64,7 @@ A run counts only if every step finished: stopped by the child, a safety stop, a
 4. 2.3: Forward x3, GO -> stops centred on 2 -> `*`; add Happy -> `**`; Happy, Forward x3, Happy -> `***`. Forward x4 -> stops on 2, "off the mat".
 5. 2.5: Forward, Forward, Left, Forward -> 5 `*`; Left, Forward, Right, Forward, Forward -> `***`.
 6. 2.6: Right, Forward, Left, Forward -> 11 `*`; add Beep -> `**`; Happy instead of Beep -> `***`; Forward first -> "Bump! Rock!".
-7. 2.4: GO, pat within 8 s -> `**`; GO, pat -> `***`.
+7. 2.4: the screen lists all the steps of the plan (one has five) before each GO; GO, pat within 15 s -> `**`; GO, then take the GO card out and feed it again as the answer -> `***`, and no new run starts.
 8. 2.2: Beep, Spin, Happy, GO; Oops a card, re-order, GO -> `*`.
 9. STOP card in a mission: nothing happens. Head tap during a run stops it; lift it while driving -> "Put me down".
 10. Insert the other child's profile card during a mission -> "Mission ended"; their list shows their own stars.

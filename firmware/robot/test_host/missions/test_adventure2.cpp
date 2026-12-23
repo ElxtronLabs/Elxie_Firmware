@@ -303,11 +303,12 @@ static void guess_where()
 {
     CardSim s;
     s.open(MissionId::M2_4);
-    CHECK(s.count(FeedbackKind::CARD_SECRET) == 1 && s.lastArg(FeedbackKind::CARD_SECRET) == 0);
+    CHECK(s.count(FeedbackKind::CARD_SECRET) == 1 && s.lastArg(FeedbackKind::CARD_SECRET) < kSecrets);
+    const uint8_t first = s.lastArg(FeedbackKind::CARD_SECRET);
     s.add({FORWARD});
     CHECK(s.lastArg(FeedbackKind::CARD_REFUSED) == REFUSED_NOT_NOW);
     s.go(true);
-    CHECK(s.count(FeedbackKind::CARD_ASK) == 1 && s.lastArg(FeedbackKind::CARD_SECRET) == 1);
+    CHECK(s.count(FeedbackKind::CARD_ASK) == 1 && s.lastArg(FeedbackKind::CARD_SECRET) == (first + 1) % kSecrets);
     s.answer(true);
     CHECK(s.lastArg(FeedbackKind::CARD_RESULT) == MSG_GUESS_YES && s.run.phase() == Phase::RUNNING);
     s.go(true);
@@ -320,6 +321,23 @@ static void guess_where()
     CHECK(m.lastArg(FeedbackKind::CARD_RESULT) == MSG_GUESS_NO && m.run.phase() == Phase::RUNNING);
     m.leave();
     CHECK(m.marks(MissionId::M2_4) == DONE);
+    // a stopped run asks nothing and keeps the same plan
+    CardSim k;
+    k.open(MissionId::M2_4);
+    const uint8_t plan = k.lastArg(FeedbackKind::CARD_SECRET);
+    k.go(true, 1);
+    CHECK(k.count(FeedbackKind::CARD_ASK) == 0 && k.lastArg(FeedbackKind::CARD_SECRET) == plan);
+    // the first plan varies between attempts
+    CardSim v;
+    uint8_t seen = 0;
+    for (uint8_t i = 0; i < 30; ++i)
+    {
+        v.open(MissionId::M2_4);
+        seen |= (uint8_t)(1u << v.lastArg(FeedbackKind::CARD_SECRET));
+        v.run.cancel(v.now);
+        v.now += 137;
+    }
+    CHECK(seen == (1u << kSecrets) - 1);
 }
 
 static void routes_on_the_grid()

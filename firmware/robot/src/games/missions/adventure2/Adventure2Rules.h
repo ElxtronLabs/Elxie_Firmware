@@ -77,7 +77,8 @@ class Session
 {
 public:
     // index 0..5 = 2.1..2.6. saved: what memory() was when this child first stored one; 0 = none.
-    void begin(uint8_t index, uint16_t saved = 0);
+    // seed: picks the 2.4 program that comes first.
+    void begin(uint8_t index, uint16_t saved = 0, uint32_t seed = 0);
     uint8_t index() const { return index_; }
 
     AddResult add(uint8_t code);
