@@ -141,6 +141,14 @@ Not yet: the robot's own mission invitation (Games menu for now), the app-side m
 - Games menu: Games -> Adventure 1 / Adventure 2 -> missions, with the active child's stars and locks from `Progression.h` (Adventure 2 opens after all of Adventure 1, then in order).
 - Controls: GO (code 1) runs, Oops (14) removes the last card, Clear (15) removes all, STOP (2) does nothing in missions. Rules, scoring choices and the robot checklist: [ADVENTURE_2.md](ADVENTURE_2.md).
 
+## Adventure 3 (ELXIE Can See!): implemented 2026-12-23, not yet tried on the robot
+
+- `games/missions/adventure3/`: `Mission31Peekaboo`, `Mission32Freeze`, `Mission3xRules` (one `Mission` for 3.3-3.5), `SightTracker`, `Adventure3Config.h` and `Adventure3` (factory/storage). Registered in `MissionRunner`; tests in `test_host/missions/test_adventure3.cpp`.
+- ELXIE drives by itself here, but missions still only judge: `Observation::selfDriving` (ELXIE's own behaviour runs; the wheel values are its own) with the wheels and `distanceCm`, and `Observation::sense` (`SenseEvent`: RULE_SET, RULE_FIRED, ANSWER, LEAVE; `RuleAction` 1 STOP .. 4 SPIN). Other missions always see `selfDriving = false` and `NONE`. Replies are the `SENSE_*`, `FREEZE_*` and `RULE_*` feedback kinds.
+- Endings as Adventure 2: at the bonus, or leaving with a win; leaving with nothing cancels. The second star is not defined and never awarded.
+- Robot side: `blocks/bat_ears` (Blocks mode: slow roll, Freeze! shuffle, rule picker, guard; 8 cm safety stop, lift/tilt and A+B stops) runs its own `MissionRunner` with the same ports; host test `test_host/cards/test_bat_ears.cpp` runs it against the real engine. App rule: `mission.setRule` (contract 0.4.0). `MissionHost` (GAME mode) plays only Adventure 1.
+- Games menu: Games -> Adventure 1 / 2 / 3 (Adventure 3 opens after all of Adventure 2). Details and the robot checklist: [ADVENTURE_3.md](ADVENTURE_3.md).
+
 ## Adventure 2 card design and integration status
 
 The user-supplied [Elxie_Code_Cards.pdf](../product/Elxie_Code_Cards.pdf) provides action and calibration artwork. [Code cards](CODE_CARDS.md) records the format and missing pack items. User clarification on 2026-12-21: START executes the previously entered sequence; STOP has no defined role and is excluded. The selected revised three-sheet PDF now assigns Owl 12, Turtle 13, Oops 14 and Clear 15. Oops/Clear handlers remain pending. START does not select a mission; printed STOP remains excluded.
