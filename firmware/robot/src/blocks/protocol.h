@@ -14,6 +14,7 @@ enum Cmd : uint8_t {
   HELLO = 0x01, PING = 0x02,
   UPLOAD_BEGIN = 0x10, UPLOAD_CHUNK = 0x11, UPLOAD_END = 0x12,
   RUN = 0x13, STOP = 0x14, LIST = 0x15, DELETE_SLOT = 0x16, SET_AUTORUN = 0x17,
+  CLOSE = 0x18,  // the app's editor closed: stop its program and go back to the menu
   TELEMETRY = 0x20, TRACE = 0x21,
   CALIBRATE = 0x30,
 };
@@ -52,7 +53,8 @@ size_t buildFrame(uint8_t type, const uint8_t* payload, uint16_t len, uint8_t* o
 }  // namespace proto
 
 namespace vmlink {
-void begin(void (*onCommand)(uint8_t type));  // onCommand: called for every frame from the app
+// onCommand: called for every frame from the app (except CLOSE); onClose: the app's editor closed
+void begin(void (*onCommand)(uint8_t type), void (*onClose)());
 void poll();      // every loop iteration: parse incoming bytes
 void periodic();  // every control tick: telemetry / trace
 void notifyStatus();

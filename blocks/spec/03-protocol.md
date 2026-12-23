@@ -38,6 +38,7 @@ max payload 512 bytes
 | 0x15 | LIST | — | SLOTS (ends with scope u16 when programs are scoped) |
 | 0x16 | DELETE | slot u8, *optional* scope u16 | ACK |
 | 0x17 | SET_AUTORUN | slot u8 (0xFF = none) | ACK (NAK `BAD_ARGS` when programs are scoped) |
+| 0x18 | CLOSE | — | ACK. The editor closed: the robot stops streaming and a program, leaves Blocks mode and returns to its menu. Ignored while the robot's own menu or an adventure owns Blocks mode. Allowed on any link. |
 | 0x20 | TELEMETRY | period_ms u16 (0 = off, min 50) | ACK, then TELEMETRY_DATA |
 | 0x21 | TRACE | on u8 | ACK, then TRACE_DATA every 100 ms while running |
 | 0x30 | CALIBRATE | 1 = start line calibration, 2 = finish + save, 3 = gyro, 4 = compass (robot spins by itself for 6 s, then saves) | ACK |

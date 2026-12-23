@@ -36,6 +36,7 @@ struct BleChannel : Channel {
 };
 
 static BleChannel g_ble;
+static void (*g_onClose)() = nullptr;
 static uint8_t g_out[MAX_PAYLOAD + 7];
 
 static void send(Channel& ch, uint8_t type, const uint8_t* p, uint16_t n) {
@@ -161,7 +162,7 @@ static bool beginScoped(Channel& ch, uint8_t cmd, app::LinkOp op, uint8_t slot, 
 static void handle(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
   Channel& ch = *static_cast<Channel*>(ctx);
   // While a scoped request is waiting for the store, only these are answered.
-  if (app::linkProgramActive() && type != HELLO && type != PING && type != STOP && type != TELEMETRY && type != TRACE)
+  if (app::linkProgramActive() && type != HELLO && type != PING && type != STOP && type != CLOSE && type != TELEMETRY && type != TRACE)
     return nak(ch, type, E_BUSY);
   switch (type) {
     case HELLO: sendInfo(ch); break;
@@ -245,6 +246,13 @@ static void handle(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
       break;
     }
     case STOP: app::stopProgram(); ack(ch, type); break;
+    case CLOSE:  // the editor closed: stop streaming and give the robot back to the menu
+      ch.telemetryMs = 0;
+      ch.trace = false;
+      g_upSlot = 0xFF;
+      if (g_onClose) g_onClose();
+      ack(ch, type);
+      break;
     case LIST:
       if (scoped()) {
         if (scopeOk(ch, type, p, n, 0)) beginScoped(ch, type, app::LinkOp::List, 0, 0);
@@ -306,12 +314,12 @@ static void feedHandler(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
   if (!programsOpen()) {
     g_upSlot = 0xFF;
     auto& ch = *static_cast<Channel*>(ctx);
-    if (type == HELLO || type == PING) handle(ctx, type, p, n);
+    if (type == HELLO || type == PING || type == CLOSE) handle(ctx, type, p, n);
     else if (type == STOP) { app::stopProgram(); ack(ch, type); }  // a stop is always honoured
     else nak(ch, type, E_NOT_AUTHORIZED);
     return;
   }
-  if (g_onCommand) g_onCommand(type);  // lets the glue switch the robot to Blocks mode
+  if (g_onCommand && type != CLOSE) g_onCommand(type);  // lets the glue switch the robot to Blocks mode
   handle(ctx, type, p, n);
 }
 
@@ -386,7 +394,10 @@ static void periodicFor(Channel& ch) {
 }
 
 // ------------------------------------------------------------------ public API
-void begin(void (*onCommand)(uint8_t type)) { g_onCommand = onCommand; }
+void begin(void (*onCommand)(uint8_t type), void (*onClose)()) {
+  g_onCommand = onCommand;
+  g_onClose = onClose;
+}
 
 // Answers a scoped request once the child's store has finished.
 static void servicePending() {
