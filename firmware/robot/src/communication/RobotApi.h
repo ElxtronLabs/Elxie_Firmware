@@ -50,6 +50,8 @@ public:
     void drive(uint16_t sessionId, uint16_t seq, int16_t x, int16_t y) override;
     void stop() override;
     product::Err honk(uint16_t durationMs) override;
+    product::Err setMissionRule(uint8_t action) override;
+    bool missionRules() override { return true; }
     product::Err setLedColor(uint8_t r, uint8_t g, uint8_t b) override;
     product::SensorSample sensors() override;
     product::Companion companion() override;

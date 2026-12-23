@@ -8,6 +8,7 @@
 
 #include "blocks_config.h"
 #include "card_coding.h"
+#include "bat_ears.h"
 #include "card_magic.h"
 #include "sensor_hub.h"
 #include "protocol.h"
@@ -343,6 +344,13 @@ void tick(uint32_t dtMs) {
   // ---- Card Magic (Adventure 2 missions: src/blocks/card_magic) likewise
   if (cardmagic::active()) {
     cardmagic::tick(dtMs);
+    g_prevTouch = s.touch[0];
+    g_ignorePress = true;
+    return;
+  }
+  // ---- Bat Ears (Adventure 3 missions: src/blocks/bat_ears) likewise
+  if (batears::active()) {
+    batears::tick(dtMs);
     g_prevTouch = s.touch[0];
     g_ignorePress = true;
     return;

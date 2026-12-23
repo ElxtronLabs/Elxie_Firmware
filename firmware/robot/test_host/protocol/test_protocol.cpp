@@ -74,7 +74,9 @@ struct FakeApi : Api
     Err startErr = Err::OK, stopErr = Err::OK, acquireErr = Err::OK, honkErr = Err::OK, ledErr = Err::OK;
     uint16_t session = 17;
     SensorSample sample;
-    int starts = 0, stopFreeRides = 0, acquires = 0, releases = 0, drives = 0, stops = 0, honks = 0, leds = 0;
+    int starts = 0, stopFreeRides = 0, acquires = 0, releases = 0, drives = 0, stops = 0, honks = 0, leds = 0, rules = 0;
+    Err ruleErr = Err::OK;
+    uint8_t lastRule = 0;
     uint16_t lastSession = 0, lastSeq = 0, lastDur = 0;
     int16_t lastX = 0, lastY = 0;
     uint8_t lastR = 0, lastG = 0, lastB = 0;
@@ -102,6 +104,9 @@ struct FakeApi : Api
     void stop() override { stops++; }
     Err honk(uint16_t d) override { honks++; lastDur = d; return honkErr; }
     Err setLedColor(uint8_t r, uint8_t g, uint8_t b) override { leds++; lastR = r; lastG = g; lastB = b; return ledErr; }
+    Err setMissionRule(uint8_t action) override { rules++; lastRule = action; return ruleErr; }
+    bool rulesOn = false;
+    bool missionRules() override { return rulesOn; }
     SensorSample sensors() override { return sample; }
     Companion comp;
     Companion companion() override { return comp; }
@@ -836,6 +841,31 @@ static void feedback_commands()
     CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
 }
 
+static void mission_rule_command()
+{
+    Rig t;
+    JsonDocument r = t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"stop"})", "r1"));
+    CHECK(r["ok"] == true && t.api.lastRule == 1);
+    r = t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"spin"})", "r2"));
+    CHECK(r["ok"] == true && t.api.lastRule == 4);
+    r = t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"dance"})", "r3"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.rules == 2);
+    r = t.send(cmd("mission.setRule", R"({"if":"lineSeen","then":"beep"})", "r4"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.rules == 2);
+    r = t.send(cmd("mission.setRule", R"({"then":"beep"})", "r5"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.rules == 2);
+    // the capability is advertised only by a robot that plays Adventure 3
+    Rig h(false);
+    h.api.rulesOn = true;
+    r = h.send(R"({"v":1,"type":"cmd","id":"h","name":"device.hello","data":{"client":{"name":"t","version":"1"},"protocol":{"major":1,"minor":0}}})");
+    bool cap = false;
+    for (JsonVariant c : r["data"]["capabilities"].as<JsonArray>()) cap |= !strcmp(c | "", "mission.rule");
+    CHECK(cap && r["data"]["capabilities"].size() == 7);
+    t.api.ruleErr = Err::INVALID_STATE; // no rule mission open on the robot
+    r = t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"face"})", "r6"));
+    CHECK(!strcmp(err(r), "INVALID_STATE") && t.api.lastRule == 3);
+}
+
 static void telemetry_status_always_sensors_only_for_the_owner()
 {
     Rig t;
@@ -1045,7 +1075,7 @@ static void fixtures(const std::string &dir)
             Rig t;
             t.p.onFrame(frameText(it).c_str(), t.now);
             const FakeApi &a = t.api;
-            const bool touched = a.starts || a.stopFreeRides || a.acquires || a.releases || a.drives || a.stops || a.honks || a.leds;
+            const bool touched = a.starts || a.stopFreeRides || a.acquires || a.releases || a.drives || a.stops || a.honks || a.leds || a.rules;
             bool badReply = false;
             for (const std::string &f : t.rec.control)
             {
@@ -1077,7 +1107,7 @@ int main(int argc, char **argv)
     vital_empty_and_unchanged_sync(); vital_incomplete_reconnect_and_later_sync();
     vital_explicit_status_is_atomic_and_capability_scoped(); vital_status_fields_and_freshness();
     free_ride_entry_and_exit(); acquire_drive_release(); invalid_drive_frames_never_reach_the_robot();
-    feedback_commands(); telemetry_status_always_sensors_only_for_the_owner();
+    feedback_commands(); mission_rule_command(); telemetry_status_always_sensors_only_for_the_owner();
     subscribe_when_app_already_owns_and_unsubscribe(); seq_wraps_and_nothing_streams_without_hello();
     events_only_after_hello_and_in_contract_shape(); disconnect_forgets_handshake_and_subscriptions();
     unknown_and_malformed_frames(); fixtures(dir);
@@ -1093,6 +1123,7 @@ int main(int argc, char **argv)
         t.send(cmd("control.acquire", "{}", "a1"));
         t.send(cmd("feedback.honk", R"({"durationMs":300})", "k1"));
         t.send(cmd("feedback.setLedColor", R"({"r":1,"g":2,"b":3})", "l1"));
+        t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"beep"})", "m1"));
         t.event([&] { t.p.notifyOwnerChanged(Owner::APP, OwnerReason::ACQUIRED, 17); });
         t.tick(0); t.tick(300); t.tick(1000);
         t.api.sample = SensorSample{};

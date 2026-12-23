@@ -123,6 +123,16 @@
 #define GRID_TIMEOUT_MS    6000    // one step never takes longer
 #define GRID_TRIM_MAX_MM   60      // gridtrim limit, either way
 #define GRID_TURN_DEG      90.0f   // gridturn: quarter turn (gyro)
+
+// ------------------------------------------------------------ Adventure 3 (Bat Ears, src/blocks/bat_ears)
+// ELXIE drives by itself here. "Seen" / "gone" distances are the mission engine's
+// (games/missions/adventure3/Adventure3Config.h: 20 cm / 30 cm). Starting values, not robot-tested.
+#define BAT_ROLL_PCT       18      // % slow roll (3.1, 3.3, 3.4) and the Freeze! shuffle (3.2)
+#define BAT_SAFETY_CM      8       // always stop this close, whatever the rule says
+#define BAT_ROLL_MAX_MS    8000    // rolled this long without seeing anything: stop and wait
+#define BAT_RESUME_MS      600     // after the thing has gone, wait this long before rolling on
+#define BAT_SHUFFLE_MS     1200    // Freeze!: each forward / back leg of the green light
+#define BAT_ASK_MS         8000    // "a different thing?": no pat in this time = no
 // Speed calibration run: from the START pad below square 14, up the column. The bottom border
 // is run-up only (the motors are still speeding up); then 3 timed lines (14/10, 10/6, 6/2:
 // 2 gaps of GRID_PITCH_MM). Ends centred on square 2.

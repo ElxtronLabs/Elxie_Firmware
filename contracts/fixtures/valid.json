@@ -1035,5 +1035,43 @@
         "remoteBatteryAgeMs": null
       }
     }
+  },
+  {
+    "note": "mission.setRule (Adventure 3: IF something in front THEN beep)",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "r1",
+      "name": "mission.setRule",
+      "data": {
+        "if": "objectInFront",
+        "then": "beep"
+      }
+    }
+  },
+  {
+    "note": "mission.setRule accepted",
+    "to": "mission.setRule",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "r1",
+      "ok": true,
+      "data": {}
+    }
+  },
+  {
+    "note": "mission.setRule with no rule mission open on the robot",
+    "to": "mission.setRule",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "r2",
+      "ok": false,
+      "error": {
+        "code": "INVALID_STATE",
+        "retryable": true
+      }
+    }
   }
 ]

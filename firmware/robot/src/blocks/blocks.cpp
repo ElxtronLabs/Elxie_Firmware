@@ -13,6 +13,7 @@
 #include "ble_transport.h"
 #include "blocks_config.h"
 #include "card_coding.h"
+#include "bat_ears.h"
 #include "card_magic.h"
 #include "card_reader.h"
 #include "face.h"
@@ -68,6 +69,7 @@ static void leave() {
   g_local = false;
   cardcode::end();
   cardmagic::end();
+  batears::end();
   g_tiltStep = TILT_OFF;
   g_live = false;
   app::stopProgram();  // also stops motion, sound and light effects
@@ -108,6 +110,10 @@ static void onCard(int8_t ev) {
   }
   if (cardmagic::active()) {
     cardmagic::onCard(ev);
+    return;
+  }
+  if (batears::active()) {
+    batears::onCard(ev);
     return;
   }
   // Cards only do something inside Card Coding and Card Magic (opened from the robot's menu).
@@ -269,10 +275,19 @@ void openCardMagic(uint8_t missionId) {
   remote.update();  // fresh buttons: the menu's select press must not also run a program
   cardmagic::start(missionId);
 }
+void openBatEars(uint8_t missionId) {
+  if (EspNowManager::getInstance().isPairing()) return;
+  enter();
+  g_local = true;
+  remote.update();  // fresh buttons: the menu's select press must not also send a rule
+  batears::start(missionId);
+}
+bool setSenseRule(uint8_t action) { return g_active && batears::active() && batears::appRule(action); }
 void setMissionPorts(mission::ProfilePort* profile, mission::ProgressPort* progress) {
   cardmagic::begin(profile, progress);
+  batears::begin(profile, progress);
 }
-bool missionSavePending() { return cardmagic::savePending(); }
+bool missionSavePending() { return cardmagic::savePending() || batears::savePending(); }
 void openCardCoding() {
   if (EspNowManager::getInstance().isPairing()) return;
   enter();
@@ -294,6 +309,7 @@ void pollCards() {
 void loop() {
   vmlink::poll();  // may call enter()
   cardmagic::service();  // a Card Magic result left while saving still gets saved
+  batears::service();    // likewise for Adventure 3
   if (!g_active) {
     app::pollProfilePrograms(false);
     return;
@@ -326,14 +342,14 @@ void loop() {
 
   // Remote B in "My Programs": back to the games, also with the app connected (if the app's
   // Blocks page sends again, Blocks mode simply starts again).
-  if (cardcode::takeLeave() || cardmagic::takeLeave() || (app::takeLeaveRequest() && !app::running())) {
+  if (cardcode::takeLeave() || cardmagic::takeLeave() || batears::takeLeave() || (app::takeLeaveRequest() && !app::running())) {
     leave();
     return;
   }
 
   // Nothing running and no app: give the robot back to the games, after 3 s, or after
   // LAUNCHER_TIMEOUT_MS without input when "My Programs" was opened on the robot.
-  const bool busy = app::running() || cardcode::active() || cardmagic::active() || app::magCalibrating() || sensors.calibrating() || g_tiltStep != TILT_OFF || g_live || gridcmd::busy();
+  const bool busy = app::running() || cardcode::active() || cardmagic::active() || batears::active() || app::magCalibrating() || sensors.calibrating() || g_tiltStep != TILT_OFF || g_live || gridcmd::busy();
   // Opened from the robot's menu: the app being connected does not keep it open.
   if ((vmlink::bleConnected() && !g_local) || busy) {
     g_idleSince = 0;

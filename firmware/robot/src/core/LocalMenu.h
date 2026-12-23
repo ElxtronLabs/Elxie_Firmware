@@ -10,7 +10,7 @@ class RobotController; // Forward declaration
 enum class MenuScreen : uint8_t
 {
     MAIN_MENU = 0,
-    ADVENTURE_SELECT, // Games: Adventure 1 / Adventure 2
+    ADVENTURE_SELECT, // Games: Adventure 1 / 2 / 3
     GAME_SELECT,      // the missions of one adventure
     FREE_RIDE_ACTIVE,
     GAME_ACTIVE
