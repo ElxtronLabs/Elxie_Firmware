@@ -7,6 +7,11 @@
 // mission of an adventure therefore requires the preceding adventure to be complete.
 // Replays keep the best score per mission, 0..3.
 
+// Test builds only (env esp32s3_sim_unlocked): every mission is open, for the simulated child.
+#if defined(ELXIE_SIM_UNLOCK_ALL) && !defined(ELXIE_SIM_PROFILES)
+#error "ELXIE_SIM_UNLOCK_ALL needs ELXIE_SIM_PROFILES: never unlock missions for real profiles"
+#endif
+
 namespace mission
 {
 namespace progression
@@ -39,8 +44,12 @@ inline bool unlocked(MissionId m, const uint8_t (&best)[MISSION_COUNT])
 {
     const uint8_t mission = static_cast<uint8_t>(m);
     if (!mission || mission > MISSION_COUNT) return false;
+#ifdef ELXIE_SIM_UNLOCK_ALL
+    (void)best;
+#else
     for (uint8_t i = 0; i < mission - 1; ++i)
         if (!best[i]) return false;
+#endif
     return true;
 }
 
