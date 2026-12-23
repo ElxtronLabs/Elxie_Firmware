@@ -38,9 +38,14 @@ void openPrograms();   // "Block Coding" in the robot's menu: the saved programs
 void openCardCoding(); // "Card Coding" in the robot's menu
 // Adventure 2 (Card Magic): from the Games menu. missionId = mission::MissionId (5..10 = 2.1..2.6).
 void openCardMagic(uint8_t missionId);
-// The mission engine's ports for Card Magic (same as the MissionHost's; null = unavailable).
+// The mission engine's ports for Card Magic and Bat Ears (same as the MissionHost's; null = unavailable).
 void setMissionPorts(mission::ProfilePort* profile, mission::ProgressPort* progress);
-bool missionSavePending();  // a Card Magic result is still being saved (profile switches wait)
+bool missionSavePending();  // a Card Magic / Bat Ears result is still being saved (profile switches wait)
+// Adventure 3 (Bat Ears): from the Games menu. missionId = mission::MissionId (11..15 = 3.1..3.5).
+void openBatEars(uint8_t missionId);
+// A rule from the app (mission.setRule), action = mission::RuleAction 1..4. False when no rule
+// mission (3.3-3.5) is open on the robot, or it did not take the rule.
+bool setSenseRule(uint8_t action);
 // USB serial factory commands (calmag, compass?, tilttest, tilt). Returns false if the
 // line is not one of them. See docs/BLOCKS_README.md.
 bool serialCommand(const char* line);

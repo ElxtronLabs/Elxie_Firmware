@@ -1,6 +1,7 @@
 #include "RobotApi.h"
 
 #include "EspNowManager.h"
+#include "../blocks/blocks.h"
 #include "../config/BoardConfig.h"
 #include "../hardware/BatteryLevel.h"
 
@@ -211,6 +212,12 @@ Err RobotApi::setLedColor(uint8_t r, uint8_t g, uint8_t b)
     if (e == Err::OK)
         leds_->setStripColor(r, g, b);
     return e;
+}
+
+// Adventure 3 runs in Blocks mode (Bat Ears): the rule goes there, if a rule mission is open.
+Err RobotApi::setMissionRule(uint8_t action)
+{
+    return blocks::setSenseRule(action) ? Err::OK : Err::INVALID_STATE;
 }
 
 SensorSample RobotApi::sensors()

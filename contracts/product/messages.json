@@ -1,7 +1,7 @@
 {
   "contract": "elxie-product",
-  "version": "0.3.0",
-  "scope": "Companion product BLE: device state, card linking, progress sync, Free Ride and telemetry",
+  "version": "0.4.0",
+  "scope": "Companion product BLE: device state, card linking, progress sync, Free Ride and telemetry, Adventure 3 rules",
   "limits": {
     "maxAppToRobotFrameBytes": 512
   },
@@ -27,7 +27,8 @@
       "feedback.led",
       "profile.active",
       "profile.link",
-      "sync.progress"
+      "sync.progress",
+      "mission.rule"
     ],
     "telemetryGroup": [
       "status",
@@ -70,6 +71,15 @@
     "syncMode": [
       "delta",
       "snapshot"
+    ],
+    "ruleCondition": [
+      "objectInFront"
+    ],
+    "ruleAction": [
+      "stop",
+      "beep",
+      "face",
+      "spin"
     ]
   },
   "messages": [
@@ -377,6 +387,25 @@
       "res": {},
       "errors": [
         "CONTROL_DENIED",
+        "INVALID_STATE"
+      ]
+    },
+    {
+      "name": "mission.setRule",
+      "type": "cmd",
+      "from": "app",
+      "data": {
+        "if": {
+          "type": "enum",
+          "enum": "ruleCondition"
+        },
+        "then": {
+          "type": "enum",
+          "enum": "ruleAction"
+        }
+      },
+      "res": {},
+      "errors": [
         "INVALID_STATE"
       ]
     },

@@ -549,5 +549,30 @@
         }
       }
     }
+  },
+  {
+    "note": "mission.setRule with an unknown action",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "ir1",
+      "name": "mission.setRule",
+      "data": {
+        "if": "objectInFront",
+        "then": "dance"
+      }
+    }
+  },
+  {
+    "note": "mission.setRule without a condition",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "ir2",
+      "name": "mission.setRule",
+      "data": {
+        "then": "stop"
+      }
+    }
   }
 ]

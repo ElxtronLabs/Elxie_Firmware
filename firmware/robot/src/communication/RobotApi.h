@@ -50,6 +50,11 @@ public:
     void drive(uint16_t sessionId, uint16_t seq, int16_t x, int16_t y) override;
     void stop() override;
     product::Err honk(uint16_t durationMs) override;
+    product::Err setMissionRule(uint8_t action) override;
+    // mission.setRule works, but mission.rule is not advertised yet: the app's contract 0.3.0 refuses a
+    // hello with a capability it does not know, so it could not connect at all. Return true once the
+    // app has contract 0.4.0.
+    bool missionRules() override { return false; }
     product::Err setLedColor(uint8_t r, uint8_t g, uint8_t b) override;
     product::SensorSample sensors() override;
     product::Companion companion() override;

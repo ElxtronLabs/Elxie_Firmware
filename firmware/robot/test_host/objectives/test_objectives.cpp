@@ -1,5 +1,5 @@
-// Every mission of Adventures 1 and 2 played through MissionRunner::startAttempt (the entry point of the
-// Games menu and of Card Magic) into the durable store, then read back through the companion sync.
+// Every mission of Adventures 1 to 3 played through MissionRunner::startAttempt (the entry point of the
+// Games menu, Card Magic and Bat Ears) into the durable store, then read back through the companion sync.
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -9,6 +9,7 @@
 #include "games/missions/MissionRunner.h"
 #include "games/missions/Progression.h"
 #include "games/missions/adventure1/Adventure1Config.h"
+#include "games/missions/adventure3/Adventure3Config.h"
 #include "profiles/CompanionSync.h"
 #include "profiles/MissionStore.h"
 #include "storage/ProfileBanks.h"
@@ -208,6 +209,45 @@ struct Robot {
     }
     void leave() { CHECK(run.phase() == Phase::RUNNING); send(CardEvent::Kind::LEAVE); saved(); }
 
+    // ---- Adventure 3: ELXIE's own wheels, the front sensor and the rule events as Bat Ears reports them
+    void sense(SenseEvent::Kind k, RuleAction a = RuleAction::NONE, bool yes = false) {
+        Observation o;
+        o.selfDriving = true;
+        o.sense.kind = k; o.sense.action = a; o.sense.yes = yes;
+        observe(o);
+    }
+    void roll(unsigned ms, int wheels, int cm = -1) {
+        for (unsigned t = 0; t < ms; t += 20) {
+            Observation o;
+            o.selfDriving = true;
+            o.leftOut = o.rightOut = (int16_t)wheels; o.distanceCm = (int16_t)cm;
+            observe(o);
+        }
+    }
+    void hand() { roll(400, 46); roll(800, 0, 15); roll(400, 0); }  // rolls, stops for a hand, hand goes
+    void rule(RuleAction a) { sense(SenseEvent::Kind::RULE_SET, a); }
+    void fire(RuleAction a) { roll(500, 0); sense(SenseEvent::Kind::RULE_FIRED, a); }
+    // Plays 3.x up to the win and leaves, or on to the bonus, which ends the attempt.
+    void seeing(MissionId m, bool bonus) {
+        start(m);
+        switch (m) {
+            case MissionId::M3_1: for (int i = 0; i < cfg::PEEKABOO_WIN; ++i) hand(); break;
+            case MissionId::M3_2: for (int i = 0; i < cfg::FREEZE_ROUNDS * (bonus ? 2 : 1); ++i) hand(); break;
+            case MissionId::M3_3: rule(RuleAction::STOP); fire(RuleAction::STOP); if (bonus) fire(RuleAction::STOP); break;
+            case MissionId::M3_4:
+                rule(RuleAction::BEEP); fire(RuleAction::BEEP);
+                if (bonus) { rule(RuleAction::FACE); fire(RuleAction::FACE); rule(RuleAction::SPIN); fire(RuleAction::SPIN); }
+                break;
+            default:
+                rule(RuleAction::BEEP);
+                for (int i = 0; i < cfg::GUARD_WIN; ++i) fire(RuleAction::BEEP);
+                if (bonus) roll(cfg::GUARD_BONUS_MS, 0);
+        }
+        if (bonus && (m == MissionId::M3_1 || m == MissionId::M3_3)) sense(SenseEvent::Kind::ANSWER, RuleAction::NONE, true);
+        if (!bonus) { CHECK(run.phase() == Phase::RUNNING); sense(SenseEvent::Kind::LEAVE); }
+        saved();
+    }
+
     // ---- what is stored and what the app receives
     uint8_t marks(uint32_t child, MissionId m) {
         const auto* s = store.stateView();
@@ -219,7 +259,8 @@ struct Robot {
         return 0xff;
     }
     Synced pull(uint32_t child, MissionId m, uint64_t since = 0) {
-        static const char* const names[] = {"1.1", "1.2", "1.3", "1.4", "2.1", "2.2", "2.3", "2.4", "2.5", "2.6"};
+        static const char* const names[] = {"1.1", "1.2", "1.3", "1.4", "2.1", "2.2", "2.3", "2.4", "2.5", "2.6",
+                                            "3.1", "3.2", "3.3", "3.4", "3.5"};
         product::SyncManifest manifest;
         const product::SyncCursorIn cursor{child, since};
         CHECK(sync.begin(since != 0, since ? 1 : 0, &cursor, since ? 1 : 0, manifest) == product::SyncStatus::OK);
@@ -323,6 +364,57 @@ static void all_missions() {
     robot->zoom(false, false);
     CHECK(robot->marks(B, MissionId::M1_1) == (DONE | OTHER) && robot->pull(B, MissionId::M1_1).stars == 2);
     CHECK(robot->pull(A, MissionId::M1_1).stars == 3);
+}
+
+// 3.1-3.5: the win and the bonus are saved, survive a power cycle, reach the app and stay with the child
+// who earned them. The second star has no rule yet, so two stars are the most a child can have.
+static void seeing_missions() {
+    Banks files;
+    auto state = twoChildren();
+    for (auto& child : state.children)
+        for (unsigned i = 0; i < 10; ++i) {
+            if (child.id == B && i == 9) break;  // B still has to win 2.6
+            child.progress.bestStars[i] = 1;
+            child.evidence[i] = DONE;
+        }
+    { ProfileBanks banks(files); CHECK(banks.initialize(state)); }
+    auto robot = std::make_unique<Robot>(files);
+    for (uint8_t id = 11; id <= 15; ++id) {
+        const auto m = static_cast<MissionId>(id);
+        if (id < 15) CHECK(robot->run.startAttempt(static_cast<MissionId>(id + 1), robot->now) == MissionRunner::BeginResult::LOCKED);
+        robot->seeing(m, false);
+        CHECK(robot->last.stars == 1 && robot->marks(A, m) == DONE);
+        const Synced one = robot->pull(A, m);
+        CHECK(one.found && one.marks == DONE && one.stars == 1);
+
+        robot = std::make_unique<Robot>(files);  // power off and on
+        CHECK(robot->marks(A, m) == DONE);
+        const uint64_t before = robot->revision();
+        robot->seeing(m, true);
+        CHECK(robot->marks(A, m) == (DONE | BONUS));
+        CHECK(robot->log.back().kind == FeedbackKind::CELEBRATE && robot->log.back().arg == 2);
+        const Synced two = robot->pull(A, m, before);
+        CHECK(two.found && !two.snapshot && two.revision > before && two.marks == (DONE | BONUS) && two.stars == 2);
+
+        robot->seeing(m, false);  // a plainer replay takes nothing away
+        CHECK(robot->marks(A, m) == (DONE | BONUS) && robot->marks(B, m) == 0 && !robot->pull(B, m).found);
+        if (failures) { printf("  in mission %u\n", id); return; }
+    }
+    robot->select(B);  // the other child: own locks, own stars
+    CHECK(robot->run.startAttempt(MissionId::M3_1, robot->now) == MissionRunner::BeginResult::LOCKED);
+    using namespace adv2;
+    robot->start(MissionId::M2_6); robot->go({RIGHT, FORWARD, LEFT, FORWARD}); robot->leave();
+    robot->seeing(MissionId::M3_1, false);
+    CHECK(robot->marks(B, MissionId::M3_1) == DONE && robot->marks(A, MissionId::M3_1) == (DONE | BONUS));
+    // Changing the child during play saves nothing for either of them.
+    robot->start(MissionId::M3_1);
+    robot->hand();
+    robot->select(A);
+    robot->roll(40, 0);
+    CHECK(robot->run.phase() == Phase::CANCELLED);
+    CHECK(robot->marks(B, MissionId::M3_1) == DONE && robot->marks(A, MissionId::M3_1) == (DONE | BONUS));
+    Robot again(files);
+    CHECK(again.marks(A, MissionId::M3_5) == (DONE | BONUS) && again.marks(B, MissionId::M3_1) == DONE);
 }
 
 // ---- saves of the earlier firmware
@@ -429,6 +521,7 @@ static void legacy_saves() {
 
 int main() {
     all_missions();
+    seeing_missions();
     legacy_saves();
     if (failures) { printf("%d check(s) failed\n", failures); return 1; }
     printf("Star objective tests passed\n");

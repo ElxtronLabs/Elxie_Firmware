@@ -325,7 +325,7 @@ void Protocol::onFrame(const char *text, uint32_t now)
     }
 
     // name -> expected type
-    enum { HELLO, GET_STATE, START_FR, STOP_FR, ACQUIRE, DRIVE, STOP, RELEASE, HONK, LED, SUB, UNSUB, BEGIN_LINK, LINK, SYNC_BEGIN, SYNC_PAGE, SYNC_FINISH, SYNC_ACK, NONE } op = NONE;
+    enum { HELLO, GET_STATE, START_FR, STOP_FR, ACQUIRE, DRIVE, STOP, RELEASE, HONK, LED, SET_RULE, SUB, UNSUB, BEGIN_LINK, LINK, SYNC_BEGIN, SYNC_PAGE, SYNC_FINISH, SYNC_ACK, NONE } op = NONE;
     char expect = 'c'; // c cmd, q query, s stream
     if (!strcmp(name, "device.hello")) op = HELLO;
     else if (!strcmp(name, "device.getState")) { op = GET_STATE; expect = 'q'; }
@@ -337,6 +337,7 @@ void Protocol::onFrame(const char *text, uint32_t now)
     else if (!strcmp(name, "control.release")) op = RELEASE;
     else if (!strcmp(name, "feedback.honk")) op = HONK;
     else if (!strcmp(name, "feedback.setLedColor")) op = LED;
+    else if (!strcmp(name, "mission.setRule")) op = SET_RULE;
     else if (!strcmp(name, "profile.beginLink")) op = BEGIN_LINK;
     else if (!strcmp(name, "profile.link")) op = LINK;
     else if (!strcmp(name, "sync.begin")) { op = SYNC_BEGIN; expect = 'q'; }
@@ -463,6 +464,8 @@ void Protocol::onFrame(const char *text, uint32_t now)
         caps.add("telemetry.sensors");
         caps.add("feedback.honk");
         caps.add("feedback.led");
+        if (api_->missionRules())
+            caps.add("mission.rule");
         if (api_->companion().available)
             caps.add("profile.active");
         if (api_->linkPort() && api_->linkPort()->ready())
@@ -665,6 +668,36 @@ void Protocol::onFrame(const char *text, uint32_t now)
             return;
         }
         const Err e = api_->setLedColor((uint8_t)r, (uint8_t)g, (uint8_t)b);
+        if (e != Err::OK)
+        {
+            failErr(e);
+            return;
+        }
+        JsonDocument out;
+        out["data"].to<JsonObject>();
+        reply(true, out);
+        return;
+    }
+    case SET_RULE:
+    {
+        // Adventure 3: "IF <condition> THEN <action>". One condition so far.
+        static const char *const kActions[] = {"stop", "beep", "face", "spin"}; // RuleAction 1..4
+        const char *cond = nullptr, *then = nullptr;
+        if (!strIn(data["if"], 1, 24, cond) || strcmp(cond, "objectInFront") || !strIn(data["then"], 1, 8, then))
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        uint8_t action = 0;
+        for (uint8_t i = 0; i < 4; i++)
+            if (!strcmp(then, kActions[i]))
+                action = (uint8_t)(i + 1);
+        if (!action)
+        {
+            fail("INVALID_MESSAGE");
+            return;
+        }
+        const Err e = api_->setMissionRule(action);
         if (e != Err::OK)
         {
             failErr(e);

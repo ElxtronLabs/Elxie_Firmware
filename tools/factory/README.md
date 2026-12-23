@@ -7,6 +7,7 @@ One-click tools for building, flashing, pairing, calibrating and testing Elxie r
 | `FACTORY_SETUP.bat` | **Factory station**: one robot + remote set, step by step (remote firmware, robot firmware, pairing, compass), recorded in `logs\factory_record.csv` |
 | `BUILD_HOME_FIRMWARE.bat` | Builds the robot firmware (`firmware/robot`) |
 | `FLASH_HOME_FIRMWARE.bat` | Builds and flashes the robot firmware, shows the boot log |
+| `FLASH_HOME_FIRMWARE_UNLOCKED.bat` | **Development only.** Same, but every mission is open (build `esp32s3_unlocked`, no stars written), to test a later adventure. Flash `FLASH_HOME_FIRMWARE.bat` again for the normal locks |
 | `CHECK_ROBOT.bat` | Reads the robot's flash chip and a 25 s boot log into `logs\` |
 | `CALIBRATE_COMPASS.bat` | Compass calibration, once per robot (it spins for 6 s) |
 | `CALIBRATE_CARDS.bat` | Card slot calibration, once per robot (empty slot, white card, black card), then a card check |

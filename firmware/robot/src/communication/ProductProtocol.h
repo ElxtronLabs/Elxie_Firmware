@@ -159,6 +159,10 @@ public:
     virtual void stop() = 0;
     virtual Err honk(uint16_t durationMs) = 0;
     virtual Err setLedColor(uint8_t r, uint8_t g, uint8_t b) = 0;
+    // Adventure 3 (mission.setRule): action 1 stop, 2 beep, 3 face, 4 spin. INVALID_STATE when no rule
+    // mission is open on the robot.
+    virtual Err setMissionRule(uint8_t action) { (void)action; return Err::INVALID_STATE; }
+    virtual bool missionRules() { return false; } // advertise mission.rule (the robot plays Adventure 3)
     virtual SensorSample sensors() = 0;
     virtual Companion companion() { return {}; }
     virtual const char *deviceName() { return "ELXIE"; }

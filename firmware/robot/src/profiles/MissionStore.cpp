@@ -15,10 +15,10 @@ constexpr uint32_t kReservationSize = 100;
 // Provisional persistence interval, separate from pet reaction and decay rules.
 constexpr uint32_t kPetCheckpointMs = 60000;
 
-// The missions the robot can score (Adventures 1 and 2). Stars always follow from the objectives.
+// The missions the robot can score (Adventures 1 to 3). Stars always follow from the objectives.
 bool validOutcome(const mission::Candidate& candidate) {
     const auto adventure = mission::progression::adventureOf(candidate.key.missionId);
-    return (adventure == 1 || adventure == 2) && mission::validObjectives(candidate.evidence) &&
+    return adventure >= 1 && adventure <= 3 && mission::validObjectives(candidate.evidence) &&
            candidate.stars == mission::objectiveStars(candidate.evidence);
 }
 

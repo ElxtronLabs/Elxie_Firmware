@@ -9,7 +9,7 @@
 
 // Test builds only (env esp32s3_sim_unlocked): every mission is open, for the simulated child.
 #if defined(ELXIE_SIM_UNLOCK_ALL) && !defined(ELXIE_SIM_PROFILES)
-#error "ELXIE_SIM_UNLOCK_ALL needs ELXIE_SIM_PROFILES: never unlock missions for real profiles"
+#error "ELXIE_SIM_UNLOCK_ALL needs ELXIE_SIM_PROFILES: for real profiles use a development build with ELXIE_DEV_UNLOCK_ALL"
 #endif
 
 namespace mission
@@ -40,11 +40,17 @@ inline MissionId checkrideOf(uint8_t adventure)
 
 inline bool isCheckride(MissionId m) { return m != MissionId::NONE && checkrideOf(adventureOf(m)) == m; }
 
+// ELXIE_DEV_UNLOCK_ALL (development build esp32s3_unlocked only): every mission is open, so a later
+// adventure can be tried without first winning the earlier ones. No stars are written.
+#if defined(ELXIE_DEV_UNLOCK_ALL) && !defined(ELXIE_DEV_BUILD)
+#error "ELXIE_DEV_UNLOCK_ALL is for development builds only"
+#endif
+
 inline bool unlocked(MissionId m, const uint8_t (&best)[MISSION_COUNT])
 {
     const uint8_t mission = static_cast<uint8_t>(m);
     if (!mission || mission > MISSION_COUNT) return false;
-#ifdef ELXIE_SIM_UNLOCK_ALL
+#if defined(ELXIE_SIM_UNLOCK_ALL) || defined(ELXIE_DEV_UNLOCK_ALL)
     (void)best;
 #else
     for (uint8_t i = 0; i < mission - 1; ++i)

@@ -67,7 +67,7 @@ Names are provisional. Each operation requires explicit payload schema, permissi
 | control | acquire, drive, stop, release | Eligible authorized owner; stop may be requested by authorized non-owner |
 | activity | startFreeRide | Explicit mode selection. Grants no motion lease |
 | profile | list, link, unlink, getActive | Parent-authorized association; physical card selects active child |
-| mission | start, cancel, getState | Activity and unlock restrictions, fixed attempt profile |
+| mission | start, cancel, getState; **setRule (implemented, contract 0.4.0)** | Activity and unlock restrictions, fixed attempt profile. `setRule` gives an open Adventure 3 rule mission (3.3-3.5) its IF/THEN rule; see `contracts/product/MISSION_RULES.md` |
 | progress | getSummary, getDetails | Robot read-only authority; no award command |
 | pet | getState | Robot-owned; no app score setter |
 | program | list, save, run, stop, delete | Profile, curriculum, validation and explicit execution |
