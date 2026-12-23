@@ -56,7 +56,7 @@ static void testMissionStore(const profiles::ProfileState& initial) {
     const auto id = store.allocateAttemptId();
     assert(child.valid && id == 1);
     mission::Candidate result{{child.robotId, child.generation, child.profileId, id,
-                               mission::MissionId::M1_1}, 3, 5, 1};
+                               mission::MissionId::M1_1}, 2, 5, 1};
     assert(store.commit(result).status == CommitStatus::CONFLICT);
     result.expectedRevision = 0;
     const auto before = files.writes;
@@ -72,13 +72,13 @@ static void testMissionStore(const profiles::ProfileState& initial) {
     files.writeBeforeFailure = true;
     store.service();
     const auto saved = store.commit(result);
-    assert(saved.status == CommitStatus::COMMITTED && saved.bestStars == 3 && saved.revision == 1);
+    assert(saved.status == CommitStatus::COMMITTED && saved.bestStars == 2 && saved.revision == 1);
     assert(store.commit(result).status == CommitStatus::ALREADY_APPLIED);
 
     ProfileBanks reopened(files);
     profiles::ProfileState recovered;
     assert(reopened.load(recovered) == LoadResult::Ready && recovered.missionJournalSize == 1);
-    assert(recovered.children[0].progress.bestStars[0] == 3);
+    assert(recovered.children[0].progress.bestStars[0] == 2);
     assert(recovered.children[1].progress.bestStars[0] == 0);
     assert(recovered.children[0].evidence[0] == 5 && recovered.syncRevision == 1);
 
@@ -103,7 +103,7 @@ static void testMissionStore(const profiles::ProfileState& initial) {
         assert(afterRestart.commit(replay).status == CommitStatus::PENDING);
         afterRestart.service();
         const auto reply = afterRestart.commit(replay);
-        assert(reply.status == CommitStatus::COMMITTED && reply.bestStars == 3);
+        assert(reply.status == CommitStatus::COMMITTED && reply.bestStars == 2);
     }
     assert(afterRestart.commit(result).status == CommitStatus::FAILED); // Expired receipt.
     assert(reopened.load(recovered) == LoadResult::Ready);
@@ -169,7 +169,7 @@ static void testPetCheckpoint(const profiles::ProfileState& initial) {
     assert(saved.missionJournalSize == 1 && saved.missionJournal[0].syncRevision == 2);
 }
 
-// Card Magic (2.1-2.6) results go through the same store as Adventure 1: win = 1 star, win + bonus = 3.
+// Card Magic (2.1-2.6) results go through the same store as Adventure 1: one star per objective.
 // Regression: validOutcome() once refused every 2.x result, so the robot said "Can't save".
 static void testAdventure2Persistence(const profiles::ProfileState& initial) {
     using mission::CommitStatus;
@@ -214,19 +214,21 @@ static void testAdventure2Persistence(const profiles::ProfileState& initial) {
         assert(best(id) == 1);
     }
 
-    // The bonus (3 stars) raises the best and records completion + bonus.
-    const auto bonus = submit(MissionId::M2_3, 3, mission::Mission2xCardMagic::EVIDENCE_BASE |
+    // The bonus adds its own star to completion.
+    const auto bonus = submit(MissionId::M2_3, 2, mission::Mission2xCardMagic::EVIDENCE_BASE |
                                                   mission::Mission2xCardMagic::EVIDENCE_BONUS);
-    assert(bonus.status == CommitStatus::COMMITTED && bonus.bestStars == 3 && best(MissionId::M2_3) == 3);
+    assert(bonus.status == CommitStatus::COMMITTED && bonus.bestStars == 2 && best(MissionId::M2_3) == 2);
 
     // A later, lower result never lowers the best.
     const auto lower = submit(MissionId::M2_3, 1, mission::Mission2xCardMagic::EVIDENCE_BASE);
-    assert(lower.status == CommitStatus::COMMITTED && lower.bestStars == 3 && best(MissionId::M2_3) == 3);
+    assert(lower.status == CommitStatus::COMMITTED && lower.bestStars == 2 && best(MissionId::M2_3) == 2);
 
-    // Results the mission can never produce are refused: no 2-star result, no bonus without completion.
+    // Refused: stars that do not match the objectives, and anything without completion.
     assert(submit(MissionId::M2_1, 2, mission::Mission2xCardMagic::EVIDENCE_BASE).status == CommitStatus::FAILED);
     assert(submit(MissionId::M2_1, 3, mission::Mission2xCardMagic::EVIDENCE_BASE).status == CommitStatus::FAILED);
     assert(submit(MissionId::M2_1, 1, 0).status == CommitStatus::FAILED);
+    assert(submit(MissionId::M2_1, 1, mission::Mission2xCardMagic::EVIDENCE_BONUS).status == CommitStatus::FAILED);
+    assert(submit(MissionId::M2_1, 2, 9).status == CommitStatus::FAILED);
 
     // Everything survives a restart, with the evidence marks.
     ProfileBanks reopened(files);
@@ -235,7 +237,7 @@ static void testAdventure2Persistence(const profiles::ProfileState& initial) {
     for (const MissionId id : all) {
         const unsigned index = static_cast<uint8_t>(id) - 1;
         const bool bonused = id == MissionId::M2_3;
-        assert(loaded.children[0].progress.bestStars[index] == (bonused ? 3 : 1));
+        assert(loaded.children[0].progress.bestStars[index] == (bonused ? 2 : 1));
         assert(loaded.children[0].evidence[index] == (bonused ? 5u : 1u));
         assert(loaded.children[1].progress.bestStars[index] == 0);  // the other child is untouched
     }
@@ -325,7 +327,7 @@ static void testAdventure1Persistence(const profiles::ProfileState& initial) {
     ProfileBanks reopened(files);
     profiles::ProfileState saved;
     assert(reopened.load(saved) == LoadResult::Ready);
-    const uint8_t expectedStars[] = {1, 3, 1, 3};
+    const uint8_t expectedStars[] = {1, 2, 1, 2};
     assert(saved.missionJournalSize == 4);
     for (unsigned i = 0; i < 4; ++i) {
         assert(saved.children[0].progress.bestStars[i] == expectedStars[i]);
@@ -779,17 +781,17 @@ static void testOfflineSync(const profiles::ProfileState& initial) {
         assert(store.commit(result).status == mission::CommitStatus::PENDING);
         return result;
     };
-    const auto first = submit(0, 3, 5);
+    const auto first = submit(0, 2, 5);
     assert(store.syncChanges(start, changes) == SyncRead::Ok && !changes.count);
     store.service();
     assert(store.syncChanges(start, changes) == SyncRead::Ok && changes.count == 1);
-    assert(changes.entries[0].attemptId == first.key.attemptId && changes.entries[0].bestStars == 3);
+    assert(changes.entries[0].attemptId == first.key.attemptId && changes.entries[0].bestStars == 2);
     assert(changes.through.revision == 1);
     assert(store.syncChanges(start, changes) == SyncRead::Ok && changes.count == 1);
     assert(changes.entries[0].attemptId == first.key.attemptId); // Lost response can be replayed.
     assert(store.syncSnapshot(owner.robotId, owner.generation, snapshot) == SyncRead::Ok);
     assert(snapshot.cursor.revision == 1 && snapshot.childCount == 2);
-    assert(snapshot.children[0].profileId == 11 && snapshot.children[0].progress.bestStars[0] == 3);
+    assert(snapshot.children[0].profileId == 11 && snapshot.children[0].progress.bestStars[0] == 2);
     assert(snapshot.children[1].profileId == 22 && snapshot.children[1].progress.bestStars[0] == 0);
 
     assert(store.setPetScore(owner, 31));
@@ -808,7 +810,7 @@ static void testOfflineSync(const profiles::ProfileState& initial) {
     }
     assert(store.syncChanges(checkpoint, changes) == SyncRead::Ok);
     assert(changes.count == profiles::kMissionJournalCapacity && changes.entries[0].syncRevision == 3);
-    assert(changes.entries[changes.count - 1].bestStars == 3);
+    assert(changes.entries[changes.count - 1].bestStars == 2);
     const auto caughtUp = changes.through;
     submit(1 + profiles::kMissionJournalCapacity, 1, 1);
     store.service();
@@ -825,7 +827,7 @@ static void testOfflineSync(const profiles::ProfileState& initial) {
     assert(changes.through.revision == latest.revision);
     assert(afterRestart.syncSnapshot(owner.robotId, owner.generation, snapshot) == SyncRead::Ok);
     assert(snapshot.recentMissionCount == profiles::kMissionJournalCapacity);
-    assert(snapshot.children[0].progress.bestStars[0] == 3 && snapshot.children[0].petScore == 31);
+    assert(snapshot.children[0].progress.bestStars[0] == 2 && snapshot.children[0].petScore == 31);
 
     // A separate store represents the authority after a reset, not a reset implementation.
     FaultFiles resetFiles;
@@ -951,6 +953,8 @@ int main(int argc, char** argv) {
     next.children[1].progress.bestStars[1] = 3;
     next.children[1].evidence[1] = 0x12345678;
     next.children[1].petScore = 72;
+    next.children[1].progress.memory[9] = 0xa5c3;
+    next.children[1].reviewMissions = 1u << 21;
     next.children[1].programIds[7] = 42;
     next.syncRevision = 2;
 
@@ -1016,6 +1020,7 @@ int main(int argc, char** argv) {
     assert(out.children[0].progress.bestStars[0] == 2);
     assert(out.children[1].progress.bestStars[1] == 3);
     assert(out.children[1].evidence[1] == 0x12345678);
+    assert(out.children[1].progress.memory[9] == 0xa5c3 && out.children[1].reviewMissions == 1u << 21);
     assert(out.children[1].petScore == 72 && out.children[1].programIds[7] == 42);
     assert(out.syncRevision == 2);
 

@@ -7,15 +7,47 @@ namespace mission
 uint8_t Mission13Park::obstacleStopCm() const { return cfg::PARK_STOP_CM; }
 uint8_t Mission13Park::obstacleClearCm() const { return cfg::PARK_CLEAR_CM; }
 
-void Mission13Park::begin(Ms now, uint32_t)
+void Mission13Park::begin(Ms now, uint32_t, uint16_t)
 {
     stage_ = Stage::FIRST;
     parks_ = 0;
     drove_ = spoiled_ = closeSaid_ = false;
     fwdSince_ = holdSince_ = awaySince_ = closeSince_ = deadline_ = 0;
+    pushing_ = pushNear_ = crept_ = false;
+    pushSince_ = restSince_ = 0;
+    pushes_ = 0;
+    lastCm_ = 0;
     lastValid_ = now;
     lastProgress_ = now;
     hintLevel_ = 0;
+}
+
+void Mission13Park::trackPush(Ms now, bool fwd, bool rest)
+{
+    if (!rest)
+        restSince_ = 0;
+    else if (!restSince_)
+        restSince_ = now;
+    if (rest && since(now, restSince_) >= cfg::PARK_PUSH_RELEASE_MS)
+        pushing_ = false;
+    if (!fwd)
+        return;
+    if (!pushing_)
+    {
+        pushing_ = true;
+        pushSince_ = now;
+        pushNear_ = lastCm_ > cfg::PARK_FAR_CM && lastCm_ <= cfg::PARK_CREEP_NEAR_CM &&
+                    since(now, lastValid_) <= cfg::PARK_DROPOUT_MS;
+    }
+    else if (pushNear_ && since(now, pushSince_) >= cfg::PARK_PUSH_MIN_MS)
+    {
+        pushNear_ = false;
+        if (pushes_ < cfg::PARK_CREEP_PUSHES)
+            pushes_++;
+        if (pushes_ >= cfg::PARK_CREEP_PUSHES)
+            drove_ = true; // short pushes add up to driving in
+        progress(now);
+    }
 }
 
 MissionStep Mission13Park::step(Ms now, const Observation &obs)
@@ -27,7 +59,11 @@ MissionStep Mission13Park::step(Ms now, const Observation &obs)
     const bool valid = obs.distanceCm > 0;
     const int d = obs.distanceCm;
     if (valid)
+    {
         lastValid_ = now;
+        lastCm_ = obs.distanceCm;
+    }
+    trackPush(now, fwd, rest);
 
     if (fwd)
     {
@@ -51,6 +87,8 @@ MissionStep Mission13Park::step(Ms now, const Observation &obs)
         {
             if (drove_ || spoiled_)
                 progress(now);
+            if (spoiled_ || stage_ == Stage::WAIT_LEAVE || d > cfg::PARK_CREEP_NEAR_CM)
+                pushes_ = 0; // a new approach
             drove_ = spoiled_ = false;
             holdSince_ = 0;
             if (stage_ == Stage::WAIT_LEAVE)
@@ -87,14 +125,14 @@ MissionStep Mission13Park::step(Ms now, const Observation &obs)
         if (holdSince_ && valid && since(now, holdSince_) >= cfg::PARK_HOLD_MS) // finished by a fresh reading, never by silence
         {
             parks_++;
+            crept_ = crept_ || pushes_ >= cfg::PARK_CREEP_PUSHES;
             holdSince_ = 0;
             progress(now);
             out.add(FeedbackKind::PARK_OK, parks_);
             if (parks_ >= 2)
             {
                 out.done = true;
-                out.stars = 3;
-                out.evidence = EVIDENCE_BASE | EVIDENCE_TWICE;
+                out.evidence = (uint8_t)(EVIDENCE_BASE | (crept_ ? EVIDENCE_CREEP : 0) | EVIDENCE_TWICE);
                 return out;
             }
             stage_ = Stage::WAIT_LEAVE;
@@ -152,8 +190,7 @@ MissionStep Mission13Park::step(Ms now, const Observation &obs)
     else if ((int32_t)(now - deadline_) >= 0) // the bonus window closed: the first park stands
     {
         out.done = true;
-        out.stars = 1;
-        out.evidence = EVIDENCE_BASE;
+        out.evidence = (uint8_t)(EVIDENCE_BASE | (crept_ ? EVIDENCE_CREEP : 0));
     }
     return out;
 }

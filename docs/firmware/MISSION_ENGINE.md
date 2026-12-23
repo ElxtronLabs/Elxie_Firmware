@@ -59,6 +59,14 @@ Store rules the engine relies on: keep the **best** stars per mission (a lower r
 
 `Progression.h`: adventure 1 is open; adventure N+1 opens when the checkride of adventure N (1.4, 2.6, 3.5) has at least one star in that child's `bestStars`. The engine refuses a locked mission (`LOCKED`) even if the app asks. Totals cap at 3 per mission (30 for the first ten, 66 overall).
 
+## Stars and objectives
+
+Every mission has three objectives worth one star each: completion (evidence bit 1), another approach (2) and bonus (4), the three marks of the sync record. An attempt reports the objectives it met; the store merges them per child and `bestStars` is the number of distinct ones. Objectives can come in any order over any number of attempts, and earning one again adds nothing.
+
+`ProgressView::memory` keeps what later attempts are compared with (1.1 opening action, 2.1 first three-card dance, 2.6 celebration). It is written once per child and mission and stays on the robot.
+
+Profile banks are version 5 since this change. Older banks are corrected when they are read (`profiles::upgradeObjectives`): 3 stars with known completion and bonus evidence become 2 stars, and the sync revision moves on so the app and backend take the corrected record. Records whose meaning is not known keep their stars and are listed in `Child::reviewMissions` (printed at boot). Firmware from before version 5 cannot read a version 5 bank.
+
 ## Mission 1.1 rules (starting values, none validated)
 
 | Item | Rule |
@@ -66,7 +74,7 @@ Store rules the engine relies on: keep the **best** stars per mission (a lower r
 | An action | Accepted wheel output held 300 ms at or above 77 (30 % of 255): forward, backward, left, right |
 | Stop | Wheels at rest (≤ 5) for 300 ms after the child has moved |
 | ★ | All five actions observed |
-| ★★ | Not defined (second-star criteria are an open item); never awarded |
+| ★★ | The first driving action differs from the one that opened the child's first successful run (remembered with that run) |
 | ★★★ | The spin as well: turning on the spot, gyro integral ≥ 330° (a little under a full turn), at any time before the fifth action ends the mission |
 | Help | Waits 20 s without progress, then a nudge toward an action not done yet, then at 40 s an example; never the answer; the ladder restarts with progress |
 
@@ -82,7 +90,7 @@ A round is one GO (green light, "GO!") then one STOP (red light, "STOP!"). All o
 | Clean round, STOP | Wheels at rest (output ≤ 5) within 1.2 s of STOP and still until STOP ends. A slow creep is not stopped |
 | Missed round | Told apart (did not drive on GO / did not stop on STOP), shown kindly, counts for nothing and is played again. No game over |
 | ★ | 5 clean rounds |
-| ★★ | Not defined (open item); never awarded |
+| ★★ | Drove backward for 300 ms on GO in one of the clean rounds |
 | ★★★ | 3 clean rounds in a row, at any point |
 | Help | After every second miss in a row ELXIE nudges about what went wrong ("green means drive" / "red means stop") |
 | Timing | GO lasts 3–5 s, STOP 2.5–4 s, 1.5 s of "get ready" before each round; lengths come from a generator seeded by the attempt, so a test repeats exactly |
@@ -97,9 +105,9 @@ Judged on the front distance sensor ("Bat Ears", `Observation.distanceCm`, ≤ 0
 | Out of the garage | Wall reads ≥ 25 cm for 400 ms. Clears a bump and the "drove in" flag, so the next park needs a new drive in |
 | Bump | IMU sudden motion while driving forward for ≥ 300 ms (start-up jolts ignored) and the wall ≤ 20 cm or no echo. Spoils the current park until the robot backs out; kind message, no game over. Ignored after the first park |
 | ★ | One clean park |
-| ★★ | Not defined (open item); never awarded |
+| ★★ | A clean park reached with 3 separate forward pushes on that approach. A push starts 10–30 cm from the wall, after at least 150 ms at rest, and lasts at least 100 ms (`PARK_CREEP_*`, `PARK_PUSH_*`) |
 | ★★★ | A second clean park after driving out |
-| Commit timing | After the first park the child has 15 s to start driving out, then 45 s to park again; if either runs out the attempt commits ★. Cancelling before then commits nothing |
+| Commit timing | After the first park the child has 15 s to start driving out, then 45 s to park again; if either runs out the attempt commits what the first park earned. Cancelling before then commits nothing |
 | Help | 20 s without progress: nudge to drive in; 40 s: example (never the answer). Stopped nearer than 7 cm for 1.5 s: "back up a little", once per stop |
 | Collision stop | The integrated controller applies the mission's 6 cm stop and 9 cm clear distance while running, without automatic back-off. The stopping margin remains unverified on hardware. |
 
@@ -115,7 +123,7 @@ The Adventure 1 checkride: a light cup on ELXIE's back; drive the set distance a
 | A delivery | One drive from rest to rest (rest confirmed after 300 ms). Under 10 cm = a tap, ignored silently |
 | In the window | 60 cm ± 20 cm: delivered. Shorter / longer: told apart, kindly, counts for nothing, played again. No game over |
 | ★ | A delivery in the window |
-| ★★ | Not defined (open item); never awarded |
+| ★★ | At 20 cm, once per delivery, the Happy lights play. Coming to rest within 2 s is a cue stop: the travel estimate is kept and the star is earned when the child drives on and delivers. A cue stop already in the window and not left for 4 s is judged as the delivery, without this star (`DELIVERY_CUE_*`) |
 | ★★★ | That delivery also ended with a gentle stop |
 | Gentle stop | Cruise = peak output in the last 1 s before rest; time from the last sample at 80 % of cruise to the first sample at rest gives the rate; gentle if it is at most 400 output units/s (150 → 0 takes about 300 ms or more). Judged on accepted output, as neither the gate nor the motor driver ramps. The IMU bump is not used |
 | Help | 20 s without progress: nudge; 40 s: example (never the answer); a drive or a verdict restarts the ladder |
@@ -136,7 +144,7 @@ Not yet: the robot's own mission invitation (Games menu for now), the app-side m
 
 - `games/missions/adventure2/`: `Adventure2Rules` (the six missions' rules), `Mission2xCardMagic` (one `Mission` for 2.1-2.6) and `Adventure2` (factory/storage). Registered in `MissionRunner`; tests in `test_host/missions/test_adventure2.cpp`.
 - A card mission watches cards and runs, not the wheels: `Observation::card` (`CardEvent`: ADD, OOPS, CLEAR, RUN_DONE with a `CardRun`, ANSWER, LEAVE). Other missions always see `NONE`. Replies are `CARD_*` feedback kinds (added / refused / removed / cleared, secret program, result message, ask, stars so far).
-- An attempt ends at the bonus (3 stars), or when the child leaves with a win (LEAVE: the stars earned so far are committed first). Leaving with no win cancels: nothing is stored. Evidence bits: BASE, BONUS. The second star is not defined and never awarded.
+- An attempt ends at the bonus, or when the child leaves with a win (LEAVE: the stars earned so far are committed first). The second star never ends an attempt. Leaving with no win cancels: nothing is stored.
 - Robot side: `blocks/card_magic` (Blocks mode: card reader, grid steps from `feat/grid-step`, gyro turns, lift/tilt and A+B safety stops) runs its own `MissionRunner` with the same ports as `MissionHost` (`blocks::setMissionPorts` in `main.cpp`). A save left pending finishes in `cardmagic::service()`; profile switches wait for it.
 - Games menu: Games -> Adventure 1 / Adventure 2 -> missions, with the active child's stars and locks from `Progression.h` (Adventure 2 opens after all of Adventure 1, then in order).
 - Controls: GO (code 1) runs, Oops (14) removes the last card, Clear (15) removes all, STOP (2) does nothing in missions. Rules, scoring choices and the robot checklist: [ADVENTURE_2.md](ADVENTURE_2.md).
@@ -159,7 +167,7 @@ Movement measurements and the hardware handoff follow the [Card-game calibration
 4. **Deliver 2.1 end to end.** Add adventure2 construction/storage registration and a development menu entry, then score only a successful VM run of at least three accepted action steps; the guide proposes a five-step bonus. START, editing, profile and calibration cards do not count as steps. Test failed/stopped runs, retry, profile changes during execution/save, duplicate completion, reboot and durable storage failure. Celebration follows a durable commit; verify correct-child app sync using the existing Companion path. Validate the actual reader/VM path with printed cards when hardware is available.
 5. **Add 2.2 using the same observations.** Establish a completed baseline dance in this attempt, require an effective Oops edit, and compare a successfully executed reordered sequence with that baseline. Removing from an empty program is not evidence. Define whether a reorder must preserve the same action multiset, what counts as a distinct dance and how another-approach differs from the bonus. Retained drafts do not carry previous-child edit/run evidence.
 6. **Establish route evidence before 2.3/2.5/2.6.** The confirmed mat uses 300 mm tape-centre spacing, 1200 mm grid span, and cell 14 facing 10 as start; one Forward targets a 300 mm axle-midpoint displacement and turns target 90 degrees; current cards instead drive 1 s at 50% output. Inspect actual usable grid/line sensors and hardware before selecting the measurement method. Robot length is approximately one cell: verify body width, axle/sensor offsets and turn sweep; do not assume the body fits inside a cell throughout a turn. Logical cell position and physical obstacle clearance are separate requirements. Measure distance/turn repeatability and define start-pose reset, crossing detection, missed/ambiguous observations, path/target tolerance and blocked-motion outcomes. The six sensors moved into the card slot cannot also be assumed available for navigation. A simulated route or completed VM proves intended commands, not actual target arrival. If actual route evidence is unavailable, mark these missions pending rather than awarding route success.
-7. **Implement the remaining missions in order.** Use the evidence matrix below. 2.4 can be developed independently while physical route measurement is being resolved. Keep all scoring on the robot. Use cake cell 2, star cell 5, rock cell 10 and target cell 7 for the guide's proposed layouts from start 14; validate actual swept-body clearance. Add mission challenge-card routing once patterns are agreed, preserving profile routing precedence and explicit START execution.
+7. **Implement the remaining missions in order.** Use the evidence matrix below. 2.4 can be developed independently while physical route measurement is being resolved. Keep all scoring on the robot. Use cake cell 2, star cell 5, rock cell 10 and target cell 11 for the guide's proposed layouts from start 14; validate actual swept-body clearance. Add mission challenge-card routing once patterns are agreed, preserving profile routing precedence and explicit START execution.
 8. **Hardware and app acceptance.** Resolve first-store provisioning and real profile mask/backend association; calibrate the reader with this stock using the revised single card's white end and black end. The PDF repeats each profile design as spare copies, not additional children. Use the [dimensioned mat](../product/Elxie_Mat_30cm_Grid.jpeg) and the movement procedure in [Code cards](CODE_CARDS.md) for hardware measurements. Run two-child, offline/reboot and interrupted-save cases for each mission. For 2.6's optional bonus, implement the editable card-to-app block round-trip, prove that a modified version was explicitly executed on the robot, and add cross-repository contract review only if a protocol change is needed. Do not treat receipt/upload alone as successful execution.
 
 ### Mission evidence matrix (proposed, not implemented)

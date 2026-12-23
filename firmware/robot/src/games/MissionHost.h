@@ -57,6 +57,8 @@ private:
     uint32_t screenUntil_ = 0;   // a reaction is on the screen until then
     uint32_t endScreenUntil_ = 0;
     uint32_t ledOffAt_ = 0;
+    bool happyLights_ = false;         // 1.4: the Happy lights play instead of the travel cue
+    uint32_t happySince_ = 0;
     uint8_t lightCue_ = 0xFF;          // 1.3/1.4: last DRIVE_LIGHT arg (0xFF = none yet)
     uint32_t lightShown_ = 0xFFFFFFFF; // 1.3/1.4: colour last sent to the strip, to send changes only
 };

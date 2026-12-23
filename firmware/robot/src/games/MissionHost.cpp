@@ -1,6 +1,7 @@
 #include "MissionHost.h"
 
 #include "../blocks/face.h"
+#include "missions/adventure1/Adventure1Config.h"
 
 using namespace mission;
 
@@ -23,6 +24,9 @@ constexpr uint32_t END_SCREEN_MS = 3500;
 // 1.3/1.4 strip: full flash period (ms) for green flash levels 0 (slowest) .. 7 (fastest), and for yellow.
 constexpr uint16_t LIGHT_FLASH_PERIOD_MS[8] = {1600, 1300, 1050, 850, 650, 480, 340, 240};
 constexpr uint16_t LIGHT_YELLOW_PERIOD_MS = 300;
+// 1.4 Happy lights: these colours in turn, for as long as the child has to stop.
+constexpr uint8_t HAPPY_COLORS[][3] = {{200, 0, 0}, {200, 80, 0}, {180, 160, 0}, {0, 200, 0}, {0, 80, 200}, {140, 0, 180}};
+constexpr uint32_t HAPPY_STEP_MS = 120;
 } // namespace
 
 void MissionHost::begin(DisplayController *display, LedController *leds, BuzzerController *buzzer, ProfilePort *profile,
@@ -80,6 +84,7 @@ bool MissionHost::start(MissionId id)
     id_ = id;
     done_ = false;
     seen_ = 0;
+    happyLights_ = false;
     last_ = StepResult();
     endScreenUntil_ = 0;
     face.setActive(true);
@@ -117,7 +122,14 @@ void MissionHost::driveLight(uint32_t now)
     if (!leds_ || lightCue_ == 0xFF)
         return;
     uint8_t r = 0, g = 0, b = 0;
-    if (lightCue_ == LIGHT_SOLID)
+    if (happyLights_ && now - happySince_ >= cfg::DELIVERY_CUE_RESPONSE_MS)
+        happyLights_ = false;
+    if (happyLights_)
+    {
+        const uint8_t *c = HAPPY_COLORS[((now - happySince_) / HAPPY_STEP_MS) % (sizeof HAPPY_COLORS / sizeof *HAPPY_COLORS)];
+        r = c[0], g = c[1], b = c[2];
+    }
+    else if (lightCue_ == LIGHT_SOLID)
         g = 200;
     else
     {
@@ -239,6 +251,19 @@ void MissionHost::present(const StepResult &r)
             if (buzzer_)
                 buzzer_->playTone(350, 250);
             break;
+        case FeedbackKind::DELIVERY_CUE:
+            happyLights_ = true;
+            happySince_ = millis();
+            say("Happy lights!", "Stop, then go on", cfg::DELIVERY_CUE_RESPONSE_MS);
+            if (buzzer_)
+                buzzer_->playTone(1500, 120);
+            break;
+        case FeedbackKind::DELIVERY_CUE_STOP:
+            happyLights_ = false;
+            say("Good stop!", "Now drive on", 2500);
+            if (buzzer_)
+                buzzer_->playTone(1800, 150);
+            break;
         case FeedbackKind::DELIVERY_OK:
             say("Delivered!", f.arg ? "Soft stop!" : "Stop softer next time", 2500);
             light(0, 200, 0); // delivered: solid green while it is saved
@@ -254,7 +279,7 @@ void MissionHost::present(const StepResult &r)
                 say("Like this", actionName(f.arg), 3500);
             break;
         case FeedbackKind::CELEBRATE:
-            snprintf(small, sizeof small, "%u star%s", (unsigned)f.arg, f.arg == 1 ? "" : "s");
+            snprintf(small, sizeof small, "%u of 3 stars", (unsigned)f.arg);
             say("Well done!", small, END_SCREEN_MS);
             if (buzzer_)
                 buzzer_->playTone(1600, 300);
@@ -310,7 +335,7 @@ StepResult MissionHost::update(const Observation &obs)
     if (!done_ && (r.phase == Phase::COMPLETED || r.phase == Phase::CANCELLED || r.phase == Phase::FAILED))
     {
         if (r.phase == Phase::COMPLETED)
-            Serial.printf("[MISSION] %u completed with %u stars\n", (unsigned)id_, (unsigned)r.stars);
+            Serial.printf("[MISSION] %u completed with %u objectives met\n", (unsigned)id_, (unsigned)r.stars);
         else if (r.phase == Phase::CANCELLED)
             Serial.printf("[MISSION] %u cancelled after profile changed\n", (unsigned)id_);
         else

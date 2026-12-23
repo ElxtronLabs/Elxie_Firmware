@@ -15,13 +15,15 @@ bool moving(const Observation &o)
 bool still(const Observation &o) { return absOut(o.leftOut) <= cfg::REST_MAX_OUT && absOut(o.rightOut) <= cfg::REST_MAX_OUT; }
 } // namespace
 
-void Mission12GoStop::begin(Ms now, uint32_t seed)
+void Mission12GoStop::begin(Ms now, uint32_t seed, uint16_t)
 {
     rng_ = seed | 1u;
     state_ = State::GAP;
     until_ = now + cfg::GOSTOP_START_MS;
     movingSince_ = 0;
     goOk_ = false;
+    backSince_ = 0;
+    backward_ = reversed_ = false;
     lastActive_ = now;
     clean_ = streak_ = bestStreak_ = misses_ = 0;
 }
@@ -43,6 +45,7 @@ void Mission12GoStop::endRound(Ms now, FeedbackKind result, MissionStep &out)
         if (streak_ > bestStreak_)
             bestStreak_ = streak_;
         misses_ = 0;
+        reversed_ = reversed_ || backward_;
     }
     else
     {
@@ -56,16 +59,16 @@ void Mission12GoStop::endRound(Ms now, FeedbackKind result, MissionStep &out)
     until_ = now + cfg::GOSTOP_START_MS;
     if (clean_ >= cfg::GOSTOP_CLEAN_ROUNDS)
     {
-        const bool bonus = bestStreak_ >= cfg::GOSTOP_STREAK_BONUS;
         out.done = true;
-        out.stars = bonus ? 3 : 1;
-        out.evidence = (uint8_t)(EVIDENCE_BASE | (bonus ? EVIDENCE_STREAK : 0));
+        out.evidence = (uint8_t)(EVIDENCE_BASE | (reversed_ ? EVIDENCE_REVERSE : 0) |
+                                 (bestStreak_ >= cfg::GOSTOP_STREAK_BONUS ? EVIDENCE_STREAK : 0));
     }
 }
 
 MissionStep Mission12GoStop::step(Ms now, const Observation &obs)
 {
     MissionStep out;
+    const bool back = classifyMotion(obs.leftOut, obs.rightOut) == Motion::BACKWARD;
     switch (state_)
     {
     case State::GAP:
@@ -76,6 +79,8 @@ MissionStep Mission12GoStop::step(Ms now, const Observation &obs)
         until_ = now + next(cfg::GOSTOP_GO_MIN_MS, cfg::GOSTOP_GO_MAX_MS);
         movingSince_ = moving(obs) ? now : 0; // already rolling counts as reacting at once
         goOk_ = false;
+        backSince_ = back ? now : 0;
+        backward_ = false;
         out.add(FeedbackKind::SIGNAL_GO);
         break;
 
@@ -90,6 +95,12 @@ MissionStep Mission12GoStop::step(Ms now, const Observation &obs)
         }
         else
             movingSince_ = 0;
+        if (!back)
+            backSince_ = 0;
+        else if (!backSince_)
+            backSince_ = now;
+        else if (since(now, backSince_) >= cfg::ACTION_HOLD_MS)
+            backward_ = true;
         if (reached(now, until_)) // GO is over
         {
             if (!goOk_)

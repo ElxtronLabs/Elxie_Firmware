@@ -14,11 +14,15 @@ int32_t Mission14Delivery::distanceMm(int64_t outputMs)
     return (int32_t)(outputMs * cfg::DELIVERY_FULL_SPEED_MM_S / (255 * 1000));
 }
 
-void Mission14Delivery::begin(Ms now, uint32_t)
+void Mission14Delivery::begin(Ms now, uint32_t, uint16_t)
 {
     head_ = count_ = 0;
     inDrive_ = false;
     acc_ = 0;
+    cue_ = Cue::WAITING;
+    paused_ = pausedSoft_ = false;
+    cueAt_ = pausedAt_ = now;
+    stretchMm_ = 0;
     lastT_ = now;
     stillSince_ = now;
     lastProgress_ = now;
@@ -57,6 +61,47 @@ bool Mission14Delivery::inWindow(const Sample &s, Ms restStart)
     return (int32_t)(restStart - s.t) > 0 && since(restStart, s.t) <= cfg::DELIVERY_CRUISE_WINDOW_MS;
 }
 
+void Mission14Delivery::judge(int32_t mm, bool soft, bool cueStop, MissionStep &out)
+{
+    if (mm < cfg::DELIVERY_TARGET_MM - cfg::DELIVERY_TOLERANCE_MM)
+        out.add(FeedbackKind::DELIVERY_SHORT);
+    else if (mm > cfg::DELIVERY_TARGET_MM + cfg::DELIVERY_TOLERANCE_MM)
+        out.add(FeedbackKind::DELIVERY_LONG);
+    else
+    {
+        out.add(FeedbackKind::DELIVERY_OK, soft ? 1 : 0);
+        out.done = true;
+        out.evidence = (uint8_t)(EVIDENCE_BASE | (cueStop ? EVIDENCE_CUE : 0) | (soft ? EVIDENCE_GENTLE : 0));
+    }
+}
+
+void Mission14Delivery::stopped(Ms now, MissionStep &out)
+{
+    const int32_t mm = travelMm();
+    const int32_t low = cfg::DELIVERY_TARGET_MM - cfg::DELIVERY_TOLERANCE_MM;
+    const int32_t high = cfg::DELIVERY_TARGET_MM + cfg::DELIVERY_TOLERANCE_MM;
+    if (mm < cfg::DELIVERY_MIN_DRIVE_MM)
+        return; // a tap
+    progress(now);
+    const bool soft = gentle(stillSince_);
+    if (cue_ == Cue::OPEN && since(stillSince_, cueAt_) <= cfg::DELIVERY_CUE_RESPONSE_MS && mm <= high)
+    {
+        cue_ = Cue::STOPPED;
+        paused_ = true;
+        pausedSoft_ = soft;
+        pausedAt_ = now;
+        out.add(FeedbackKind::DELIVERY_CUE_STOP);
+        return;
+    }
+    const int32_t stretch = mm > stretchMm_ ? mm - stretchMm_ : stretchMm_ - mm;
+    if (cue_ == Cue::STOPPED && mm < low && stretch < cfg::DELIVERY_MIN_DRIVE_MM)
+    {
+        paused_ = true; // only a tap since the cue stop: still waiting there
+        return;
+    }
+    judge(mm, soft, cue_ == Cue::STOPPED, out);
+}
+
 MissionStep Mission14Delivery::step(Ms now, const Observation &obs)
 {
     MissionStep out;
@@ -66,18 +111,31 @@ MissionStep Mission14Delivery::step(Ms now, const Observation &obs)
         dt = cfg::YAW_MAX_DT_MS; // a long gap in the loop must not invent distance
     const int16_t avg = (int16_t)(((int)obs.leftOut + (int)obs.rightOut) / 2);
     const bool rest = still(obs);
+    if (!rest && !inDrive_)
+    {
+        inDrive_ = true;
+        head_ = count_ = 0; // slowing down is judged on this stretch only
+        if (!paused_)
+        {
+            acc_ = 0;
+            cue_ = Cue::WAITING;
+        }
+        paused_ = false;
+        stretchMm_ = travelMm();
+        progress(now);
+    }
     push(now, avg);
 
     if (!rest)
     {
-        if (!inDrive_)
-        {
-            inDrive_ = true;
-            acc_ = 0;
-            progress(now);
-        }
         stillSince_ = 0;
         acc_ += (int64_t)avg * dt;
+        if (cue_ == Cue::WAITING && avg > 0 && travelMm() >= cfg::DELIVERY_CUE_MM)
+        {
+            cue_ = Cue::OPEN;
+            cueAt_ = now;
+            out.add(FeedbackKind::DELIVERY_CUE);
+        }
     }
     else
     {
@@ -86,31 +144,22 @@ MissionStep Mission14Delivery::step(Ms now, const Observation &obs)
         if (inDrive_ && since(now, stillSince_) >= cfg::STOP_HOLD_MS)
         {
             inDrive_ = false;
-            const int32_t mm = acc_ > 0 ? distanceMm(acc_) : 0;
-            if (mm >= cfg::DELIVERY_MIN_DRIVE_MM)
-            {
-                progress(now);
-                if (mm < cfg::DELIVERY_TARGET_MM - cfg::DELIVERY_TOLERANCE_MM)
-                    out.add(FeedbackKind::DELIVERY_SHORT);
-                else if (mm > cfg::DELIVERY_TARGET_MM + cfg::DELIVERY_TOLERANCE_MM)
-                    out.add(FeedbackKind::DELIVERY_LONG);
-                else
-                {
-                    const bool soft = gentle(stillSince_);
-                    out.add(FeedbackKind::DELIVERY_OK, soft ? 1 : 0);
-                    out.done = true;
-                    out.stars = soft ? 3 : 1;
-                    out.evidence = (uint8_t)(EVIDENCE_BASE | (soft ? EVIDENCE_GENTLE : 0));
-                    return out;
-                }
-            }
+            stopped(now, out);
         }
+        else if (paused_ && travelMm() >= cfg::DELIVERY_TARGET_MM - cfg::DELIVERY_TOLERANCE_MM &&
+                 since(now, pausedAt_) >= cfg::DELIVERY_CUE_RESUME_MS)
+        {
+            paused_ = false; // already at the destination and staying there
+            judge(travelMm(), pausedSoft_, false, out);
+        }
+        if (out.done)
+            return out;
     }
 
     // Strip cue from the estimate of this drive: green that flashes faster towards the window,
     // fastest inside it, yellow past it. The finished delivery lights solid green (host).
     {
-        const int32_t mm = acc_ > 0 ? distanceMm(acc_) : 0;
+        const int32_t mm = travelMm();
         const int32_t low = cfg::DELIVERY_TARGET_MM - cfg::DELIVERY_TOLERANCE_MM;
         uint8_t cue;
         if (mm > cfg::DELIVERY_TARGET_MM + cfg::DELIVERY_TOLERANCE_MM)

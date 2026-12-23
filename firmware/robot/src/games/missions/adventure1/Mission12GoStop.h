@@ -14,19 +14,20 @@ namespace mission
 //   stayed still until STOP ended. A missed round is shown kindly, counts for nothing and is
 //   simply played again: there is no game over.
 //   ★   5 clean rounds.
-//   ★★  not defined yet (open item), never awarded.
+//   ★★  in one of the clean rounds the child drove backward (ACTION_HOLD_MS) while GO was shown.
 //   ★★★ 3 clean rounds in a row (with no miss between them) at any point.
-// Evidence bits: BASE, STREAK. The signal lengths vary with the attempt (seeded, so tests repeat).
+// The signal lengths vary with the attempt (seeded, so tests repeat).
 class Mission12GoStop : public Mission
 {
 public:
-    static constexpr uint8_t EVIDENCE_BASE = 1;
-    static constexpr uint8_t EVIDENCE_STREAK = 4;
+    static constexpr uint8_t EVIDENCE_BASE = OBJECTIVE_COMPLETION;
+    static constexpr uint8_t EVIDENCE_REVERSE = OBJECTIVE_ANOTHER;
+    static constexpr uint8_t EVIDENCE_STREAK = OBJECTIVE_BONUS;
     static constexpr uint8_t HINT_GO = 0;   // HINT_NUDGE arg: drive when it is green
     static constexpr uint8_t HINT_STOP = 1; // ... and let go when it is red
 
     MissionId id() const override { return MissionId::M1_2; }
-    void begin(Ms now, uint32_t seed) override;
+    void begin(Ms now, uint32_t seed, uint16_t saved) override;
     MissionStep step(Ms now, const Observation &obs) override;
 
 private:
@@ -41,12 +42,15 @@ private:
     // GO
     Ms movingSince_ = 0;    // 0 = not moving now
     bool goOk_ = false;
+    Ms backSince_ = 0;      // 0 = not driving backward now
+    bool backward_ = false; // drove backward during this GO
     // STOP
     Ms lastActive_ = 0;     // last time the wheels were not still
     // score
     uint8_t clean_ = 0;
     uint8_t streak_ = 0;
     uint8_t bestStreak_ = 0;
+    bool reversed_ = false; // a clean round was driven backward
     uint8_t misses_ = 0;    // in a row
 };
 } // namespace mission

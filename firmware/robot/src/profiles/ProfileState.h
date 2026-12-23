@@ -20,6 +20,9 @@ struct Child {
     // Physical copy reference for each slot: 0 = empty, 1 or 2 = committed copy.
     uint64_t programIds[kProgramSlots]{};
     uint64_t linkTransactionId = 0;
+    // Missions (bit = mission id - 1) whose saved objectives could not be fully established when the
+    // scoring rules changed. Kept for diagnosis: their stars are never lowered.
+    uint32_t reviewMissions = 0;
 };
 
 inline constexpr unsigned kMissionJournalCapacity = 8;
@@ -57,6 +60,11 @@ struct ProfileState {
 
     bool valid() const;
 };
+
+// Progress saved before each objective was worth one star (3 stars = win + bonus, "another approach"
+// never awarded). Rewrites what the old firmware is known to have meant, notes the rest in
+// reviewMissions, and moves the revisions on when a record changed so that it syncs again.
+void upgradeObjectives(ProfileState& state);
 
 // In-memory state. The caller owns authorization and durable transaction ordering.
 class ProfileDirectory {

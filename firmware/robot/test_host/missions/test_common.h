@@ -30,7 +30,7 @@ struct FakeProfiles : ProfilePort
 // ---- an in-memory progress store with injectable trouble
 struct FakeStore : ProgressPort
 {
-    struct Child { uint32_t revision = 0; uint8_t best[MISSION_COUNT] = {}; uint8_t evidence[MISSION_COUNT] = {}; std::vector<AttemptKey> applied; };
+    struct Child { uint32_t revision = 0; uint8_t best[MISSION_COUNT] = {}; uint8_t evidence[MISSION_COUNT] = {}; uint16_t memory[MISSION_COUNT] = {}; std::vector<AttemptKey> applied; };
     std::map<uint32_t, Child> kids;
     int pendingCalls = 0;       // a new key answers PENDING this many times before it is applied
     bool lostReply = false;     // applied at once, but the reply is lost: PENDING, then ALREADY_APPLIED
@@ -45,7 +45,7 @@ struct FakeStore : ProgressPort
         if (readFails) return false;
         Child &c = kids[pid];
         out.revision = c.revision;
-        for (uint8_t i = 0; i < MISSION_COUNT; i++) out.bestStars[i] = c.best[i];
+        for (uint8_t i = 0; i < MISSION_COUNT; i++) { out.bestStars[i] = c.best[i]; out.memory[i] = c.memory[i]; }
         return true;
     }
     static bool has(const Child &c, const AttemptKey &k) { for (auto &a : c.applied) if (a == k) return true; return false; }
@@ -65,8 +65,10 @@ struct FakeStore : ProgressPort
         if (cand.expectedRevision != c.revision) { r.status = CommitStatus::CONFLICT; r.revision = c.revision; return r; }
         if (pendingCalls > 0) { pendingCalls--; r.status = CommitStatus::PENDING; return r; }
         const uint8_t i = (uint8_t)cand.key.missionId - 1;
-        if (cand.stars > c.best[i]) c.best[i] = cand.stars;
+        CHECK(validObjectives(cand.evidence) && cand.stars == objectiveStars(cand.evidence));
         c.evidence[i] |= cand.evidence;
+        if (objectiveStars(c.evidence[i]) > c.best[i]) c.best[i] = objectiveStars(c.evidence[i]); // (tests seed best alone)
+        if (!c.memory[i]) c.memory[i] = cand.memory;
         c.revision++;
         c.applied.push_back(cand.key);
         if (lostReply) { lostCalls = 2; r.status = CommitStatus::PENDING; return r; }

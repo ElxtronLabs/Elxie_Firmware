@@ -23,6 +23,8 @@ public:
     bool requestFixtureAdvance();
 #endif
     bool canProvision() const { return canProvision_; }
+    // Boot diagnostics, before the worker starts. Afterwards use stateView().
+    const ProfileState* committedState() const { return ready_ ? &state_ : nullptr; }
     // Trusted claim/factory adapter only. The worker verifies both metadata banks are absent.
     bool requestProvision(uint32_t robotId, uint32_t generation,
                           profile_storage::ProfileBanks::Prepare prepare = nullptr,

@@ -507,6 +507,11 @@ void setup()
     // stack, below FATFS's own frames. 6144 bytes overflowed on first-boot initialization.
     constexpr uint32_t storageStackBytes = 16384;
     const bool existingProfiles = missionStore.begin();
+    if (const auto* saved = existingProfiles ? missionStore.committedState() : nullptr)
+        for (const auto& child : saved->children)
+            if (child.id && child.reviewMissions)
+                Serial.printf("[PROFILE] %lu: old stars to review, missions 0x%06lx\n",
+                              (unsigned long)child.id, (unsigned long)child.reviewMissions);
     profileWorkerReady = (existingProfiles || missionStore.canProvision()) &&
         xTaskCreate(serviceMissionStorage, "missionStorage", storageStackBytes, &missionStore,
                     tskIDLE_PRIORITY + 1, nullptr) == pdPASS;

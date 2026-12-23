@@ -4,9 +4,11 @@
 
 namespace mission
 {
-void Mission11ZoomZoom::begin(Ms now, uint32_t)
+void Mission11ZoomZoom::begin(Ms now, uint32_t, uint16_t saved)
 {
     seen_ = 0;
+    opening_ = 0;
+    saved_ = saved;
     current_ = Motion::REST;
     currentSince_ = now;
     moved_ = false;
@@ -22,6 +24,8 @@ void Mission11ZoomZoom::markSeen(Action a, Ms now, MissionStep &out)
     if (seen_ & (1u << a))
         return;
     seen_ |= (uint8_t)(1u << a);
+    if (!opening_)
+        opening_ = (uint8_t)(a + 1); // always a drive: a stop only counts after one
     lastProgress_ = now;
     hintLevel_ = 0;
     out.add(FeedbackKind::ACTION_SEEN, a);
@@ -104,8 +108,9 @@ MissionStep Mission11ZoomZoom::step(Ms now, const Observation &obs)
     if ((seen_ & BASE_MASK) == BASE_MASK)
     {
         out.done = true;
-        out.stars = (seen_ & (1u << SPIN)) ? 3 : 1;
-        out.evidence = (uint8_t)(EVIDENCE_BASE | ((seen_ & (1u << SPIN)) ? EVIDENCE_SPIN : 0));
+        out.evidence = (uint8_t)(EVIDENCE_BASE | (saved_ && saved_ != opening_ ? EVIDENCE_OPENING : 0) |
+                                 ((seen_ & (1u << SPIN)) ? EVIDENCE_SPIN : 0));
+        out.memory = opening_;
         return out;
     }
     hints(now, out);

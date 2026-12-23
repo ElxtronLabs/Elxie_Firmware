@@ -6,7 +6,7 @@
 // SIMULATED child and progress, kept in RAM only, for development before the durable profile and
 // storage code exists. Never part of a production build: the robot uses it only when
 // ELXIE_SIM_PROFILES is defined (platformio.ini, development environment). Progress is lost at reboot.
-// Behaves like the real store must (best of, one award per attempt key).
+// Behaves like the real store must (objectives merged, one award per attempt key).
 
 namespace mission
 {
@@ -28,7 +28,10 @@ public:
     {
         out.revision = revision_;
         for (uint8_t i = 0; i < MISSION_COUNT; i++)
-            out.bestStars[i] = best_[i];
+        {
+            out.bestStars[i] = objectiveStars(evidence_[i]);
+            out.memory[i] = memory_[i];
+        }
         return true;
     }
 
@@ -40,11 +43,11 @@ public:
             {
                 r.status = CommitStatus::ALREADY_APPLIED;
                 r.revision = revision_;
-                r.bestStars = best_[(uint8_t)c.key.missionId - 1];
+                r.bestStars = objectiveStars(evidence_[(uint8_t)c.key.missionId - 1]);
                 return r;
             }
         const uint8_t m = (uint8_t)c.key.missionId;
-        if (m < 1 || m > MISSION_COUNT || c.stars < 1 || c.stars > 3)
+        if (m < 1 || m > MISSION_COUNT || !validObjectives(c.evidence) || c.stars != objectiveStars(c.evidence))
         {
             r.status = CommitStatus::FAILED;
             return r;
@@ -55,14 +58,15 @@ public:
             r.revision = revision_;
             return r;
         }
-        if (c.stars > best_[m - 1])
-            best_[m - 1] = c.stars;
+        evidence_[m - 1] |= c.evidence;
+        if (!memory_[m - 1])
+            memory_[m - 1] = c.memory;
         revision_++;
         keys_[applied_ % KEYS] = c.key;
         applied_++;
         r.status = CommitStatus::COMMITTED;
         r.revision = revision_;
-        r.bestStars = best_[m - 1];
+        r.bestStars = objectiveStars(evidence_[m - 1]);
         return r;
     }
 
@@ -70,7 +74,8 @@ private:
     static constexpr uint8_t KEYS = 16;
     uint32_t lastAttempt_ = 0;
     uint32_t revision_ = 0;
-    uint8_t best_[MISSION_COUNT] = {};
+    uint8_t evidence_[MISSION_COUNT] = {};
+    uint16_t memory_[MISSION_COUNT] = {};
     AttemptKey keys_[KEYS];
     uint32_t applied_ = 0;
 };

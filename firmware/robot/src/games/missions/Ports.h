@@ -30,14 +30,16 @@ struct ProgressView
 {
     uint32_t revision = 0;
     uint8_t bestStars[MISSION_COUNT] = {}; // index = mission id - 1, 0..3
+    uint16_t memory[MISSION_COUNT] = {};   // same index; Mission::begin's `saved`, robot only
 };
 
 struct Candidate
 {
     AttemptKey key;
-    uint8_t stars = 0;     // 1..3 earned in this attempt
-    uint8_t evidence = 0;  // which criteria were met (mission specific bit mask)
+    uint8_t stars = 0;     // objectiveStars(evidence)
+    uint8_t evidence = 0;  // OBJECTIVE_* bits met in this attempt
     uint32_t expectedRevision = 0;
+    uint16_t memory = 0;   // kept only when the child has none for the mission yet; 0 = nothing
 };
 
 enum class CommitStatus : uint8_t
@@ -63,8 +65,8 @@ public:
     // Read-only progress of one child. False if it cannot be read.
     virtual bool read(uint32_t profileId, uint32_t generation, ProgressView &out) = 0;
     // Idempotent by candidate.key: repeating a call must never award twice, and a call after an
-    // uncertain write answers for that key. The store keeps the best result per mission, merges
-    // evidence, and commits best result, unlocks and sync entry together.
+    // uncertain write answers for that key. The store merges the objectives per mission, derives
+    // the best stars from them, and commits progress, unlocks and sync entry together.
     virtual CommitReply commit(const Candidate &candidate) = 0;
 };
 } // namespace mission

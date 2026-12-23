@@ -178,17 +178,17 @@ static void sim_profiles_behave()
     ProgressView v;
     CHECK(sim.read(1, 1, v) && v.bestStars[0] == 1 && v.revision == 1);
     const AttemptKey done = run.key();
-    Candidate c; c.key = done; c.stars = 1; c.expectedRevision = 1;
+    Candidate c; c.key = done; c.stars = c.evidence = 1; c.expectedRevision = 1;
     CHECK(sim.commit(c).status == CommitStatus::ALREADY_APPLIED);          // same key again: no second award
     CHECK(sim.read(1, 1, v) && v.revision == 1);
-    c.key.attemptId = 99; c.stars = 3; c.expectedRevision = 0;
+    c.key.attemptId = 99; c.stars = 2; c.evidence = 5; c.expectedRevision = 0;
     CHECK(sim.commit(c).status == CommitStatus::CONFLICT);                 // stale revision
     c.expectedRevision = 1;
-    CHECK(sim.commit(c).status == CommitStatus::COMMITTED && sim.read(1, 1, v) && v.bestStars[0] == 3);
-    c.key.attemptId = 100; c.stars = 1; c.expectedRevision = 2;
-    CHECK(sim.commit(c).status == CommitStatus::COMMITTED && sim.read(1, 1, v) && v.bestStars[0] == 3); // never lowered
-    c.key.attemptId = 101; c.stars = 0; c.expectedRevision = 3;
-    CHECK(sim.commit(c).status == CommitStatus::FAILED);                   // nothing to award
+    CHECK(sim.commit(c).status == CommitStatus::COMMITTED && sim.read(1, 1, v) && v.bestStars[0] == 2);
+    c.key.attemptId = 100; c.evidence = 3; c.expectedRevision = 2;
+    CHECK(sim.commit(c).status == CommitStatus::COMMITTED && sim.read(1, 1, v) && v.bestStars[0] == 3); // merged
+    c.key.attemptId = 101; c.stars = 3; c.expectedRevision = 3;
+    CHECK(sim.commit(c).status == CommitStatus::FAILED);                   // stars that the objectives do not add up to
     CHECK(sim.allocateAttemptId() != sim.allocateAttemptId());
 }
 

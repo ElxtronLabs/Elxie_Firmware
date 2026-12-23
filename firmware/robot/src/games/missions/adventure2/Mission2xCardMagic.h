@@ -15,19 +15,19 @@ namespace mission
 //   RUN_DONE            -> CARD_RESULT (adv2::Msg), CARD_STARS when a run won, CARD_ASK in 2.4
 //   ANSWER (2.4)        -> CARD_RESULT, CARD_STARS
 //   CARD_SECRET         -> 2.4: which secret program the next GO runs (at the start and after each run)
-//   ★★★ (bonus reached) ends the attempt at once. LEAVE ends it with the stars earned so far; with
-//   none, the robot cancels the attempt (nothing is saved).
-//   ★★ is not defined for Adventure 2 yet and never awarded.
-// Evidence bits: BASE (a win) = 1, BONUS = 4 (bit 2 is "another approach" on the wire, unused here).
+//   The bonus ends the attempt at once, with whatever else was earned. The second star does not: the
+//   child can go on. LEAVE ends it with the stars earned so far; with none, the robot cancels the
+//   attempt (nothing is saved).
 class Mission2xCardMagic : public Mission
 {
 public:
-    static constexpr uint8_t EVIDENCE_BASE = 1;
-    static constexpr uint8_t EVIDENCE_BONUS = 4;
+    static constexpr uint8_t EVIDENCE_BASE = OBJECTIVE_COMPLETION;
+    static constexpr uint8_t EVIDENCE_ANOTHER = OBJECTIVE_ANOTHER;
+    static constexpr uint8_t EVIDENCE_BONUS = OBJECTIVE_BONUS;
 
     explicit Mission2xCardMagic(MissionId id) : id_(id) {}
     MissionId id() const override { return id_; }
-    void begin(Ms now, uint32_t seed) override;
+    void begin(Ms now, uint32_t seed, uint16_t saved) override;
     MissionStep step(Ms now, const Observation &obs) override;
 
 private:

@@ -24,6 +24,22 @@ enum class MissionId : uint8_t
 };
 constexpr uint8_t MISSION_COUNT = 22;
 
+// The three objectives of every mission, one star each (evidence bits, also the wire's three marks).
+// Stars are never set on their own: they are the number of distinct objectives earned.
+constexpr uint8_t OBJECTIVE_COMPLETION = 1;
+constexpr uint8_t OBJECTIVE_ANOTHER = 2; // "another approach", the second star
+constexpr uint8_t OBJECTIVE_BONUS = 4;
+constexpr uint8_t OBJECTIVE_MASK = OBJECTIVE_COMPLETION | OBJECTIVE_ANOTHER | OBJECTIVE_BONUS;
+constexpr uint8_t objectiveStars(uint32_t evidence)
+{
+    return (uint8_t)((evidence & 1) + ((evidence >> 1) & 1) + ((evidence >> 2) & 1));
+}
+// What one attempt can produce: a mission is always completed before anything counts.
+constexpr bool validObjectives(uint8_t evidence)
+{
+    return (evidence & OBJECTIVE_COMPLETION) && !(evidence & ~OBJECTIVE_MASK);
+}
+
 // Who, on which robot generation, did which mission, in which attempt. Immutable once begun.
 struct AttemptKey
 {
@@ -108,7 +124,7 @@ enum class FeedbackKind : uint8_t
     ACTION_SEEN,  // arg: action id of the mission
     HINT_NUDGE,   // arg: the action the child has not done yet
     HINT_EXAMPLE, // arg: the same action, shown as an example
-    CELEBRATE,    // arg: stars (1..3)
+    CELEBRATE,    // arg: the child's stars for the mission after the save (1..3)
     SAVE_PROBLEM,
     SIGNAL_GO,        // 1.2: the green signal
     SIGNAL_STOP,      // 1.2: the red signal
@@ -121,6 +137,8 @@ enum class FeedbackKind : uint8_t
     DELIVERY_SHORT,   // 1.4: stopped before the set distance
     DELIVERY_LONG,    // 1.4: went past the set distance
     DELIVERY_OK,      // 1.4: delivered; arg = 1 for a gentle stop, 0 otherwise
+    DELIVERY_CUE,     // 1.4: play the Happy lights now (stop, then carry on)
+    DELIVERY_CUE_STOP, // 1.4: stopped in time for them; the same delivery goes on
     // Adventure 2 (Card Magic)
     CARD_ADDED,       // arg: card code, now in the program
     CARD_REFUSED,     // arg: adv2::Refusal
@@ -129,7 +147,7 @@ enum class FeedbackKind : uint8_t
     CARD_SECRET,      // 2.4: arg = secret program to run on the next GO
     CARD_RESULT,      // arg: adv2::Msg (what the run showed)
     CARD_ASK,         // 2.4: ask "was your guess right?"
-    CARD_STARS        // arg: stars earned so far in this attempt (1 or 3)
+    CARD_STARS        // arg: stars earned so far in this attempt (1..3)
 };
 
 // DRIVE_LIGHT args: 0..LIGHT_FLASH_MAX = green flash level (0 slowest, nearer the goal = faster),
@@ -155,7 +173,7 @@ struct StepResult
     // Ride allows: forward is still blocked by the gate, at this distance, with no automatic back-off.
     uint8_t obstacleStopCm = 0;
     uint8_t obstacleClearCm = 0;
-    uint8_t stars = 0;               // valid in COMPLETED
+    uint8_t stars = 0;               // objectives met in this attempt, valid in COMPLETED
     uint8_t feedbackCount = 0;
     Feedback feedback[MAX_FEEDBACK];
 

@@ -9,9 +9,9 @@ namespace mission
 // the attempt identity and the commit; a mission only watches the observations.
 struct MissionStep
 {
-    bool done = false;     // the child has met the goal; stars/evidence are the candidate outcome
-    uint8_t stars = 0;     // 1..3
-    uint8_t evidence = 0;
+    bool done = false;     // the child has met the goal; evidence is the candidate outcome
+    uint8_t evidence = 0;  // OBJECTIVE_* bits met in this attempt
+    uint16_t memory = 0;   // what later attempts compare with (see begin); 0 = nothing to remember
     uint8_t feedbackCount = 0;
     Feedback feedback[StepResult::MAX_FEEDBACK];
 
@@ -31,7 +31,9 @@ class Mission
 public:
     virtual ~Mission() = default;
     virtual MissionId id() const = 0;
-    virtual void begin(Ms now, uint32_t seed) = 0; // seed: differs per attempt, for missions that vary
+    // seed: differs per attempt, for missions that vary. saved: the memory this child's earlier attempts
+    // stored for this mission (the first one wins and is never replaced); 0 = none.
+    virtual void begin(Ms now, uint32_t seed, uint16_t saved) = 0;
     virtual MissionStep step(Ms now, const Observation &obs) = 0;
     // Missions that approach an obstacle on purpose ask for a closer collision stop (0 = default).
     virtual uint8_t obstacleStopCm() const { return 0; }

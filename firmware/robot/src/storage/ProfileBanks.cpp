@@ -8,7 +8,7 @@ namespace {
 constexpr uint8_t kStaged = 0x5a;
 constexpr uint8_t kCommitted = 0xa5;
 constexpr uint32_t kMagic = 0x50584c45;  // ELXP in little endian
-constexpr uint16_t kVersion = 4;
+constexpr uint16_t kVersion = 5;
 constexpr size_t kChildBytes = 8 + 1 + sizeof(profiles::Child::displayName) + 8 +
     mission::MISSION_COUNT * 5 + 1 + 4 + profiles::kProgramSlots * 8;
 constexpr size_t kV1BodyBytes = 5 * 8 + profiles::kChildSlots * kChildBytes;
@@ -16,7 +16,9 @@ constexpr size_t kReceiptBytes = 2 * 4 + 4 + 4 + 8;
 constexpr size_t kV2BodyBytes = kV1BodyBytes + 1 + profiles::kMissionJournalCapacity * kReceiptBytes;
 constexpr size_t kLinkBytes = 8 + 4 + 1 + sizeof(profiles::PendingLink::displayName);
 constexpr size_t kV3BodyBytes = kV2BodyBytes + profiles::kChildSlots * 8 + kLinkBytes;
-constexpr size_t kBodyBytes = kV3BodyBytes + 8;
+constexpr size_t kV4BodyBytes = kV3BodyBytes + 8;
+// Version 5: one star per objective, and what later attempts compare with.
+constexpr size_t kBodyBytes = kV4BodyBytes + profiles::kChildSlots * (mission::MISSION_COUNT * 2 + 4);
 constexpr size_t kRecordBytes = 1 + 4 + 2 + 2 + 8 + kBodyBytes + 4;
 
 template<typename T>
@@ -94,6 +96,10 @@ void encode(uint8_t* bytes, uint64_t sequence, const profiles::ProfileState& sta
     put(cursor, state.pendingLink.card);
     for (auto c : state.pendingLink.displayName) put(cursor, static_cast<uint8_t>(c));
     put(cursor, state.cloudAckRevision);
+    for (const auto& child : state.children) {
+        for (auto memory : child.progress.memory) put(cursor, memory);
+        put(cursor, child.reviewMissions);
+    }
     put(cursor, checksum(bytes + 1, kRecordBytes - 5));
 }
 
@@ -101,8 +107,9 @@ bool decode(const uint8_t* bytes, size_t size, uint64_t& sequence, profiles::Pro
     constexpr size_t kV1RecordBytes = kRecordBytes - kBodyBytes + kV1BodyBytes;
     constexpr size_t kV2RecordBytes = kRecordBytes - kBodyBytes + kV2BodyBytes;
     constexpr size_t kV3RecordBytes = kRecordBytes - kBodyBytes + kV3BodyBytes;
+    constexpr size_t kV4RecordBytes = kRecordBytes - kBodyBytes + kV4BodyBytes;
     if (size != kV1RecordBytes && size != kV2RecordBytes && size != kV3RecordBytes &&
-        size != kRecordBytes) return false;
+        size != kV4RecordBytes && size != kRecordBytes) return false;
     const auto* crcCursor = bytes + size - 4;
     uint32_t crc;
     get(crcCursor, crc);
@@ -117,8 +124,9 @@ bool decode(const uint8_t* bytes, size_t size, uint64_t& sequence, profiles::Pro
     const bool v1 = version == 1 && length == kV1BodyBytes && size == kV1RecordBytes;
     const bool v2 = version == 2 && length == kV2BodyBytes && size == kV2RecordBytes;
     const bool v3 = version == 3 && length == kV3BodyBytes && size == kV3RecordBytes;
-    const bool v4 = version == kVersion && length == kBodyBytes && size == kRecordBytes;
-    if (magic != kMagic || (!v1 && !v2 && !v3 && !v4) || !sequence) return false;
+    const bool v4 = version == 4 && length == kV4BodyBytes && size == kV4RecordBytes;
+    const bool v5 = version == kVersion && length == kBodyBytes && size == kRecordBytes;
+    if (magic != kMagic || (!v1 && !v2 && !v3 && !v4 && !v5) || !sequence) return false;
     if (!getLegacyUint32(cursor, state.robotId)) return false;
     if (!getLegacyUint32(cursor, state.generation)) return false;
     if (!getLegacyUint32(cursor, state.activeId)) return false;
@@ -151,7 +159,7 @@ bool decode(const uint8_t* bytes, size_t size, uint64_t& sequence, profiles::Pro
             get(cursor, entry.syncRevision);
         }
     }
-    if (v3 || v4) {
+    if (v3 || v4 || v5) {
         for (auto& child : state.children) get(cursor, child.linkTransactionId);
         get(cursor, state.pendingLink.transactionId);
         get(cursor, state.pendingLink.profileId);
@@ -159,8 +167,18 @@ bool decode(const uint8_t* bytes, size_t size, uint64_t& sequence, profiles::Pro
         memcpy(state.pendingLink.displayName, cursor, sizeof state.pendingLink.displayName);
         cursor += sizeof state.pendingLink.displayName;
     }
-    if (v4) get(cursor, state.cloudAckRevision);
-    return state.valid();
+    if (v4 || v5) get(cursor, state.cloudAckRevision);
+    if (v5)
+        for (auto& child : state.children) {
+            for (auto& memory : child.progress.memory) get(cursor, memory);
+            get(cursor, child.reviewMissions);
+        }
+    if (!state.valid()) return false;
+#ifndef ELXIE_SYNC_FIXTURE  // the synthetic seed already uses one star per objective
+    // Every load gives the same answer until the next save stores it as version 5.
+    if (!v5) upgradeObjectives(state);
+#endif
+    return true;
 }
 
 bool monotonic(const profiles::ProfileState& older, const profiles::ProfileState& newer) {

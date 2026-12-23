@@ -308,7 +308,7 @@ static void stepRunner(uint32_t now) {
         break;
       case FeedbackKind::CELEBRATE: {  // saved: only now the stars are real
         char small[24];
-        snprintf(small, sizeof small, "%u star%s", (unsigned)f.arg, f.arg == 1 ? "" : "s");  // as Adventure 1
+        snprintf(small, sizeof small, "%u of 3 stars", (unsigned)f.arg);  // as Adventure 1
         face.message("Well done!", small);
         if (f.arg >= 3) {
           sound.playMelody(3);  // victory

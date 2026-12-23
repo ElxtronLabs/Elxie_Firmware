@@ -70,6 +70,42 @@ bool ProfileState::valid() const {
                children[0].linkTransactionId == children[1].linkTransactionId)));
 }
 
+void upgradeObjectives(ProfileState& state) {
+    using namespace mission;
+    // The old firmware used bit 2 for the bonus until 2026-12-22, then bit 4. Records merge both, so
+    // 3, 5 and 7 all say "completion and bonus". Only Adventure 1 could be saved with bit 2.
+    constexpr unsigned firstCardMission = static_cast<unsigned>(MissionId::M2_1) - 1;
+    constexpr unsigned lastMission = static_cast<unsigned>(MissionId::M2_6) - 1;
+    constexpr unsigned cakeMission = static_cast<unsigned>(MissionId::M2_3) - 1;
+    constexpr uint32_t bonusResult = OBJECTIVE_COMPLETION | OBJECTIVE_BONUS;
+    constexpr uint32_t oldBonusResult = OBJECTIVE_COMPLETION | OBJECTIVE_ANOTHER;
+    bool changed = false;
+    for (auto& child : state.children) {
+        if (!child.id) continue;
+        bool childChanged = false;
+        for (unsigned i = 0; i < MISSION_COUNT; ++i) {
+            auto& stars = child.progress.bestStars[i];
+            auto& evidence = child.evidence[i];
+            if (!stars && !evidence) continue;
+            if (stars == 1 && evidence == OBJECTIVE_COMPLETION && i <= lastMission) continue;
+            const bool known = stars == 3 && i <= lastMission &&
+                (evidence == bonusResult ||
+                 (i < firstCardMission && (evidence == oldBonusResult || evidence == OBJECTIVE_MASK)));
+            if (known && state.syncRevision != UINT64_MAX && child.progress.revision != UINT32_MAX) {
+                evidence = bonusResult;
+                stars = objectiveStars(evidence);
+                childChanged = true;
+            }
+            // 2.3's old bonus was any run ending in Happy: two objectives, but the second could be
+            // today's "Happy at the end" instead. The mark stays where the child saw it.
+            if (!known || i == cakeMission) child.reviewMissions |= uint32_t{1} << i;
+        }
+        if (childChanged) ++child.progress.revision;
+        changed = changed || childChanged;
+    }
+    if (changed) ++state.syncRevision;
+}
+
 bool ProfileDirectory::restore(const ProfileState& state) {
     if (!state.valid()) return false;
     state_ = state;

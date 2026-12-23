@@ -58,6 +58,7 @@ private:
     bool warned_ = false;
     bool invited_ = false;
     uint8_t stars_ = 0;
+    uint16_t saved_ = 0;        // the child's stored memory for this mission
 };
 } // namespace mission
 

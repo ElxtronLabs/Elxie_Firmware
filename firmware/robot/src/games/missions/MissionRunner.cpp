@@ -85,6 +85,7 @@ MissionRunner::BeginResult MissionRunner::startAttempt(MissionId mission, Ms now
     invited_ = false;
     conflicts_ = 0;
     stars_ = 0;
+    saved_ = view.memory[(uint8_t)mission - 1];
     return BeginResult::OK;
 }
 
@@ -108,7 +109,7 @@ StepResult MissionRunner::evaluate(Ms now)
         stars_ = candidate_.stars;
         r = result();
         if (!detached_)
-            r.add(FeedbackKind::CELEBRATE, candidate_.stars);
+            r.add(FeedbackKind::CELEBRATE, reply.bestStars);
         return r;
     case CommitStatus::CONFLICT:
     {
@@ -117,7 +118,7 @@ StepResult MissionRunner::evaluate(Ms now)
             progress_->read(key_.profileId, key_.generation, view))
         {
             conflicts_++;
-            candidate_.expectedRevision = view.revision; // best-of merging makes a resubmit safe
+            candidate_.expectedRevision = view.revision; // merging objectives makes a resubmit safe
             return result();
         }
         break; // out of retries: treated as a failure below
@@ -171,7 +172,7 @@ StepResult MissionRunner::step(Ms now, const Observation &obs)
             }
             return r;
         }
-        mission_->begin(now, key_.attemptId * 2654435761u ^ key_.profileId);
+        mission_->begin(now, key_.attemptId * 2654435761u ^ key_.profileId, saved_);
         phase_ = Phase::RUNNING;
         phaseSince_ = now;
         return result();
@@ -182,8 +183,9 @@ StepResult MissionRunner::step(Ms now, const Observation &obs)
         {
             candidate_ = Candidate();
             candidate_.key = key_;
-            candidate_.stars = s.stars;
+            candidate_.stars = objectiveStars(s.evidence);
             candidate_.evidence = s.evidence;
+            candidate_.memory = s.memory;
             ProgressView view;
             if (!progress_->read(key_.profileId, key_.generation, view))
             {

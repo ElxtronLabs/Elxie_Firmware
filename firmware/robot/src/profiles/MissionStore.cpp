@@ -7,8 +7,6 @@
 #endif
 
 #include "../games/missions/Progression.h"
-#include "../games/missions/adventure1/Adventure1.h"
-#include "../games/missions/adventure2/Mission2xCardMagic.h"
 
 namespace profiles {
 namespace {
@@ -17,42 +15,11 @@ constexpr uint32_t kReservationSize = 100;
 // Provisional persistence interval, separate from pet reaction and decay rules.
 constexpr uint32_t kPetCheckpointMs = 60000;
 
+// The missions the robot can score (Adventures 1 and 2). Stars always follow from the objectives.
 bool validOutcome(const mission::Candidate& candidate) {
-    using namespace mission;
-    using namespace mission::adventure1;
-    uint8_t base;
-    uint8_t bonus;
-    switch (candidate.key.missionId) {
-    case MissionId::M1_1:
-        base = Mission11ZoomZoom::EVIDENCE_BASE;
-        bonus = Mission11ZoomZoom::EVIDENCE_SPIN;
-        break;
-    case MissionId::M1_2:
-        base = Mission12GoStop::EVIDENCE_BASE;
-        bonus = Mission12GoStop::EVIDENCE_STREAK;
-        break;
-    case MissionId::M1_3:
-        base = Mission13Park::EVIDENCE_BASE;
-        bonus = Mission13Park::EVIDENCE_TWICE;
-        break;
-    case MissionId::M1_4:
-        base = Mission14Delivery::EVIDENCE_BASE;
-        bonus = Mission14Delivery::EVIDENCE_GENTLE;
-        break;
-    case MissionId::M2_1:
-    case MissionId::M2_2:
-    case MissionId::M2_3:
-    case MissionId::M2_4:
-    case MissionId::M2_5:
-    case MissionId::M2_6: // Card Magic: one evidence pair for all six
-        base = Mission2xCardMagic::EVIDENCE_BASE;
-        bonus = Mission2xCardMagic::EVIDENCE_BONUS;
-        break;
-    default:
-        return false;
-    }
-    return (candidate.stars == 1 && candidate.evidence == base) ||
-           (candidate.stars == 3 && candidate.evidence == (base | bonus));
+    const auto adventure = mission::progression::adventureOf(candidate.key.missionId);
+    return (adventure == 1 || adventure == 2) && mission::validObjectives(candidate.evidence) &&
+           candidate.stars == mission::objectiveStars(candidate.evidence);
 }
 
 }  // namespace
@@ -672,7 +639,7 @@ mission::CommitReply MissionStore::commit(const mission::Candidate& candidate) {
     if (mailbox_.load(std::memory_order_acquire) != Mailbox::Idle) {
         // Pending candidate is kept separately from the worker-owned snapshot.
         if (job_ == Job::Result && pending_.key == key && pending_.stars == candidate.stars &&
-            pending_.evidence == candidate.evidence &&
+            pending_.evidence == candidate.evidence && pending_.memory == candidate.memory &&
             pending_.expectedRevision == candidate.expectedRevision) return {CommitStatus::PENDING};
         const auto* child = activeChild();
         if ((job_ == Job::Pet || job_ == Job::Program || job_ == Job::Link || job_ == Job::CloudAck) && child && child->id == key.profileId &&
@@ -691,8 +658,11 @@ mission::CommitReply MissionStore::commit(const mission::Candidate& candidate) {
     writeState_ = state_;
     auto& updated = writeState_.children[child - state_.children];
     auto& best = updated.progress.bestStars[index];
-    if (candidate.stars > best) best = candidate.stars;
     updated.evidence[index] |= candidate.evidence;
+    // The number of objectives earned. Only an old record under review can hold more stars than that.
+    const auto earned = mission::objectiveStars(updated.evidence[index]);
+    if (earned > best) best = earned;
+    if (!updated.progress.memory[index]) updated.progress.memory[index] = candidate.memory;
     ++updated.progress.revision;
     ++writeState_.syncRevision;
     auto& size = writeState_.missionJournalSize;
