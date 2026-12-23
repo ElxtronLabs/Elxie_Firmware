@@ -157,7 +157,7 @@ void LocalMenu::showMissionNotice(const char* title, const char* detail)
 void LocalMenu::update(bool batteryLow, bool remoteConnected, bool pairing, bool blush)
 {
     const TopLevelState mode = pRobotController ? pRobotController->getState().mode : TopLevelState::IDLE;
-    if (pairing || batteryLow || mode != TopLevelState::IDLE) greetingDuration = 0;
+    if (pairing || mode != TopLevelState::IDLE) greetingDuration = 0;
     if (pairing || mode != TopLevelState::IDLE || (pRobotController && pRobotController->profileSwitching()))
         showingMissionNotice = false;
     if (pairing)
@@ -296,7 +296,7 @@ void LocalMenu::drawCarousel()
 
 void LocalMenu::handleInput(const InputEvent &event)
 {
-    if (greetingDuration || showingMissionNotice || event.source != InputSource::ESP_NOW)
+    if (showingMissionNotice || event.source != InputSource::ESP_NOW)
         return;
 
     // Home screen: the first remote input only wakes the menu from the eyes.
@@ -306,10 +306,12 @@ void LocalMenu::handleInput(const InputEvent &event)
                               (abs(event.data.joystick.x) > 80 || abs(event.data.joystick.y) > 80);
         const bool pressed = event.type == InputEventType::ACTION_SELECT || event.type == InputEventType::BACK ||
                              (event.type == InputEventType::BUTTON && event.data.button.pressed);
-        if (!menuVisible)
+        if (!menuVisible || greetingDuration)
         {
             if (joyMoved || pressed)
             {
+                greetingDuration = 0; // the remote ends a greeting early; this input only opens the menu
+                dirty = true;
                 wake();
                 navLatched = joyMoved; // this push must not also move the menu
             }

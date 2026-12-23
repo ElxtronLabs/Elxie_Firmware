@@ -607,7 +607,7 @@ void loop()
             app::setAppSession(bleConnected && productProtocol.handshakeDone(), scopeState, owner.profileId, owner.generation);
         }
         profile_storage::ProfileGreeting greeting;
-        if (atHome && !batteryManager.isLow() && missionStore.takeGreeting(greeting))
+        if (atHome && missionStore.takeGreeting(greeting)) // also on low battery: it never moves the motors
             localMenu.greetProfile(greeting.displayName);
     }
 #endif
