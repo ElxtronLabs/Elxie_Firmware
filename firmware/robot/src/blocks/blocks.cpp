@@ -95,9 +95,9 @@ static void onCommand(uint8_t) {
 }
 
 // The app's editor closed. Leave Blocks mode (stops its program), unless the robot's own menu or an
-// adventure (Card Coding / Card Magic) owns it.
+// adventure (Card Coding / Card Magic / Bat Ears) owns it.
 static void onClose() {
-  if (!g_active || g_local || cardcode::active() || cardmagic::active()) return;
+  if (!g_active || g_local || cardcode::active() || cardmagic::active() || batears::active()) return;
   leave();
 }
 

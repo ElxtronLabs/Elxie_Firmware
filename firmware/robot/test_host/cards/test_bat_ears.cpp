@@ -103,8 +103,13 @@ static void peekaboo() {
   dist(US_MAX_CM); step(1200);
   assert(rolling() && lastBig == "Peekaboo! 1/3");
   show(12);
-  show(5);  // too close: not counted
-  assert(lastBig == "Peekaboo! 2/3" || lastBig == "Too close!");
+  show(5);  // pushed in too close: a safety stop, not counted, and no rolling on by itself
+  assert(lastBig == "Too close!" && still());
+  step(2000);
+  assert(still());
+  tap();
+  step(1200);
+  assert(rolling());
   show(18);
   assert(lastBig == "2 different things?" && still());
   tap();  // yes
@@ -196,13 +201,34 @@ static void silly_rules() {
     dist(15); step(20);
     if (k < 2) assert(rolling());  // beep / face: ELXIE goes on rolling ...
     else assert(turns == turnsBefore + 1);  // spin: turns away
-    if (k < 2) { dist(6); step(20); assert(still()); }  // ... and the safety stop holds it at 8 cm
+    if (k < 2) { dist(6); step(20); assert(still() && lastBig == "Too close!"); }  // ... safety stop at 8 cm
     dist(US_MAX_CM); step(1500);
+    if (k < 2) assert(still());  // waits for the child: never rolls on by itself after a safety stop
     if (k < 2) { press(REMOTE_BTN_B); step(50); }  // back to the picker
   }
   step(4800);
   assert(store.best[13] == 3 && left);
   printf("3.4 Silly Rules: *** saved\n");
+}
+
+static void blocked_spin_does_not_count() {
+  store.best[13] = 0;
+  openMission(14);
+  step(3000);
+  for (int k = 0; k < 3; k++) { joy(100); step(50); joy(0); step(50); }  // SPIN
+  assert(lastBig == "< SPIN >");
+  press(REMOTE_BTN_A);
+  step(2600);
+  assert(rolling());
+  motion.guardActive_ = true;  // the cliff guard holds the wheels during the turn
+  dist(15); step(600);
+  motion.guardActive_ = false;
+  dist(US_MAX_CM); step(1500);
+  assert(store.best[13] == 0 && lastSmall != "* earned! keep going");
+  press(REMOTE_BTN_B); step(50);
+  press(REMOTE_BTN_B); step(100);  // leave with nothing: nothing saved
+  assert(left && store.best[13] == 0);
+  store.best[13] = 3;
 }
 
 static void treasure_guard_and_app_rule() {
@@ -251,6 +277,7 @@ int main() {
   freeze();
   teach_stop();
   silly_rules();
+  blocked_spin_does_not_count();
   treasure_guard_and_app_rule();
   locks_and_app_refusals();
   printf("bat ears tests passed\n");

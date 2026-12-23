@@ -11,7 +11,8 @@ namespace mission
 // rule is sent and RULE_FIRED each time the rule's action was done.
 //
 //   RULE_SET     -> RULE_OK (arg: action), or RULE_REFUSED in 3.3 for anything but STOP.
-//   RULE_FIRED   counts only for the accepted rule's action -> RULE_TRIGGERED (arg below).
+//   RULE_FIRED   counts only for the accepted rule's action, and only when the robot says it was
+//                performed -> RULE_TRIGGERED (arg below); a blocked action -> RULE_BLOCKED, no count.
 //   3.3  arg = triggers. ★ the first trigger. From the second on: SENSE_ASK "a different thing?";
 //        ★★★ when the child answers yes.
 //   3.4  arg = different actions other than STOP that have triggered (STOP does not count).

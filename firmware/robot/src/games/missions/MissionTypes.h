@@ -96,13 +96,16 @@ struct SenseEvent
     {
         NONE,
         RULE_SET,   // action: the child sent a rule (robot menu or app)
-        RULE_FIRED, // action: ELXIE saw something in front and did the rule's action
+        RULE_FIRED, // action: ELXIE saw something in front and did the rule's action (see performed)
         ANSWER,     // yes: "did you use a different thing?"
         LEAVE       // the child left the mission: finish with the stars earned so far
     };
     Kind kind = Kind::NONE;
     RuleAction action = RuleAction::NONE;
     bool yes = false;
+    // RULE_FIRED: the action was carried out to the end. False: it was blocked or cut short (a spin
+    // held by the cliff guard, or stopped by a safety stop); it earns nothing.
+    bool performed = true;
 };
 
 // What the robot observed since the last step. Wheel values are what the motion gate let through
@@ -171,6 +174,7 @@ enum class FeedbackKind : uint8_t
     RULE_OK,          // 3.3-3.5: the rule is accepted and runs; arg = RuleAction
     RULE_REFUSED,     // 3.3: only STOP for the first rule; arg = RuleAction
     RULE_TRIGGERED,   // the rule fired and counted; arg = the mission's count (see Mission3xRules)
+    RULE_BLOCKED,     // the rule fired but its action was blocked or cut short; arg = RuleAction
     SENSE_ASK,        // ask "did you use a different thing?" (pat = yes)
     SENSE_STARS       // arg: stars earned so far in this attempt (1 or 3)
 };

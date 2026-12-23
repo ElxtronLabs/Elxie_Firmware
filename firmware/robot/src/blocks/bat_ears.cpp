@@ -55,12 +55,13 @@ static bool isGuard() { return g_index == 4; }
 // One event per control tick goes into the next observation.
 static SenseEvent g_pending;
 static bool g_hasPending = false;
-static bool queue(SenseEvent::Kind k, RuleAction a = RuleAction::NONE, bool yes = false) {
+static bool queue(SenseEvent::Kind k, RuleAction a = RuleAction::NONE, bool yes = false, bool performed = true) {
   if (g_hasPending) return false;
   g_pending = SenseEvent();
   g_pending.kind = k;
   g_pending.action = a;
   g_pending.yes = yes;
+  g_pending.performed = performed;
   g_hasPending = true;
   return true;
 }
@@ -84,7 +85,9 @@ static uint32_t g_farSince = 0, g_resumeAt = 0, g_rollSince = 0, g_legEnd = 0;
 static bool g_fwd = true;
 static bool g_inAction = false;   // a spin is running
 static uint32_t g_actionToken = 0;
-static bool g_firePending = false;
+static bool g_firePending = false;   // a RULE_FIRED report waits for the queue
+static bool g_firePerformed = true;  // ... and whether its action was carried out
+static bool g_spinBlocked = false;   // the cliff guard held the wheels during the spin
 
 // ---- screens: a base screen per state, and short messages over it
 static char g_status[24] = "";  // the base screen's big line in PLAY / RUN
@@ -157,7 +160,7 @@ static void notice(const char* big, const char* small, uint32_t ms) {  // then b
 
 
 static void resetBehaviour() {
-  g_holding = g_red = g_farPending = g_inAction = g_firePending = false;
+  g_holding = g_red = g_farPending = g_inAction = g_firePending = g_spinBlocked = false;
   g_armed = true;
   g_resumeAt = 0;
   g_fwd = true;
@@ -180,6 +183,7 @@ static void roll(uint32_t now) {  // drive forward slowly (or start the Freeze! 
 
 static void toWait(const char* big, const char* small, uint8_t fx) {
   motion.stop();
+  if (g_inAction) queue(SenseEvent::Kind::RULE_FIRED, g_rule, false, false);  // a spin cut short: no count
   g_inAction = false;
   face.message(big, small);
   if (fx) sound.playEffect(fx);
@@ -220,6 +224,9 @@ static void openPicker() {
 
 static void doAction(RuleAction a) {  // the rule's THEN part
   Serial.printf("[BatEars] rule fired: %s\n", kActionName[(uint8_t)a]);
+  g_firePending = a != RuleAction::SPIN;  // a spin is reported when it has finished
+  g_firePerformed = true;
+  g_spinBlocked = false;
   if (isGuard()) {
     switch (a) {
       case RuleAction::STOP:
@@ -282,15 +289,22 @@ static void behave(uint32_t now) {
   // Safety first: never closer than BAT_SAFETY_CM going forward, whatever the rule is.
   const bool forward = motion.outLeft() > 0.5f || motion.outRight() > 0.5f;
   if (!isGuard() && !g_inAction && !g_holding && forward && d <= BAT_SAFETY_CM) {
-    motion.stop();
-    g_holding = true;
-    g_resumeAt = 0;
+    // Interrupted motion never resumes by itself: the child goes on with a tap or A.
     Serial.println("[BatEars] safety stop");
+    toWait("Too close!", "tap or A: go on", sfx::ERROR);
+    return;
   }
 
+  if (g_firePending && queue(SenseEvent::Kind::RULE_FIRED, g_rule, false, g_firePerformed)) g_firePending = false;
+
   if (g_inAction) {  // a spin
+    if (motion.guardActive()) g_spinBlocked = true;
     if (!motion.done(g_actionToken)) return;
     g_inAction = false;
+    g_firePending = true;
+    g_firePerformed = !g_spinBlocked;
+    if (g_spinBlocked) flash("Can't spin", "edge in the way", sfx::ERROR, 1500);
+    if (g_firePending && queue(SenseEvent::Kind::RULE_FIRED, g_rule, false, g_firePerformed)) g_firePending = false;
     if (!isGuard()) roll(now);
     return;
   }
@@ -299,11 +313,10 @@ static void behave(uint32_t now) {
     if (clear) g_armed = true;
     if (g_armed && near) {
       g_armed = false;
-      g_firePending = true;
       g_rollSince = now;
       doAction(g_rule);
+      if (g_firePending && queue(SenseEvent::Kind::RULE_FIRED, g_rule, false, g_firePerformed)) g_firePending = false;
     }
-    if (g_firePending && queue(SenseEvent::Kind::RULE_FIRED, g_rule)) g_firePending = false;
     if (g_inAction) return;
   } else if (!g_holding && near) {  // 3.1 / 3.2: stop for it
     motion.stop();
@@ -414,6 +427,9 @@ static void stepRunner(uint32_t now) {
         enterPlayOrRun(now);
         snprintf(small, sizeof small, "IF thing THEN %s", kActionName[f.arg <= 4 ? f.arg : 0]);
         flash("Rule sent!", small, sfx::LEVELUP, 1500);
+        break;
+      case FeedbackKind::RULE_BLOCKED:
+        Serial.printf("[BatEars] %s blocked: not counted\n", kActionName[f.arg <= 4 ? f.arg : 0]);
         break;
       case FeedbackKind::RULE_REFUSED:
         g_ruleSent = false;

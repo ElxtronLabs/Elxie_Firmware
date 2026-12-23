@@ -1,4 +1,6 @@
-# Adventure 3 rules from the app (contract 0.4.0)
+# Adventure 3 rules from the app (contract 0.4.0) — PROPOSAL
+
+> Status: proposed by firmware on `feat/adventure-3`, **not agreed with the app team**. Their Adventure 3 requirements report (23 Dec 2026) asks for agreed shapes first, with a rule revision bound to the mission attempt, separate Send and Run, and robot-to-app trigger/result events. Treat this as a starting point for that discussion.
 
 Missions 3.3–3.5 of the Game Guide (*Teach ELXIE to Stop*, *Silly Rules*, *Treasure Guard*) have the child build one rule:
 **IF** something is in front **THEN** stop / beep / show a face / spin.

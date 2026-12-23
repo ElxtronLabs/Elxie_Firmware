@@ -36,11 +36,12 @@ struct SenseSim : Sim
         self = true;
         CHECK(run.phase() == Phase::RUNNING);
     }
-    void event(SenseEvent::Kind k, RuleAction a = RuleAction::NONE, bool yes = false)
+    void event(SenseEvent::Kind k, RuleAction a = RuleAction::NONE, bool yes = false, bool performed = true)
     {
         pending.kind = k;
         pending.action = a;
         pending.yes = yes;
+        pending.performed = performed;
         stepOnce(0, 0);
     }
     // ELXIE rolls, something appears at `cm`; ELXIE stops (or not) and it stays `holdMs`, then goes.
@@ -243,6 +244,9 @@ void silly_rules()
     s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::STOP); // STOP does not count here
     CHECK(s.lastArg(FeedbackKind::RULE_TRIGGERED) == 0 && s.count(FeedbackKind::SENSE_STARS) == 0);
     s.event(SenseEvent::Kind::RULE_SET, RuleAction::SPIN);
+    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::SPIN, false, false); // the spin was blocked: no count
+    CHECK(s.lastArg(FeedbackKind::RULE_BLOCKED) == (int)RuleAction::SPIN && s.count(FeedbackKind::RULE_TRIGGERED) == 1 &&
+          s.count(FeedbackKind::SENSE_STARS) == 0);
     s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::BEEP); // a stale report of another rule: ignored
     CHECK(s.lastArg(FeedbackKind::RULE_TRIGGERED) == 0);
     s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::SPIN);

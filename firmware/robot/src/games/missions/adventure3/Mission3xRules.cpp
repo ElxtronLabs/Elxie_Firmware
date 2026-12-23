@@ -117,7 +117,10 @@ MissionStep Mission3xRules::step(Ms now, const Observation &obs)
         if (rule_ != RuleAction::NONE && e.action == rule_)
         {
             lastProgress_ = now;
-            fired(out);
+            if (e.performed)
+                fired(out);
+            else
+                out.add(FeedbackKind::RULE_BLOCKED, (uint8_t)e.action); // only a finished action counts
         }
         break;
     case SenseEvent::Kind::ANSWER:
