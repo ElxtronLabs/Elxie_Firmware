@@ -41,6 +41,8 @@ void openCardMagic(uint8_t missionId);
 // The mission engine's ports for Card Magic (same as the MissionHost's; null = unavailable).
 void setMissionPorts(mission::ProfilePort* profile, mission::ProgressPort* progress);
 bool missionSavePending();  // a Card Magic result is still being saved (profile switches wait)
+// Adventure 4 (Road Runner): from the Games menu. missionId = mission::MissionId (16..22 = 4.1..4.7).
+void openRoadRunner(uint8_t missionId);
 // USB serial factory commands (calmag, compass?, tilttest, tilt). Returns false if the
 // line is not one of them. See docs/BLOCKS_README.md.
 bool serialCommand(const char* line);

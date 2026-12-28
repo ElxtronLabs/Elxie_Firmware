@@ -1,0 +1,537 @@
+#include "road_runner.h"
+
+#include <math.h>
+#include <stdio.h>
+
+#include "../games/missions/MissionRunner.h"
+#include "../games/missions/adventure4/Adventure4Config.h"
+#include "blocks_config.h"
+#include "face.h"
+#include "lights.h"
+#include "motion.h"
+#include "platform.h"
+#include "remote_link.h"
+#include "sensor_hub.h"
+#include "sound.h"
+#include "vm/opcodes_gen.h"
+
+namespace roadrun {
+
+namespace en = elx::enums;
+namespace mcfg = mission::cfg;
+using mission::FeedbackKind;
+using mission::MissionId;
+using mission::MissionRunner;
+using mission::Phase;
+using mission::RoadEnd;
+using mission::RoadEvent;
+
+// ---- the seven missions
+struct Info {
+  const char* id;
+  const char* title;
+  const char* goal;
+};
+static const Info kInfo[7] = {
+    {"4.1", "Follow the Line", "follow, then lift me"},
+    {"4.2", "Round and Round", "one lap of the circle"},
+    {"4.3", "Build a Road", "tape road to a pad"},
+    {"4.4", "Road Repair", "lost? fix the road"},
+    {"4.5", "Too Fast!", "big circle, 3 speeds"},
+    {"4.6", "Twisty Turn", "small circle, speeds"},
+    {"4.7", "My Road Trip", "your road to the pad"},
+};
+static const char* const kSpeedName[4] = {"-", "Slow", "Medium", "Fast"};
+static const uint8_t kSpeedPct[4] = {0, ROAD_SPEED_SLOW, ROAD_SPEED_MEDIUM, ROAD_SPEED_FAST};
+
+enum State : uint8_t { OFF, NOTICE, PREP, READY, RUN, AFTER, ASK, DONE };
+static State g_state = OFF;
+static bool g_leave = false, g_leaving = false, g_ready = false;
+static MissionRunner g_runner;
+static uint8_t g_index = 0;  // 0..6 = 4.1..4.7
+static uint8_t g_speed = 1;  // 1 slow .. 3 fast
+
+static bool pickSpeed() { return g_index == 4 || g_index == 5; }
+
+// ---- events for the mission: a few may come in one tick (END, then ANSWER); one per step goes out
+static RoadEvent g_fifo[4];
+static uint8_t g_fifoN = 0;
+static bool queue(const RoadEvent& e) {
+  if (g_fifoN >= 4) return false;
+  g_fifo[g_fifoN++] = e;
+  return true;
+}
+static bool queueKind(RoadEvent::Kind k, bool yes = false) {
+  RoadEvent e;
+  e.kind = k;
+  e.yes = yes;
+  return queue(e);
+}
+
+// ---- input (fresh presses only)
+static bool g_prevTouch = true, g_ignoreTouch = true, g_prevA = true, g_prevB = true, g_joyLatch = true;
+static uint32_t g_abMs = 0, g_liftMs = 0;
+static void resetInput() {
+  g_prevTouch = g_ignoreTouch = sensors.state().touch[0];
+  g_prevA = remote.button(REMOTE_BTN_A) || remote.button(REMOTE_BTN_STICK);
+  g_prevB = remote.button(REMOTE_BTN_B);
+  g_joyLatch = true;
+}
+
+// ---- screens
+static char g_status[24] = "";
+static uint32_t g_until = 0;
+static bool g_overlay = false;
+static bool g_lastSeen = false;  // READY: the line under ELXIE (redraw on change)
+
+static void drawBase() {
+  char big[24], small[32];
+  switch (g_state) {
+    case READY:
+      if (pickSpeed()) {
+        snprintf(big, sizeof big, "< %s >", kSpeedName[g_speed]);
+        face.message(big, sensors.state().lineSeen ? "pat to go" : "put me on the road");
+      } else {
+        face.message(sensors.state().lineSeen ? "Pat to go" : "Put me on", sensors.state().lineSeen ? kInfo[g_index].goal : "the road");
+      }
+      break;
+    case RUN:
+      snprintf(small, sizeof small, "%s%s%s", pickSpeed() ? kSpeedName[g_speed] : "", pickSpeed() ? "  " : "", "B: stop");
+      face.message(g_status[0] ? g_status : "Following...", small);
+      break;
+    default:
+      break;
+  }
+}
+
+static void flash(const char* big, const char* small, uint8_t fx, uint32_t ms) {
+  face.message(big, small);
+  if (fx) sound.playEffect(fx);
+  g_until = millis() + ms;
+  g_overlay = true;
+}
+
+static void notice(const char* big, const char* small, uint32_t ms) {  // then back to the menu
+  motion.stop();
+  lights.off();
+  face.message(big, small);
+  g_state = NOTICE;
+  g_until = millis() + ms;
+}
+
+static void toReady() {
+  motion.stop();
+  lights.off();
+  g_overlay = false;
+  g_state = READY;
+  g_lastSeen = sensors.state().lineSeen;
+  drawBase();
+}
+
+// ---- a run
+static uint32_t g_runStart = 0, g_lostSince = 0, g_padSince = 0, g_straightSince = 0;
+static bool g_lostPending = false, g_padPending = false, g_straightPending = false;
+static float g_yaw0 = 0, g_refYaw = 0;
+static uint8_t g_curves = 0;
+static uint32_t g_followToken = 0;
+
+static void startRun(uint32_t now) {
+  const SensorState& s = sensors.state();
+  RoadEvent e;
+  e.kind = RoadEvent::Kind::START;
+  e.speed = g_speed;
+  if (!queue(e)) return;
+  g_runStart = g_straightSince = now;
+  g_lostPending = g_padPending = false;
+  g_straightPending = true;
+  g_yaw0 = g_refYaw = s.yaw;
+  g_curves = 0;
+  g_status[0] = 0;
+  g_followToken = motion.followLine(kSpeedPct[g_speed], 600);
+  lights.effect(en::effect::CHASE, 0x00C0FF);
+  g_overlay = false;
+  g_state = RUN;
+  drawBase();
+  Serial.printf("[RoadRunner] run %s at %s (%u%%)\n", kInfo[g_index].id, kSpeedName[g_speed], (unsigned)kSpeedPct[g_speed]);
+}
+
+static void closeCurve() {  // a turn of ROAD_CURVE_MIN_DEG since the last straight is a curve
+  const float yaw = sensors.state().yaw;
+  if (fabsf(yaw - g_refYaw) >= (float)mcfg::ROAD_CURVE_MIN_DEG && g_curves < 255) {
+    g_curves++;
+    Serial.printf("[RoadRunner] curve %u\n", (unsigned)g_curves);
+  }
+  g_refYaw = yaw;
+}
+
+static void endRun(uint32_t now, RoadEnd how) {
+  motion.stop();
+  closeCurve();
+  RoadEvent e;
+  e.kind = RoadEvent::Kind::END;
+  e.end = how;
+  const uint32_t until = how == RoadEnd::LOST && g_lostPending ? g_lostSince : now;  // following time, not the search
+  e.followMs = until - g_runStart;
+  queue(e);  // the FIFO has room: one START at most is ahead of it
+  lights.off();
+  Serial.printf("[RoadRunner] run end %u after %lu ms, turned %ld deg, %u curves\n", (unsigned)how,
+                (unsigned long)e.followMs, (long)lroundf(sensors.state().yaw - g_yaw0), (unsigned)g_curves);
+  g_state = AFTER;
+  g_overlay = false;
+  switch (how) {
+    case RoadEnd::LOST:
+      face.show(en::face::DIZZY);
+      face.message("I'm lost!", "put me on the road");
+      sound.playEffect(sfx::SAD);
+      break;
+    case RoadEnd::FINISH:
+      face.message("Finish!", "");
+      sound.playEffect(sfx::HAPPY);
+      lights.effect(en::effect::PULSE, 0x00FF40);
+      break;
+    case RoadEnd::STOPPED: face.message("Stopped", ""); break;
+    default: break;  // SAFETY: the caller shows why
+  }
+  g_until = now + 2200;
+}
+
+static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
+  const SensorState& s = sensors.state();
+  // safety first (nothing resumes by itself: the next run starts from Ready)
+  g_abMs = (a && b) ? g_abMs + dtMs : 0;
+  const bool driving = fabsf(motion.outLeft()) > 5.0f || fabsf(motion.outRight()) > 5.0f;
+  const bool tilted = s.imuOk && (fabsf(s.pitch) > LIFT_STOP_DEG || fabsf(s.roll) > LIFT_STOP_DEG || s.accelZ < -0.3f);
+  g_liftMs = (driving && tilted) ? g_liftMs + dtMs : 0;
+  if (g_abMs >= REMOTE_STOP_HOLD_MS) {
+    endRun(now, RoadEnd::SAFETY);
+    face.message("Stopped", "A+B");
+    sound.playEffect(sfx::ERROR);
+    return;
+  }
+  if (g_liftMs >= LIFT_STOP_MS) {
+    endRun(now, RoadEnd::SAFETY);
+    face.message("Put me down", "");
+    sound.playEffect(sfx::ERROR);
+    return;
+  }
+  if (s.distanceCm <= ROAD_SAFETY_CM) {
+    endRun(now, RoadEnd::SAFETY);
+    face.message("Too close!", "something in front");
+    sound.playEffect(sfx::ERROR);
+    return;
+  }
+  if (bPress) {
+    endRun(now, RoadEnd::STOPPED);
+    return;
+  }
+  // lost: no line for ROAD_LOST_MS
+  if (!s.lineSeen) {
+    if (!g_lostPending) {
+      g_lostPending = true;
+      g_lostSince = now;
+    }
+    if (now - g_lostSince >= ROAD_LOST_MS) {
+      endRun(now, RoadEnd::LOST);
+      return;
+    }
+  } else {
+    g_lostPending = false;
+  }
+  // finish pad: most sensors on black
+  uint8_t black = 0;
+  for (uint8_t i = 0; i < 8; ++i) black += sensors.lineAt(i) ? 1 : 0;
+  if (black >= ROAD_PAD_SENSORS && now - g_runStart >= ROAD_START_MS) {
+    if (!g_padPending) {
+      g_padPending = true;
+      g_padSince = now;
+    }
+    if (now - g_padSince >= ROAD_PAD_MS) {
+      endRun(now, RoadEnd::FINISH);
+      return;
+    }
+  } else {
+    g_padPending = false;
+  }
+  // curves: a turn between two straights
+  if (fabsf(s.gyroZ) < ROAD_STRAIGHT_DPS) {
+    if (!g_straightPending) {
+      g_straightPending = true;
+      g_straightSince = now;
+    } else if (now - g_straightSince >= ROAD_STRAIGHT_MS) {
+      closeCurve();
+      g_straightSince = now;  // keep the reference fresh along the straight
+    }
+  } else {
+    g_straightPending = false;
+  }
+  if (motion.done(g_followToken)) endRun(now, RoadEnd::STOPPED);  // the follow job ended by itself (10 min limit)
+}
+
+static void showHint() {
+  switch (g_index) {
+    case 0: flash("Follow me!", "then lift me off", sfx::BEEP, 2500); break;
+    case 1: flash("Round we go", "put me on the circle", sfx::BEEP, 2500); break;
+    case 3: flash("Lost?", "fix the road, try again", sfx::BEEP, 2500); break;
+    case 4:
+    case 5: flash("Try a speed", "joystick, then pat", sfx::BEEP, 2500); break;
+    default: flash("Build a road", "end it on a pad", sfx::BEEP, 2500); break;
+  }
+}
+
+// ---- the mission engine: one step per control tick
+static void stepRunner(uint32_t now) {
+  const SensorState& s = sensors.state();
+  mission::Observation obs;
+  obs.leftOut = (int16_t)lroundf(motion.outLeft() * 2.55f);
+  obs.rightOut = (int16_t)lroundf(motion.outRight() * 2.55f);
+  obs.touch = s.touch[0];
+  obs.distanceCm = s.distanceCm >= US_MAX_CM ? (int16_t)-1 : (int16_t)lroundf(s.distanceCm < 1.0f ? 1.0f : s.distanceCm);
+  obs.road.following = g_state == RUN;
+  obs.road.speed = g_speed;
+  obs.road.turnDeg = g_state == RUN ? (int32_t)lroundf(s.yaw - g_yaw0) : 0;
+  obs.road.curves = g_curves;
+  if (g_fifoN) {
+    obs.roadEvent = g_fifo[0];
+    for (uint8_t i = 1; i < g_fifoN; ++i) g_fifo[i - 1] = g_fifo[i];
+    g_fifoN--;
+  }
+  const mission::StepResult r = g_runner.step(now, obs);
+
+  bool ask = false;
+  for (uint8_t i = 0; i < r.feedbackCount; ++i) {
+    const mission::Feedback& f = r.feedback[i];
+    char big[24], small[32];
+    switch (f.kind) {
+      case FeedbackKind::INVITE:
+        snprintf(big, sizeof big, "%s %s", kInfo[g_index].id, kInfo[g_index].title);
+        face.message(big, kInfo[g_index].goal);
+        sound.playEffect(sfx::LEVELUP);
+        g_until = now + 2500;
+        break;
+      case FeedbackKind::ROAD_GOAL:
+        snprintf(g_status, sizeof g_status, "%u s! Now lift me", (unsigned)f.arg);
+        sound.playEffect(sfx::HAPPY);
+        if (g_state == RUN && !g_overlay) drawBase();
+        break;
+      case FeedbackKind::ROAD_LAP:
+        snprintf(g_status, sizeof g_status, "Lap %u!", (unsigned)f.arg);
+        sound.playEffect(sfx::HAPPY);
+        Serial.printf("[RoadRunner] lap %u\n", (unsigned)f.arg);
+        if (g_state == RUN && !g_overlay) drawBase();
+        break;
+      case FeedbackKind::ROAD_FINISH:
+        snprintf(small, sizeof small, "%u s on the road", (unsigned)f.arg);
+        face.message("Finish!", small);
+        break;
+      case FeedbackKind::ROAD_LOST:
+        if (g_index == 3) face.message("I'm lost!", "now fix the road");
+        else if (pickSpeed()) face.message("Too fast!", "try a slower speed");
+        break;
+      case FeedbackKind::ROAD_TRY: break;  // the run's own screen says enough
+      case FeedbackKind::ROAD_ASK: ask = true; break;
+      case FeedbackKind::ROAD_STARS:
+        if (f.arg < 3) {
+          face.message("Well done!", "* earned! keep going");
+          sound.playEffect(sfx::LEVELUP);
+          if (g_state == AFTER) g_until = now + 2500;
+        }
+        Serial.printf("[RoadRunner] stars so far: %u\n", (unsigned)f.arg);
+        break;
+      case FeedbackKind::HINT_NUDGE:
+        if (g_state == READY) showHint();
+        break;
+      case FeedbackKind::CELEBRATE:
+        snprintf(small, sizeof small, "%.*s saved", (int)(f.arg > 3 ? 3 : f.arg), "***");
+        face.message(g_index == 6 ? "ELXIE Licence!" : "Well done!", small);
+        if (f.arg >= 3 || g_index == 6) {
+          sound.playMelody(3);  // victory
+          lights.effect(en::effect::RAINBOW, 0);
+        } else {
+          sound.playEffect(sfx::LEVELUP);
+          lights.effect(en::effect::PULSE, 0x00FF40);
+        }
+        g_state = DONE;
+        g_until = now + (g_index == 6 ? 6000 : 4000);
+        break;
+      case FeedbackKind::SAVE_PROBLEM: face.message("Oops", "Can't save"); break;
+      default: break;
+    }
+  }
+  if (ask && g_state != DONE) {
+    if (g_state == RUN) endRun(now, RoadEnd::STOPPED);
+    face.message(g_index == 0 ? "A different spot?" : "A different fix?", "pat = yes  B = no");
+    sound.playEffect(sfx::BEEP);
+    g_state = ASK;
+    g_until = now + ROAD_ASK_MS;
+    resetInput();
+  }
+
+  switch (r.phase) {
+    case Phase::RUNNING:
+      if (g_leaving && !g_fifoN) {  // left with no stars: nothing to save
+        g_runner.cancel(now);
+        g_leaving = false;
+        g_leave = true;
+      }
+      break;
+    case Phase::EVALUATING:
+      g_leaving = false;
+      if (g_state != DONE && g_state != NOTICE) {
+        motion.stop();
+        face.message("Saving...", "");
+        g_state = DONE;
+        g_until = now + 60000;  // the CELEBRATE (or the failure) decides
+      }
+      break;
+    case Phase::COMPLETED:
+      if (g_state == DONE && (int32_t)(now - g_until) >= 0) g_leave = true;
+      break;
+    case Phase::CANCELLED:
+      if (g_state != NOTICE && g_state != OFF) notice("Mission ended", "", 2000);
+      break;
+    case Phase::FAILED:
+      if (g_state != NOTICE && g_state != OFF) notice("Oops", "Can't save", 3000);
+      break;
+    default:
+      break;
+  }
+}
+
+// ---- public
+void begin(mission::ProfilePort* profile, mission::ProgressPort* progress) {
+  g_ready = profile && progress;
+  g_runner.begin(profile, progress);
+}
+
+bool active() { return g_state != OFF; }
+bool savePending() { return g_runner.phase() == Phase::EVALUATING; }
+
+bool takeLeave() {
+  const bool r = g_leave;
+  g_leave = false;
+  return r;
+}
+
+void start(uint8_t missionId) {
+  g_leave = g_leaving = false;
+  g_fifoN = 0;
+  g_status[0] = 0;
+  g_overlay = false;
+  g_speed = 1;
+  resetInput();
+  lights.off();
+  if (missionId < (uint8_t)MissionId::M4_1 || missionId > (uint8_t)MissionId::M4_7 || !g_ready) {
+    g_state = PREP;
+    notice("Not available", "missions need a profile", 2500);
+    return;
+  }
+  g_index = (uint8_t)(missionId - (uint8_t)MissionId::M4_1);
+  const MissionRunner::BeginResult b = g_runner.startAttempt(static_cast<MissionId>(missionId), millis());
+  Serial.printf("[RoadRunner] start %s: %d\n", kInfo[g_index].id, (int)b);
+  g_state = PREP;
+  switch (b) {
+    case MissionRunner::BeginResult::OK: g_until = millis() + 2500; break;
+    case MissionRunner::BeginResult::LOCKED: notice("Locked", "finish Adventure 3", 2500); break;
+    case MissionRunner::BeginResult::NO_PROFILE: notice("Who's playing?", "select a profile", 2500); break;
+    case MissionRunner::BeginResult::BUSY: notice("Wait", "still saving", 2000); break;
+    default: notice("Oops", "can't load progress", 2500); break;
+  }
+}
+
+void end() {
+  if (g_state == OFF) return;
+  motion.stop();
+  if (g_runner.phase() == Phase::PREPARING || g_runner.phase() == Phase::RUNNING) g_runner.cancel(millis());
+  lights.off();
+  g_state = OFF;
+  Serial.println("[RoadRunner] Road Runner off");
+}
+
+void service() {
+  if (g_state == OFF && g_runner.phase() == Phase::EVALUATING) g_runner.step(millis(), mission::Observation());
+}
+
+void onCard(int8_t) {}
+
+void tick(uint32_t dtMs) {
+  if (g_state == OFF) return;
+  const uint32_t now = millis();
+  const SensorState& s = sensors.state();
+
+  const bool touch = s.touch[0];
+  if (!touch) g_ignoreTouch = false;
+  const bool touchPress = touch && !g_prevTouch && !g_ignoreTouch;
+  const bool a = remote.button(REMOTE_BTN_A) || remote.button(REMOTE_BTN_STICK);
+  const bool b = remote.button(REMOTE_BTN_B);
+  const bool aPress = a && !g_prevA && !b;
+  const bool bPress = b && !g_prevB && !a;
+  g_prevTouch = touch;
+  g_prevA = a;
+  g_prevB = b;
+  const int8_t jx = remote.joyX();
+  int8_t joyStep = 0;
+  if (!g_joyLatch && (jx > 60 || jx < -60)) {
+    g_joyLatch = true;
+    joyStep = jx > 0 ? 1 : -1;
+  } else if (jx > -30 && jx < 30) {
+    g_joyLatch = false;
+  }
+
+  if (g_overlay && (g_state == READY || g_state == RUN) && (int32_t)(now - g_until) >= 0) {
+    g_overlay = false;
+    drawBase();
+  }
+
+  switch (g_state) {
+    case NOTICE:
+      if ((int32_t)(now - g_until) >= 0) g_leave = true;
+      return;
+    case PREP:
+      if (bPress) {
+        g_runner.cancel(now);
+        g_leave = true;
+        return;
+      }
+      if (g_runner.phase() == Phase::RUNNING && (int32_t)(now - g_until) >= 0) toReady();
+      break;
+    case READY:
+      if (bPress) {
+        if (queueKind(RoadEvent::Kind::LEAVE)) g_leaving = true;
+      } else if (joyStep && pickSpeed()) {
+        g_speed = (uint8_t)((g_speed - 1 + 3 + joyStep) % 3 + 1);
+        sound.playEffect(sfx::BEEP);
+        g_overlay = false;
+        drawBase();
+      } else if (aPress || touchPress) {
+        if (!s.lineSeen) flash("I can't see", "the road under me", sfx::ERROR, 1500);
+        else startRun(now);
+      } else if (!g_overlay && s.lineSeen != g_lastSeen) {
+        g_lastSeen = s.lineSeen;
+        drawBase();
+      }
+      break;
+    case RUN:
+      runTick(now, bPress, a, b, dtMs);
+      break;
+    case AFTER:
+      if ((int32_t)(now - g_until) >= 0) toReady();
+      break;
+    case ASK:  // pat (or A) = yes; B or no pat in ROAD_ASK_MS = no
+      if (touchPress || aPress) {
+        if (queueKind(RoadEvent::Kind::ANSWER, true)) toReady();
+      } else if (bPress || (int32_t)(now - g_until) >= 0) {
+        if (queueKind(RoadEvent::Kind::ANSWER, false)) {
+          toReady();
+          flash(g_index == 0 ? "Another spot!" : "Another fix!", "then pat to go", sfx::BEEP, 2000);
+        }
+      }
+      break;
+    case DONE:
+    case OFF:
+      break;
+  }
+  stepRunner(now);
+  if (g_state == RUN && g_runner.phase() != Phase::RUNNING) motion.stop();
+}
+
+}  // namespace roadrun

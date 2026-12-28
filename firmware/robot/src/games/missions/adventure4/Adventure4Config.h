@@ -1,0 +1,27 @@
+#ifndef ADVENTURE4_CONFIG_H
+#define ADVENTURE4_CONFIG_H
+
+#include <stdint.h>
+
+#include "../MissionConfig.h"
+
+// Adventure 4 (Road Builders) mission values. Starting values, none validated on the robot.
+// The robot side (src/blocks/road_runner) measures the runs; these decide what counts.
+
+namespace mission
+{
+namespace cfg
+{
+constexpr uint32_t ROAD_GOAL_MS = 15000;    // 4.1: follow the line this long in one run ("the set time")
+constexpr uint32_t ROAD_MIN_MS = 2000;      // a run must have followed this long for a finish or a
+                                            // "left the road" to count (not just put down and picked up)
+constexpr int32_t ROAD_LAP_DEG = 350;       // a lap: the heading turned this far while following
+constexpr uint8_t ROAD_LAPS_BONUS = 3;      // 4.2 bonus: laps in one run
+constexpr uint16_t ROAD_LONGER_PCT = 150;   // 4.3 bonus: a finish that took this % of the first one's time
+constexpr int32_t ROAD_CURVE_MIN_DEG = 45;  // robot side: a turn this big while following is a curve
+constexpr uint8_t ROAD_CURVES_BONUS = 3;    // 4.7 bonus: curves on the road
+constexpr uint8_t ROAD_SPEEDS = 3;          // 1 slow, 2 medium, 3 fast
+} // namespace cfg
+} // namespace mission
+
+#endif // ADVENTURE4_CONFIG_H

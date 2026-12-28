@@ -1,6 +1,7 @@
 #include "MissionHost.h"
 
 #include "../blocks/face.h"
+#include "missions/Progression.h"
 
 using namespace mission;
 
@@ -67,6 +68,8 @@ bool MissionHost::start(MissionId id)
 {
     if (!available() || active_)
         return false;
+    if (progression::adventureOf(id) != 1)
+        return false; // the other adventures run in Blocks mode (Card Magic, Road Runner), not in GAME mode
     const MissionRunner::BeginResult r = runner_.startAttempt(id, millis());
     if (r != MissionRunner::BeginResult::OK)
     {

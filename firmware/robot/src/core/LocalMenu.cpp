@@ -28,7 +28,14 @@ static constexpr GameEntry GAME_ENTRIES[] = {
     {"2.3 Find the Cake", mission::MissionId::M2_3},
     {"2.4 Guess Where!", mission::MissionId::M2_4},
     {"2.5 Catch the Star", mission::MissionId::M2_5},
-    {"2.6 Dodge the Rock", mission::MissionId::M2_6}
+    {"2.6 Dodge the Rock", mission::MissionId::M2_6},
+    {"4.1 Follow the Line", mission::MissionId::M4_1}, // Adventure 4 (Road Runner) runs in Blocks mode too
+    {"4.2 Round and Round", mission::MissionId::M4_2},
+    {"4.3 Build a Road", mission::MissionId::M4_3},
+    {"4.4 Road Repair", mission::MissionId::M4_4},
+    {"4.5 Too Fast!", mission::MissionId::M4_5},
+    {"4.6 Twisty Turn", mission::MissionId::M4_6},
+    {"4.7 My Road Trip", mission::MissionId::M4_7}
 };
 static constexpr uint8_t GAME_ENTRY_COUNT = sizeof GAME_ENTRIES / sizeof GAME_ENTRIES[0];
 
@@ -37,6 +44,20 @@ static uint8_t entryIndexOf(mission::MissionId id)
     for (uint8_t i = 0; i < GAME_ENTRY_COUNT; i++)
         if (GAME_ENTRIES[i].id == id) return i;
     return 0;
+}
+
+static constexpr uint8_t ADVENTURE_COUNT = 4; // Games: Adventure 1, 2, 3, 4 (3 is on its own branch)
+
+// The first mission of an adventure (its lock is the adventure's lock).
+static mission::MissionId firstMissionOf(uint8_t adventure)
+{
+    switch (adventure)
+    {
+    case 2: return mission::MissionId::M2_1;
+    case 3: return mission::MissionId::M3_1;
+    case 4: return mission::MissionId::M4_1;
+    default: return mission::MissionId::M1_1;
+    }
 }
 
 static uint8_t adventureEntries(uint8_t adventure)
@@ -266,9 +287,14 @@ void LocalMenu::drawCarousel()
             face.carousel("Games", homeicon::GAMES, "Select a profile", 0, 1);
             break;
         }
-        snprintf(gameLabel, sizeof gameLabel, "Adventure %u%s", (unsigned)(selectedIndex % 2 + 1),
-                 selectedIndex % 2 == 1 && !missionUnlocked(entryIndexOf(mission::MissionId::M2_1)) ? " (locked)" : "");
-        face.carousel("Games", homeicon::GAMES, gameLabel, selectedIndex % 2, 2);
+        {
+            const uint8_t adventure = (uint8_t)(selectedIndex % ADVENTURE_COUNT + 1);
+            const char *tag = "";
+            if (!adventureEntries(adventure)) tag = " (soon)";
+            else if (adventure > 1 && !missionUnlocked(entryIndexOf(firstMissionOf(adventure)))) tag = " (locked)";
+            snprintf(gameLabel, sizeof gameLabel, "Adventure %u%s", (unsigned)adventure, tag);
+            face.carousel("Games", homeicon::GAMES, gameLabel, selectedIndex % ADVENTURE_COUNT, ADVENTURE_COUNT);
+        }
         break;
     case MenuScreen::GAME_SELECT:
         if (!missionsOn())
@@ -285,7 +311,9 @@ void LocalMenu::drawCarousel()
                 snprintf(gameLabel, sizeof gameLabel, "%s (locked)", GAME_ENTRIES[e].label);
             else
                 snprintf(gameLabel, sizeof gameLabel, "%s %.*s", GAME_ENTRIES[e].label, (int)(stars > 3 ? 3 : stars), "***");
-            face.carousel(currentAdventure == 2 ? "Adventure 2" : "Adventure 1", homeicon::GAMES, gameLabel,
+            char title[16];
+            snprintf(title, sizeof title, "Adventure %u", (unsigned)currentAdventure);
+            face.carousel(title, homeicon::GAMES, gameLabel,
                           selectedIndex % gameCount(), gameCount());
         }
         break;
@@ -397,7 +425,7 @@ void LocalMenu::handleInput(const InputEvent &event)
     {
         const int16_t x = event.data.joystick.x;
         const uint8_t count = currentScreen == MenuScreen::MAIN_MENU        ? MAIN_MENU_COUNT
-                              : currentScreen == MenuScreen::ADVENTURE_SELECT ? (uint8_t)(missionsOn() ? 2 : 1)
+                              : currentScreen == MenuScreen::ADVENTURE_SELECT ? (uint8_t)(missionsOn() ? ADVENTURE_COUNT : 1)
                                                                               : gameCount();
         if (!navLatched && (x > 80 || x < -80))
         {
@@ -447,10 +475,17 @@ void LocalMenu::selectCurrentItem()
     case MenuScreen::ADVENTURE_SELECT:
         if (missionsOn())
         {
-            const uint8_t adventure = (uint8_t)(selectedIndex % 2 + 1);
-            if (adventure == 2 && !missionUnlocked(entryIndexOf(mission::MissionId::M2_1)))
+            const uint8_t adventure = (uint8_t)(selectedIndex % ADVENTURE_COUNT + 1);
+            if (!adventureEntries(adventure))
             {
-                showMissionNotice("Locked", "finish Adventure 1");
+                showMissionNotice("Coming soon", "not in this firmware");
+                break;
+            }
+            if (adventure > 1 && !missionUnlocked(entryIndexOf(firstMissionOf(adventure))))
+            {
+                char prev[24];
+                snprintf(prev, sizeof prev, "finish Adventure %u", (unsigned)(adventure - 1));
+                showMissionNotice("Locked", prev);
                 break;
             }
             currentAdventure = adventure;
@@ -472,6 +507,12 @@ void LocalMenu::selectCurrentItem()
             { // Card Magic: cards and grid steps run in Blocks mode (remote B comes back here)
                 currentScreen = MenuScreen::GAME_ACTIVE;
                 blocks::openCardMagic(static_cast<uint8_t>(GAME_ENTRIES[e].id));
+                break;
+            }
+            if (mission::progression::adventureOf(GAME_ENTRIES[e].id) == 4)
+            { // Road Runner: ELXIE follows the road by itself, in Blocks mode (remote B comes back here)
+                currentScreen = MenuScreen::GAME_ACTIVE;
+                blocks::openRoadRunner(static_cast<uint8_t>(GAME_ENTRIES[e].id));
                 break;
             }
             RobotCommand cmd;

@@ -9,6 +9,7 @@
 #include "blocks_config.h"
 #include "card_coding.h"
 #include "card_magic.h"
+#include "road_runner.h"
 #include "sensor_hub.h"
 #include "protocol.h"
 #include "robot_host.h"
@@ -439,6 +440,13 @@ void tick(uint32_t dtMs) {
   // ---- Card Magic (Adventure 2 missions: src/blocks/card_magic) likewise
   if (cardmagic::active()) {
     cardmagic::tick(dtMs);
+    g_prevTouch = s.touch[0];
+    g_ignorePress = true;
+    return;
+  }
+  // ---- Road Runner (Adventure 4 missions: src/blocks/road_runner) likewise
+  if (roadrun::active()) {
+    roadrun::tick(dtMs);
     g_prevTouch = s.touch[0];
     g_ignorePress = true;
     return;

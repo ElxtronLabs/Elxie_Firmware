@@ -77,6 +77,43 @@ struct CardEvent
     CardRun run;
 };
 
+// Adventure 4 (Road Builders): ELXIE follows a road by itself; the robot side reports each run.
+enum class RoadEnd : uint8_t
+{
+    NONE = 0,
+    LOST = 1,    // the line was gone (ELXIE left the road, or was lifted off it): "I'm lost"
+    FINISH = 2,  // ELXIE stopped on the finish pad (most line sensors on black)
+    STOPPED = 3, // the child stopped it (remote B)
+    SAFETY = 4   // a safety stop (something in front, A+B, tilt)
+};
+
+// Adventure 4: one event per step. Other missions always see NONE.
+struct RoadEvent
+{
+    enum class Kind : uint8_t
+    {
+        NONE,
+        START,  // a run started (speed: 1 slow, 2 medium, 3 fast)
+        END,    // the run ended (end, followMs = how long it followed the line)
+        ANSWER, // yes: "a different spot?" / "a different fix?"
+        LEAVE   // the child left the mission: finish with the stars earned so far
+    };
+    Kind kind = Kind::NONE;
+    uint8_t speed = 0;
+    RoadEnd end = RoadEnd::NONE;
+    uint32_t followMs = 0;
+    bool yes = false;
+};
+
+// Adventure 4, live while a run goes on (following = true).
+struct RoadState
+{
+    bool following = false; // ELXIE is following the line by itself
+    uint8_t speed = 0;      // 1 slow, 2 medium, 3 fast
+    int32_t turnDeg = 0;    // gyro heading change since the run started (signed, not wrapped)
+    uint8_t curves = 0;     // curves driven in this run (turns of CURVE_MIN_DEG or more)
+};
+
 // What the robot observed since the last step. Wheel values are what the motion gate let through
 // (-255..255), not what the stick asked for: a rejected command earns nothing.
 struct Observation
@@ -89,6 +126,8 @@ struct Observation
     int16_t distanceCm = -1; // front distance sensor in cm; <= 0 = no echo
     bool bump = false;       // sudden motion felt by the IMU
     CardEvent card;          // Adventure 2 only
+    RoadState road;          // Adventure 4 only
+    RoadEvent roadEvent;     // Adventure 4 only
 };
 
 enum class Phase : uint8_t
@@ -129,7 +168,15 @@ enum class FeedbackKind : uint8_t
     CARD_SECRET,      // 2.4: arg = secret program to run on the next GO
     CARD_RESULT,      // arg: adv2::Msg (what the run showed)
     CARD_ASK,         // 2.4: ask "was your guess right?"
-    CARD_STARS        // arg: stars earned so far in this attempt (1 or 3)
+    CARD_STARS,       // arg: stars earned so far in this attempt (1 or 3)
+    // Adventure 4 (Road Builders)
+    ROAD_GOAL,        // the run reached the mission's goal (4.1: followed long enough); arg = seconds
+    ROAD_LAP,         // 4.2 / 4.5 / 4.6: a lap done in this run; arg = laps in this run
+    ROAD_FINISH,      // a run reached the finish pad and counted; arg = seconds followed
+    ROAD_LOST,        // a run ended lost and it counted (4.1 lost check, 4.4 broken road, 4.5/4.6 too fast); arg = speed
+    ROAD_TRY,         // a run ended without progress; arg = RoadEnd
+    ROAD_ASK,         // ask "a different spot?" (4.1) / "a different fix?" (4.4): pat = yes
+    ROAD_STARS        // arg: stars earned so far in this attempt (1 or 3)
 };
 
 // DRIVE_LIGHT args: 0..LIGHT_FLASH_MAX = green flash level (0 slowest, nearer the goal = faster),

@@ -8,3 +8,5 @@ F="-std=gnu++17 -DARDUINO=10819 -I$H/stubs -I$R -I$R/vm -fsanitize=address,undef
 g++ $F "$H/test_program.cpp" "$R/card_program.cpp" "$R/vm/program.cpp" -o test_program && ./test_program
 g++ $F "$H/test_reader.cpp" "$H/plat.cpp" "$R/card_reader.cpp" -o test_reader && ./test_reader | grep -v '^\[Cards\]'
 g++ $F "$H/test_flow.cpp" "$R/card_coding.cpp" "$R/card_program.cpp" "$R/vm/program.cpp" -o test_flow && ./test_flow
+M="$H/../../src/games/missions"
+g++ $F "$H/test_road_runner.cpp" "$R/road_runner.cpp" "$M/MissionRunner.cpp" "$M"/adventure1/*.cpp "$M"/adventure2/*.cpp "$M"/adventure4/*.cpp -o test_road_runner && ./test_road_runner | grep -v '^\[RoadRunner\]'

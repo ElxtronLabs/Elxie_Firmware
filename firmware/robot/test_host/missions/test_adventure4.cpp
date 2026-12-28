@@ -1,0 +1,247 @@
+// Adventure 4 (Road Builders): Missions 4.1-4.7 through the runner with the fake children and store.
+// The robot side (src/blocks/road_runner) is played here by hand: runs start and end, and while
+// following the heading turns and curves are counted.
+#include "test_common.h"
+#include "adventure4/Adventure4Config.h"
+
+namespace
+{
+struct RoadSim : Sim
+{
+    RoadState road;
+    RoadEvent pending;
+    void stepOnce()
+    {
+        Observation o;
+        o.road = road;
+        o.roadEvent = pending;
+        pending = RoadEvent();
+        now += 20;
+        last = run.step(now, o);
+        for (uint8_t i = 0; i < last.feedbackCount; i++) { log.push_back(last.feedback[i]); logT.push_back(now); }
+    }
+    void wait(int ms) { for (int t = 0; t < ms; t += 20) stepOnce(); }
+    void open(MissionId m)
+    {
+        for (uint8_t i = 0; i < (uint8_t)m - 1; i++) store.kids[101].best[i] = 1;
+        CHECK(run.startAttempt(m, now) == MissionRunner::BeginResult::OK);
+        wait(1200);
+        CHECK(run.phase() == Phase::RUNNING);
+    }
+    void start(uint8_t speed = 1)
+    {
+        pending.kind = RoadEvent::Kind::START;
+        pending.speed = speed;
+        road = RoadState();
+        road.following = true;
+        road.speed = speed;
+        stepOnce();
+    }
+    // follow for ms, turning `deg` evenly, counting `curves`
+    void follow(int ms, int32_t deg = 0, uint8_t curves = 0)
+    {
+        const int32_t from = road.turnDeg;
+        for (int t = 20; t <= ms; t += 20)
+        {
+            road.turnDeg = from + (int32_t)((int64_t)deg * t / ms);
+            if (curves && t * curves / ms > road.curves) road.curves = (uint8_t)(t * curves / ms);
+            stepOnce();
+        }
+        road.curves = curves > road.curves ? curves : road.curves;
+    }
+    void end(RoadEnd how, uint32_t followMs)
+    {
+        road.following = false;
+        pending.kind = RoadEvent::Kind::END;
+        pending.end = how;
+        pending.followMs = followMs;
+        stepOnce();
+    }
+    void run1(RoadEnd how, int ms, uint8_t speed = 1, int32_t deg = 0, uint8_t curves = 0)
+    {
+        start(speed);
+        follow(ms, deg, curves);
+        end(how, (uint32_t)ms);
+        wait(200);
+    }
+    void answer(bool yes) { pending.kind = RoadEvent::Kind::ANSWER; pending.yes = yes; stepOnce(); }
+    void leave() { pending.kind = RoadEvent::Kind::LEAVE; stepOnce(); wait(200); }
+    int lastArg(FeedbackKind k) { int a = -1; for (auto &f : log) if (f.kind == k) a = f.arg; return a; }
+    uint8_t best(MissionId m) { return store.kids[101].best[(uint8_t)m - 1]; }
+};
+
+void follow_the_line()
+{
+    RoadSim s;
+    s.open(MissionId::M4_1);
+    s.run1(RoadEnd::LOST, 5000); // lost before the goal: the lost check is done, no star yet
+    CHECK(s.count(FeedbackKind::ROAD_LOST) == 1 && s.count(FeedbackKind::ROAD_STARS) == 0);
+    s.start();
+    s.follow(14000);
+    CHECK(s.count(FeedbackKind::ROAD_GOAL) == 0);
+    s.follow(1100);
+    CHECK(s.count(FeedbackKind::ROAD_GOAL) == 1 && s.lastArg(FeedbackKind::ROAD_STARS) == 1); // goal + earlier lost
+    s.end(RoadEnd::STOPPED, 15100);
+    s.wait(200);
+    s.start();
+    s.follow(15100);
+    CHECK(s.count(FeedbackKind::ROAD_ASK) == 1);
+    s.answer(false);
+    CHECK(s.run.phase() == Phase::RUNNING);
+    s.end(RoadEnd::LOST, 15100);
+    s.start();
+    s.follow(15100);
+    CHECK(s.count(FeedbackKind::ROAD_ASK) == 2);
+    s.answer(true);
+    s.wait(200);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_1) == 3);
+}
+
+void follow_needs_the_lost_check()
+{
+    RoadSim s;
+    s.open(MissionId::M4_1);
+    s.run1(RoadEnd::STOPPED, 16000); // the goal but never lost: no star
+    CHECK(s.count(FeedbackKind::ROAD_GOAL) == 1 && s.count(FeedbackKind::ROAD_STARS) == 0);
+    s.run1(RoadEnd::LOST, 1000); // lifted: "I'm lost"
+    CHECK(s.lastArg(FeedbackKind::ROAD_STARS) == 1);
+    s.leave();
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_1) == 1);
+}
+
+void round_and_round()
+{
+    RoadSim s;
+    s.open(MissionId::M4_2);
+    s.run1(RoadEnd::LOST, 4000, 1, 300); // not a lap
+    CHECK(s.count(FeedbackKind::ROAD_LAP) == 0 && s.lastArg(FeedbackKind::ROAD_TRY) == (int)RoadEnd::LOST);
+    s.start();
+    s.follow(8000, -360); // clockwise: counts the same
+    CHECK(s.lastArg(FeedbackKind::ROAD_LAP) == 1 && s.lastArg(FeedbackKind::ROAD_STARS) == 1);
+    s.end(RoadEnd::LOST, 8000);
+    s.start(); // laps count within one run
+    s.follow(16000, 720);
+    CHECK(s.lastArg(FeedbackKind::ROAD_LAP) == 2 && s.run.phase() == Phase::RUNNING);
+    s.follow(8000, 360);
+    s.wait(200);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_2) == 3);
+}
+
+void build_a_road()
+{
+    RoadSim s;
+    s.open(MissionId::M4_3);
+    s.run1(RoadEnd::FINISH, 1000); // put down on the pad: not a road
+    CHECK(s.count(FeedbackKind::ROAD_FINISH) == 0 && s.count(FeedbackKind::ROAD_TRY) == 1);
+    s.run1(RoadEnd::FINISH, 8000);
+    CHECK(s.lastArg(FeedbackKind::ROAD_FINISH) == 8 && s.lastArg(FeedbackKind::ROAD_STARS) == 1);
+    s.run1(RoadEnd::FINISH, 10000); // not 1.5 times longer
+    CHECK(s.count(FeedbackKind::ROAD_STARS) == 1 && s.run.phase() == Phase::RUNNING);
+    s.run1(RoadEnd::FINISH, 12000);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_3) == 3);
+}
+
+void road_repair()
+{
+    RoadSim s;
+    s.open(MissionId::M4_4);
+    s.run1(RoadEnd::FINISH, 6000); // finished without getting lost first: not a fix
+    CHECK(s.count(FeedbackKind::ROAD_STARS) == 0);
+    s.run1(RoadEnd::LOST, 500); // lifted at once: not the broken road
+    CHECK(s.count(FeedbackKind::ROAD_LOST) == 0);
+    s.run1(RoadEnd::LOST, 4000);
+    CHECK(s.count(FeedbackKind::ROAD_LOST) == 1);
+    s.run1(RoadEnd::FINISH, 6000);
+    CHECK(s.lastArg(FeedbackKind::ROAD_STARS) == 1 && s.count(FeedbackKind::ROAD_ASK) == 0);
+    s.run1(RoadEnd::LOST, 4000);
+    s.run1(RoadEnd::FINISH, 6000);
+    CHECK(s.count(FeedbackKind::ROAD_ASK) == 1);
+    s.answer(true);
+    s.wait(200);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_4) == 3);
+}
+
+void too_fast()
+{
+    RoadSim s;
+    s.open(MissionId::M4_5);
+    s.run1(RoadEnd::LOST, 6000, 1, 360); // a lap at slow first: no fail yet, no star
+    CHECK(s.count(FeedbackKind::ROAD_LAP) == 1 && s.count(FeedbackKind::ROAD_STARS) == 0);
+    s.run1(RoadEnd::LOST, 3000, 3, 120); // fast leaves the circle
+    CHECK(s.lastArg(FeedbackKind::ROAD_LOST) == 3 && s.count(FeedbackKind::ROAD_STARS) == 0);
+    s.run1(RoadEnd::LOST, 6000, 1, 360); // slow laps after the fail: ★
+    CHECK(s.lastArg(FeedbackKind::ROAD_STARS) == 1 && s.run.phase() == Phase::RUNNING);
+    s.run1(RoadEnd::LOST, 6000, 2, 360); // medium laps, fast failed: the fastest that works ★★★
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_5) == 3);
+}
+
+void too_fast_medium_also_fails()
+{
+    RoadSim s;
+    s.open(MissionId::M4_5);
+    s.run1(RoadEnd::LOST, 3000, 3, 100);
+    s.run1(RoadEnd::LOST, 3000, 1, 400); // slow laps below fast: ★
+    CHECK(s.lastArg(FeedbackKind::ROAD_STARS) == 1);
+    s.run1(RoadEnd::LOST, 1000, 2, 30); // too short to count as leaving the road
+    CHECK(s.run.phase() == Phase::RUNNING);
+    s.run1(RoadEnd::LOST, 3000, 2, 100); // medium fails too: slow is the fastest that works
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_5) == 3);
+}
+
+void twisty_turn()
+{
+    RoadSim s;
+    s.open(MissionId::M4_6);
+    s.run1(RoadEnd::LOST, 3000, 2, 90);
+    s.run1(RoadEnd::LOST, 5000, 1, 360);
+    CHECK(s.lastArg(FeedbackKind::ROAD_STARS) == 1);
+    s.run1(RoadEnd::STOPPED, 5000, 1, 360); // the same speed again
+    CHECK(s.run.phase() == Phase::RUNNING);
+    s.run1(RoadEnd::STOPPED, 4000, 3, 360); // a second speed laps the small circle too
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_6) == 3);
+}
+
+void my_road_trip()
+{
+    RoadSim s;
+    s.open(MissionId::M4_7);
+    CHECK(progression::isCheckride(MissionId::M4_7));
+    s.run1(RoadEnd::LOST, 6000, 1, 90, 1);
+    CHECK(s.count(FeedbackKind::ROAD_STARS) == 0 && s.count(FeedbackKind::ROAD_TRY) == 1);
+    s.run1(RoadEnd::FINISH, 9000, 1, 90, 2);
+    CHECK(s.lastArg(FeedbackKind::ROAD_STARS) == 1);
+    s.run1(RoadEnd::FINISH, 12000, 1, 180, 3);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_7) == 3);
+}
+
+void hints_leave_and_switch()
+{
+    RoadSim s;
+    s.open(MissionId::M4_3);
+    s.wait(21000);
+    CHECK(s.count(FeedbackKind::HINT_NUDGE) == 1);
+    s.leave(); // nothing won: nothing saved
+    CHECK(s.run.phase() == Phase::RUNNING && s.store.commits == 0);
+    RoadSim u;
+    u.open(MissionId::M4_2);
+    u.start();
+    u.follow(2000, 90);
+    u.prof.active_ = 1; // a child switch during play cancels
+    u.wait(40);
+    CHECK(u.run.phase() == Phase::CANCELLED && u.store.commits == 0);
+}
+} // namespace
+
+void run_adventure4_tests()
+{
+    follow_the_line();
+    follow_needs_the_lost_check();
+    round_and_round();
+    build_a_road();
+    road_repair();
+    too_fast();
+    too_fast_medium_also_fails();
+    twisty_turn();
+    my_road_trip();
+    hints_leave_and_switch();
+}
