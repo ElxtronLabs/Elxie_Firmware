@@ -10,6 +10,7 @@
 #include "road_follow.h"
 
 using road::Choice;
+static const float kSpeed = GRID_SPEED_DEFAULT * ROAD_BASE_SPEED;  // % of all missions but 4.5 / 4.6
 struct Seg { float x0, y0, x1, y1; };
 typedef std::vector<Seg> Road;
 
@@ -47,7 +48,7 @@ struct Sim {
   std::vector<Choice> choices;
   road::Follower f;
 
-  void run(const Road& r, int maxMs, float speed = GRID_SPEED_DEFAULT) {
+  void run(const Road& r, int maxMs, float speed = kSpeed) {
     const float mmps = ROAD_MMPS_PER_PCT * speed;
     f.start(speed, mmps, circle);
     uint8_t told = 0;
@@ -118,7 +119,7 @@ struct Sim {
 };
 
 // Time to drive mm at the real speed: the same road length whatever the speed values are.
-static int timeFor(int mm, float err = 1) { return (int)(mm * 1000.0f / (ROAD_MMPS_PER_PCT * GRID_SPEED_DEFAULT * err)); }
+static int timeFor(int mm, float err = 1) { return (int)(mm * 1000.0f / (ROAD_MMPS_PER_PCT * kSpeed * err)); }
 static int fails = 0, runs = 0;
 template <class Check> static void sweep(const char* name, const Road& r, int mm, Check ok) {
   int bad = 0, total = 0;
@@ -199,7 +200,7 @@ int main() {
             Sim c;
             c.circle = true; c.pitch = pitch; c.speedErr = err; c.rightGain = weak;
             c.x = dir * (shape == 5 ? 150 : shape == 3 ? 130 : shape == 0 ? 100 : shape == 1 ? 200 : shape == 2 ? 120 : 180);
-            c.run(ring, (int)(around * 2.5f * 1000 / (ROAD_MMPS_PER_PCT * GRID_SPEED_DEFAULT * ROAD_CIRCLE_SPEED * err)), GRID_SPEED_DEFAULT * ROAD_CIRCLE_SPEED);
+            c.run(ring, (int)(around * 2.5f * 1000 / (ROAD_MMPS_PER_PCT * kSpeed * err)), kSpeed);
             ++n;
             const bool good = !c.lost && !c.pad && c.choices.empty() && c.yaw * dir >= 700;  // 2 laps, the right way
             if (!good && ok == n - 1) printf("    first failure: dir %d pitch %.0f speed x%.2f right x%.2f -> lost %d pad %d yaw %.0f after %d ms\n", dir, pitch, err, weak, c.lost, c.pad, c.yaw, c.ms);

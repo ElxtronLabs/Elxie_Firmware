@@ -139,22 +139,31 @@
 
 // ------------------------------------------------------------ Adventure 4 (Road Runner, src/blocks/road_runner)
 // ELXIE follows a road by itself (Motion FOLLOW, FOLLOW_KP). Starting values, not robot-tested.
-#define ROAD_SPEED_SLOW    22      // % speed card Slow (4.5 / 4.6; the others drive at the grid speed of Adventure 2)
-#define ROAD_SPEED_MEDIUM  35      // % Medium
-#define ROAD_SPEED_FAST    55      // % Fast
+#define ROAD_BASE_SPEED    0.5f    // of Adventure 2's grid speed (20 %): the speed of every mission but 4.5 / 4.6. Half of it
+                                   // followed a hand-made track, all of it did not (robot test 29 Dec 2026)
+#define ROAD_SPEED_SLOW    10      // % speed card Slow (4.5 / 4.6): the same base speed
+#define ROAD_SPEED_MEDIUM  20      // % Medium
+#define ROAD_SPEED_FAST    55      // % Fast: must be able to leave the circle, "Too Fast!"
 #define ROAD_LOST_MS       300     // no line seen this long while following = lost ("I'm lost")
 #define ROAD_PAD_SENSORS   6       // this many of the 8 line sensors on black = the finish pad ...
 #define ROAD_PAD_MM        60.0f   // ... over this length (a 2 cm tape across the road is no pad). 4.3, 4.4, 4.7 only
 #define ROAD_NO_ROAD_MS    1000    // the other missions have no pad: black this long = lifted or off the road, lost
 #define ROAD_START_MS      1000    // after a start, ignore the pad this long (ELXIE may start on a start pad)
 #define ROAD_SAFETY_CM     8       // something this close in front: stop (a safety stop, never resumes by itself)
-#define ROAD_STRAIGHT_DPS  12      // curves: turning slower than this ...
+#define ROAD_STRAIGHT_DPS  8       // curves: turning slower than this ...
 #define ROAD_STRAIGHT_MS   600     // ... for this long is a straight; a turn of ROAD_CURVE_MIN_DEG between straights = a curve
 #define ROAD_ASK_MS        8000    // "a different spot / fix?": no pat in this time = no
-// 4.2, the circle (often taped by hand, with sharp bends): slowly, each wheel's speed corrected to keep the tape under
+// The surface check before a run (src/blocks/road_surface.h): turn a little left and right, learn the table and the tape.
+// Raw readings, 29 Dec 2026: tape about 700 to 1500 above a light wooden table, the wood itself varies by up to 300.
+#define ROAD_SURFACE_DEG   30.0f   // this far to each side: the bar moves about 2.5 cm each way
+#define ROAD_SURFACE_COAST_DEG 8.0f // wheels off this much early
+#define ROAD_SURFACE_LEG_MS 1500   // one turn takes longer: the wheels cannot turn ELXIE
+#define ROAD_SURFACE_MIN_RAW 500   // tape must be this much darker than the table
+#define ROAD_SURFACE_ROUGH 0.30f   // the table's own pattern, as a share of table to tape: more is too patterned
+#define ROAD_SURFACE_MARGIN 0.10f  // white is set this much above the table's middle reading
+// 4.2, the circle (often taped by hand, with sharp bends): each wheel's speed corrected to keep the tape under
 // the middle sensors, no corners looked for. Readings on a wooden table (29 Dec 2026): wood up to 21, tape 75-93 under
 // a sensor and 28-39 beside it.
-#define ROAD_CIRCLE_SPEED  0.5f    // of the speed of 4.1
 #define ROAD_CIRCLE_STEER  30.0f   // % added to one wheel and taken from the other (never below 0) with the tape at the end of the bar
 #define ROAD_CIRCLE_FLOOR  25      // the tape's faint edges count for its position from here (ROAD_LINE_FLOOR still says if it is there)
 #define ROAD_CIRCLE_SIDE   40.0f   // tape last seen this far out (0..100) and gone: turn on the spot to that side ...

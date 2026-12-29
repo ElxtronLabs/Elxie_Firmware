@@ -36,6 +36,7 @@ void Lights::off() {}
 void Lights::setAll(uint32_t) {}
 void Lights::effect(uint8_t, uint32_t) {}
 SensorHub sensors;
+static SensorState& S() { return const_cast<SensorState&>(sensors.state()); }
 RemoteLink remote;
 
 Motion motion;
@@ -43,6 +44,7 @@ static float followPct = 0;
 uint32_t Motion::followLine(float speed, float) { followPct = speed; outL_ = outR_ = speed; mode_ = FOLLOW; return ++token_; }
 static bool followCircle = false;
 uint32_t Motion::followRoad(float speed, float, float mmPerS, bool circle) { assert(mmPerS > 0); followCircle = circle; road_.start(speed, mmPerS, circle); return followLine(speed, 0); }
+uint32_t Motion::surfaceCheck() { surface_.start(S().yaw); mode_ = SURFACE; return ++token_; }
 namespace gridcmd { bool stepParams(float*, float*, uint8_t* pct) { *pct = GRID_SPEED_DEFAULT; return false; } }  // speed not calibrated
 void Motion::stop() { outL_ = outR_ = 0; mode_ = IDLE; ++token_; }
 
@@ -64,7 +66,6 @@ struct Store : mission::ProfilePort, mission::ProgressPort {
 static Store store;
 
 // ---- the road world
-static SensorState& S() { return const_cast<SensorState&>(sensors.state()); }
 static float rate = 0;  // deg/s while following
 static void see(int n) {  // n sensors on black in the middle (0 = no line, 8 = pad)
   for (int i = 0; i < 8; ++i) S().line[i] = 0;
@@ -75,12 +76,23 @@ static void see(int n) {  // n sensors on black in the middle (0 = no line, 8 = 
 static void online() { see(2); }
 static bool following() { return motion.mode_ == Motion::FOLLOW && motion.outL_ > 0; }
 static bool left = false;
+static bool tape = true, turns = true;  // for the surface check: a tape under ELXIE; the wheels turn it
+static void sweep() {  // one tick of the surface check, on a light wooden table
+  uint16_t raw[8];
+  for (int i = 0; i < 8; ++i) raw[i] = tape && fabsf((i - 3.5f) * 10 - S().yaw * 0.8f) < 9 ? 3500 : 2400;
+  const road::Output o = motion.surface_.update(S().yaw, raw, 10);
+  motion.outL_ = o.left;
+  motion.outR_ = o.right;
+  if (turns) S().yaw += (o.right - o.left) * 0.018f;
+  if (motion.surface_.done()) motion.stop();
+}
 static void step(int ms) {
   for (int i = 0; i < ms; i += 10) {
     t += 10;
     const bool f = following();
     S().gyroZ = f ? rate : 0;
     if (f) S().yaw += rate * 0.01f;
+    if (motion.mode_ == Motion::SURFACE) sweep();
     roadrun::tick(10);
     if (roadrun::takeLeave()) { left = true; roadrun::end(); }
   }
@@ -106,7 +118,7 @@ static void follow_the_line() {
   openMission(16);
   assert(lastBig == "Pat to go");
   tap();
-  assert(following() && followPct == GRID_SPEED_DEFAULT);  // Adventure 2's speed
+  assert(following() && followPct == GRID_SPEED_DEFAULT / 2);  // half of Adventure 2's speed
   step(1500);
   see(8);  // a corner or a T is no finish pad, however slowly ELXIE crosses it
   step(500);
@@ -179,7 +191,7 @@ static void lifted_reads_black() {  // lifted, the sensors may see "black" inste
 static void round_and_round() {
   openMission(17);
   tap();
-  assert(following() && followCircle && followPct == GRID_SPEED_DEFAULT / 2);  // half the speed of 4.1, no corners
+  assert(following() && followCircle && followPct == GRID_SPEED_DEFAULT / 2);  // the same base speed, no corners
   rate = 45;  // 8 s a lap
   step(8200);
   assert(lastBig == "Well done!");
@@ -244,7 +256,7 @@ static void road_repair() {
   step(500);
   assert(following());
   see(8);  // the finish pad
-  step(400);
+  step(600);  // 6 cm of black at the base speed
   assert(!following());
   step(4000);
   assert(store.best[18] == 0 && !left);  // * earned, the attempt goes on for the bonus
@@ -263,7 +275,7 @@ static void my_road_trip_with_three_curves() {
   }
   rate = 0; step(1000);
   see(8);  // the finish pad
-  step(400);
+  step(600);  // 6 cm of black at the base speed
   step(6500);
   assert(store.best[21] == 2 && left);
   printf("4.7 My Road Trip: ** saved (3 curves), the Licence\n");
@@ -288,7 +300,7 @@ static void toll_gate() {
   }
   rate = 0; step(1000);
   see(8);
-  step(400);
+  step(600);  // 6 cm of black at the base speed
   step(6500);
   assert(store.best[21] == 3 && left);
   printf("4.7 My Road Trip: *** saved (toll gate, 1 + 2 curves)\n");
@@ -356,6 +368,82 @@ static void safety_and_ready() {
   store = saved;
 }
 
+// With the gyro there, every mission looks at the surface first: ELXIE drives only after it.
+static bool checking() { return motion.mode_ == Motion::SURFACE; }
+static void surface_check() {
+  const Store saved = store;
+  S().imuOk = true;
+  S().accelZ = 1;
+  const IrCalibration cal = sensors.calibration();
+  for (uint8_t id = 16; id <= 22; ++id) {
+    S().yaw = 0;
+    openMission(id);
+    for (int i = 0; i < 8; ++i) S().line[i] = 60;  // the saved calibration sees road everywhere
+    tap();
+    assert(checking() && !following() && !sensors.surfaceKnown() && lastBig == "Sniff sniff...");
+    online();
+    step(3000);
+    assert(following() && sensors.surfaceKnown());
+    assert(sensors.surfaceWhite(3) < 2700 && sensors.surfaceBlack(3) > 3300);
+    press(REMOTE_BTN_B);
+    step(2500);
+    S().yaw = 0;
+    tap();
+    assert(checking());  // a new run may be on another table: look again
+    press(REMOTE_BTN_B);
+    assert(!checking() && !following() && lastBig == "Stopped" && !sensors.surfaceKnown());
+    step(3000);
+    assert(!checking() && !following());  // never by itself
+    press(REMOTE_BTN_B);
+    step(5000);
+    assert(left && !sensors.surfaceKnown());  // the next mission starts from the saved calibration
+  }
+  for (int i = 0; i < 16; ++i) assert(cal.white[i] == sensors.calibration().white[i] && cal.black[i] == sensors.calibration().black[i]);
+  // what stops it
+  openMission(18);
+  S().yaw = 0; tape = false;
+  tap(); step(3000);
+  assert(!following() && !checking() && lastBig == "I can't see");
+  tape = true; turns = false;
+  tap(); step(2000);
+  assert(!following() && !checking() && lastBig == "I can't turn");
+  turns = true;
+  S().yaw = 0;
+  tap(); assert(checking());
+  S().distanceCm = 5; step(20);
+  assert(!checking() && motion.outL_ == 0 && lastBig == "Too close!");
+  tap(); assert(!checking());  // the hand is still there
+  S().distanceCm = US_MAX_CM; step(3000);
+  tap(); assert(checking());
+  motion.guardActive_ = true; step(20); motion.guardActive_ = false;
+  assert(!checking() && lastSmall == "Edge detected");
+  tap(); assert(checking());
+  remote.connected_ = false; step(20);
+  assert(!checking() && lastSmall == "Remote disconnected");
+  tap(); assert(checking());
+  S().pitch = 80; step(LIFT_STOP_MS + 50); S().pitch = 0;
+  assert(!checking() && lastBig == "Put me down");
+  btn(REMOTE_BTN_A, false); step(3000);
+  press(REMOTE_BTN_B); step(3000);
+  assert(left);
+  // a toll gate on the way: the pat goes on at once, on the same road
+  openMission(22);
+  S().yaw = 0;
+  tap(); step(3000);
+  assert(following());
+  step(2500);
+  hand(500);
+  assert(lastBig == "Toll gate!");
+  step(2500);
+  tap();
+  assert(following() && !checking());
+  press(REMOTE_BTN_B); step(2500);
+  press(REMOTE_BTN_B); step(5000);
+  S().imuOk = false;
+  store = saved;
+  printf("surface check: before a run in all of 4.1-4.7, stops, saved calibration untouched\n");
+}
+
 int main() {
   remote.connected_ = true;
   S().imuOk = false;
@@ -370,6 +458,7 @@ int main() {
   my_road_trip_with_three_curves();
   toll_gate();
   safety_and_ready();
+  surface_check();
   printf("road runner tests passed\n");
   return 0;
 }

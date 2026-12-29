@@ -45,7 +45,7 @@ static const Info kInfo[7] = {
 static const char* const kSpeedName[4] = {"-", "Slow", "Medium", "Fast"};
 static const uint8_t kSpeedPct[4] = {0, ROAD_SPEED_SLOW, ROAD_SPEED_MEDIUM, ROAD_SPEED_FAST};
 
-enum State : uint8_t { OFF, NOTICE, PREP, READY, RUN, AFTER, ASK, DONE };
+enum State : uint8_t { OFF, NOTICE, PREP, READY, CHECK, RUN, AFTER, ASK, DONE };
 static State g_state = OFF;
 static bool g_leave = false, g_leaving = false, g_ready = false;
 static MissionRunner g_runner;
@@ -94,17 +94,20 @@ static bool handInFront() { return sensors.state().distanceCm <= ROAD_SAFETY_CM;
 // The road under ELXIE; a floor that reads a little dark is no road.
 static bool roadSeen() { return road::look(sensors.state().line).seen; }
 
+// For the Ready screen: until the surface check has run, this table is unknown, so do not send the child away.
+static bool roadLikely() { return roadSeen() || (sensors.state().imuOk && !sensors.surfaceKnown()); }
+
 static void drawBase() {
   char big[24], small[32];
   switch (g_state) {
     case READY:
       if (pickSpeed()) {
         snprintf(big, sizeof big, "< %s >", kSpeedName[g_speed]);
-        face.message(big, roadSeen() ? "pat to go" : "put me on the road");
+        face.message(big, roadLikely() ? "pat to go" : "put me on the road");
       } else {
         const char* go = !g_blocked ? "Pat to go" : g_index == 6 ? "Pat to pay" : "Pat: go on";
         const char* goal = !g_blocked ? kInfo[g_index].goal : g_index == 6 ? "then I drive on" : "5 more seconds";
-        face.message(roadSeen() ? go : "Put me on", roadSeen() ? goal : "the road");
+        face.message(roadLikely() ? go : "Put me on", roadLikely() ? goal : "the road");
       }
       break;
     case RUN:
@@ -136,7 +139,7 @@ static void toReady() {
   lights.off();
   g_overlay = false;
   g_state = READY;
-  g_lastSeen = roadSeen();
+  g_lastSeen = roadLikely();
   drawBase();
 }
 
@@ -156,16 +159,15 @@ static uint8_t g_bandMax = 0;     // its most sensors, 0 = none
 
 // 4.5 / 4.6 test which speed stays on the circle: there ELXIE only steers, as "too fast" must show.
 static bool corners() { return !pickSpeed(); }
-static bool circle() { return g_index == 1; }  // 4.2: slower, no corners looked for, the tape kept in the middle
+static bool circle() { return g_index == 1; }  // 4.2: no corners looked for, the tape kept in the middle
 static bool hasPad() { return g_index == 2 || g_index == 3 || g_index == 6; }  // 4.3, 4.4, 4.7 end on a finish pad
 
-static uint8_t speedPct() {  // the picked speed, or Adventure 2's (gridcal speed, else GRID_SPEED_DEFAULT)
+static uint8_t speedPct() {  // the picked speed, or Adventure 2's (gridcal speed, else GRID_SPEED_DEFAULT) x ROAD_BASE_SPEED
   if (pickSpeed()) return kSpeedPct[g_speed];
   float mmps, trim;
   uint8_t pct = GRID_SPEED_DEFAULT;
   gridcmd::stepParams(&mmps, &trim, &pct);
-  if (circle()) pct = (uint8_t)lroundf(pct * ROAD_CIRCLE_SPEED);
-  return pct;
+  return (uint8_t)lroundf(pct * ROAD_BASE_SPEED);
 }
 
 static float roadMmPerS(uint8_t pct) {
@@ -257,35 +259,103 @@ static void safetyStop(uint32_t now, const char* big, const char* small, RoadEnd
   Serial.printf("[RoadRunner] safety stop: %s%s%s\n", big, small[0] ? ", " : "", small);
 }
 
-static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
+// Safety first, in a run and in the surface check (nothing resumes by itself: the next run starts from Ready).
+struct Danger { const char* big; const char* small; RoadEnd end; bool sound; };
+static bool danger(bool a, bool b, uint32_t dtMs, Danger* d) {
   const SensorState& s = sensors.state();
-  // safety first (nothing resumes by itself: the next run starts from Ready)
   if (g_runHadRemote && !remote.connected()) {
-    safetyStop(now, "Stopped", "Remote disconnected");
-    return;
+    *d = {"Stopped", "Remote disconnected", RoadEnd::SAFETY, false};
+    return true;
   }
   g_runHadRemote = remote.connected();
   if (motion.guardActive()) {
-    safetyStop(now, "Stopped", "Edge detected");
-    return;
+    *d = {"Stopped", "Edge detected", RoadEnd::SAFETY, false};
+    return true;
   }
   g_abMs = (a && b) ? g_abMs + dtMs : 0;
   const bool driving = fabsf(motion.outLeft()) > 5.0f || fabsf(motion.outRight()) > 5.0f;
   const bool tilted = s.imuOk && (fabsf(s.pitch) > LIFT_STOP_DEG || fabsf(s.roll) > LIFT_STOP_DEG || s.accelZ < -0.3f);
-  g_liftMs = (driving && tilted) ? g_liftMs + dtMs : 0;
+  g_liftMs = ((driving || g_state == CHECK) && tilted) ? g_liftMs + dtMs : 0;
   if (g_abMs >= REMOTE_STOP_HOLD_MS) {
-    safetyStop(now, "Stopped", "A+B");
-    sound.playEffect(sfx::ERROR);
-    return;
+    *d = {"Stopped", "A+B", RoadEnd::SAFETY, true};
+    return true;
   }
   if (g_liftMs >= LIFT_STOP_MS) {
-    safetyStop(now, "Put me down", "");
-    sound.playEffect(sfx::ERROR);
-    return;
+    *d = {"Put me down", "", RoadEnd::SAFETY, true};
+    return true;
   }
   if (handInFront()) {
-    safetyStop(now, "Too close!", "something in front", RoadEnd::BLOCKED);
-    sound.playEffect(sfx::ERROR);
+    *d = {"Too close!", "something in front", RoadEnd::BLOCKED, true};
+    return true;
+  }
+  return false;
+}
+
+// ---- the surface check: a pat starts it, then the run follows
+static uint32_t g_checkToken = 0;
+static void startCheck(uint32_t now) {
+  (void)now;
+  if (handInFront()) {
+    flash("Too close!", "clear the road first", sfx::ERROR, 1500);
+    return;
+  }
+  g_runHadRemote = remote.connected();
+  g_abMs = g_liftMs = 0;
+  g_overlay = false;
+  g_state = CHECK;
+  g_checkToken = motion.surfaceCheck();
+  face.message("Sniff sniff...", "looking at the road");
+  lights.effect(en::effect::PULSE, 0x00C0FF);
+}
+
+static void checkFailed(const char* big, const char* small) {
+  sensors.clearSurface();  // back to the saved calibration
+  toReady();
+  flash(big, small, sfx::ERROR, 2500);
+}
+
+static void checkTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
+  Danger d;
+  if (danger(a, b, dtMs, &d)) {
+    checkFailed(d.big, d.small);
+    Serial.printf("[RoadRunner] surface check stopped: %s %s\n", d.big, d.small);
+    return;
+  }
+  if (bPress) {
+    checkFailed("Stopped", "");
+    return;
+  }
+  if (!motion.done(g_checkToken)) return;
+  static const uint8_t kCh[8] = IR_LINE_CHANNELS;
+  const IrCalibration& cal = sensors.calibration();
+  uint16_t white[8], black[8];
+  for (uint8_t i = 0; i < 8; ++i) {
+    white[i] = cal.white[kCh[i]];
+    black[i] = cal.black[kCh[i]];
+  }
+  road::Surface f;
+  const road::SurfaceResult r = motion.surfaceState().result(white, black, &f);
+  Serial.printf("[RoadRunner] surface check: %s\n", r == road::SurfaceResult::OK ? "ok" : r == road::SurfaceResult::NO_ROAD ? "no road seen"
+                : r == road::SurfaceResult::UNCLEAR ? "table too patterned" : "could not turn");
+  switch (r) {
+    case road::SurfaceResult::NO_ROAD: checkFailed("I can't see", "put me on the road"); return;
+    case road::SurfaceResult::UNCLEAR: checkFailed("Hard to see!", "try a plain table"); return;
+    case road::SurfaceResult::NO_TURN: checkFailed("I can't turn", "check my wheels"); return;
+    case road::SurfaceResult::OK: break;
+  }
+  for (uint8_t i = 0; i < 8; ++i)
+    Serial.printf("[RoadRunner]   sensor %u: table %u tape %u%s\n", i + 1, f.white[i], f.black[i], (f.sawTape >> i) & 1 ? "" : " (estimated)");
+  sensors.setSurface(f.white, f.black);
+  g_state = READY;  // startRun can still refuse
+  startRun(now);
+}
+
+static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
+  const SensorState& s = sensors.state();
+  Danger d;
+  if (danger(a, b, dtMs, &d)) {
+    safetyStop(now, d.big, d.small, d.end);
+    if (d.sound) sound.playEffect(sfx::ERROR);
     return;
   }
   if (bPress) {
@@ -540,6 +610,7 @@ bool takeLeave() {
 
 void start(uint8_t missionId) {
   g_leave = g_leaving = g_blocked = false;
+  sensors.clearSurface();
   g_fifoN = 0;
   g_status[0] = 0;
   g_overlay = false;
@@ -567,6 +638,7 @@ void start(uint8_t missionId) {
 void end() {
   if (g_state == OFF) return;
   motion.stop();
+  sensors.clearSurface();  // the next mission may be on another table
   if (g_runner.phase() == Phase::PREPARING || g_runner.phase() == Phase::RUNNING) g_runner.cancel(millis());
   lights.off();
   g_state = OFF;
@@ -630,12 +702,17 @@ void tick(uint32_t dtMs) {
         g_overlay = false;
         drawBase();
       } else if (aPress || touchPress) {
-        if (!roadSeen()) flash("I can't see", "the road under me", sfx::ERROR, 1500);
+        if (g_blocked && sensors.surfaceKnown() && roadSeen()) startRun(now);  // still on the same road
+        else if (sensors.state().imuOk) startCheck(now);
+        else if (!roadSeen()) flash("I can't see", "the road under me", sfx::ERROR, 1500);  // no gyro: the saved calibration
         else startRun(now);
-      } else if (!g_overlay && roadSeen() != g_lastSeen) {
-        g_lastSeen = roadSeen();
+      } else if (!g_overlay && roadLikely() != g_lastSeen) {
+        g_lastSeen = roadLikely();
         drawBase();
       }
+      break;
+    case CHECK:
+      checkTick(now, bPress, a, b, dtMs);
       break;
     case RUN:
       runTick(now, bPress, a, b, dtMs);
@@ -659,7 +736,7 @@ void tick(uint32_t dtMs) {
       break;
   }
   stepRunner(now);
-  if (g_state == RUN && g_runner.phase() != Phase::RUNNING) motion.stop();
+  if ((g_state == RUN || g_state == CHECK) && g_runner.phase() != Phase::RUNNING) motion.stop();
 }
 
 }  // namespace roadrun

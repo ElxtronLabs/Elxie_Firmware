@@ -90,6 +90,11 @@ uint32_t Motion::followRoad(float speed, float secs, float mmPerS, bool circle) 
   return newJob(ROAD);
 }
 
+uint32_t Motion::surfaceCheck() {
+  surface_.start(sensors.state().yaw);
+  return newJob(SURFACE);
+}
+
 uint32_t Motion::joystickDrive(float secs) {
   timed_ = secs > 0;
   endMs_ = millis() + (uint32_t)(constrain(secs, 0.0f, 3600.0f) * 1000.0f);
@@ -212,6 +217,17 @@ void Motion::update(uint32_t dtMs) {
       tl = o.left;
       tr = o.right;
       if (tl == 0 && tr == 0 && brakeOnStop_) brakeUntil_ = now + 80;  // stop on the new road, not past it
+      break;
+    }
+    case SURFACE: {
+      static const uint8_t kLineCh[8] = IR_LINE_CHANNELS;
+      uint16_t raw[8];
+      for (uint8_t i = 0; i < 8; ++i) raw[i] = s.irRaw[kLineCh[i]];
+      const road::Output o = surface_.update(s.yaw, raw, dtMs);
+      if (surface_.done()) { stop(); break; }
+      tl = o.left;
+      tr = o.right;
+      if (tl == 0 && tr == 0 && brakeOnStop_) brakeUntil_ = now + 80;
       break;
     }
     case JOYSTICK: {

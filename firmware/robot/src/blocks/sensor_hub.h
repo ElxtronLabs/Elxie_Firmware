@@ -70,6 +70,17 @@ class SensorHub {
   IrCalibration& calibration() { return cal_; }
   const IrCalibration& calibrationScan() const { return calScan_; }  // lightest / darkest seen while calibrating
 
+  // The table and tape under the line sensors now (Adventure 4's surface check). In RAM only: the saved
+  // calibration stays as it is and is used again after clearSurface().
+  void setSurface(const uint16_t white[8], const uint16_t black[8]) {
+    for (uint8_t i = 0; i < 8; ++i) { surfWhite_[i] = white[i]; surfBlack_[i] = black[i]; }
+    surface_ = true;
+  }
+  void clearSurface() { surface_ = false; }
+  bool surfaceKnown() const { return surface_; }
+  uint16_t surfaceWhite(uint8_t i) const { return surfWhite_[i]; }
+  uint16_t surfaceBlack(uint8_t i) const { return surfBlack_[i]; }
+
   // Compass calibration: the robot spins while min/max per axis are recorded.
   void beginMagCalibration();
   bool endMagCalibration();  // false if the sweep looked too small
@@ -87,12 +98,15 @@ class SensorHub {
   void pollUltrasonic();
   void pushDistance(float cm);
   static void IRAM_ATTR echoIsr(void* arg);
-  uint8_t normalize(uint8_t ch, uint16_t raw) const;
+  uint8_t normalize(uint8_t ch, uint16_t raw) const { return normalize(raw, cal_.white[ch], cal_.black[ch]); }
+  static uint8_t normalize(uint16_t raw, int32_t w, int32_t b);
 
   SensorState s_{};
   IrCalibration cal_{};
   IrCalibration calScan_{};
   bool calibrating_ = false;
+  bool surface_ = false;
+  uint16_t surfWhite_[8] = {}, surfBlack_[8] = {};
   float gyroBias_[3] = {0, 0, 0};
   uint32_t shakeUntil_ = 0;
   uint32_t lastTrig_ = 0;

@@ -100,8 +100,7 @@ void SensorHub::calibrateGyro(uint16_t ms) {
   s_.yaw = 0;
 }
 
-uint8_t SensorHub::normalize(uint8_t ch, uint16_t raw) const {
-  int32_t w = cal_.white[ch], b = cal_.black[ch];
+uint8_t SensorHub::normalize(uint16_t raw, int32_t w, int32_t b) {
   if (!IR_DARK_IS_HIGH) {  // flip so "dark / far" is always the high end
     raw = 4095 - raw;
     w = 4095 - w;
@@ -127,7 +126,8 @@ void SensorHub::readIr() {
   }
   float sum = 0, weighted = 0;
   for (uint8_t i = 0; i < 8; ++i) {
-    uint8_t dark = normalize(kLineCh[i], s_.irRaw[kLineCh[i]]);
+    const uint16_t raw = s_.irRaw[kLineCh[i]];
+    const uint8_t dark = surface_ ? normalize(raw, surfWhite_[i], surfBlack_[i]) : normalize(kLineCh[i], raw);
     s_.line[i] = LINE_IS_DARK ? dark : (uint8_t)(100 - dark);
     if (s_.line[i] > 20) {
       float x = -100.0f + i * (200.0f / 7.0f);

@@ -11,10 +11,20 @@ Game design: [Game Guide](../ELXIE%20Game%20Guide%20From%20Unboxing%20to%20Level
 
 Road Builders is available alongside Adventures 1–3. Each mission has three stars: completion, the second star and the bonus. The firmware saves all three objective marks per child and reports them through Companion sync. Robot calibration and physical playtesting are pending.
 
+## The surface check
+
+Every run starts with it, in all seven missions, so no calibration by hand is needed on a new table (`src/blocks/road_surface.*`, values `ROAD_SURFACE_*`, test `test_host/road/test_surface.cpp`). After the pat ELXIE turns about 30° left, 30° right and back over the tape ("Sniff sniff...", about 1.5 s), and each line sensor learns this table and this tape. Then the run starts.
+
+- The result is in RAM and for this mission only. The calibration saved on the robot is the starting point (it knows how the sensors differ) and is never changed.
+- Not repeated after a roadblock (4.1) or toll gate (4.7) stop: the pat goes on at once.
+- It refuses to drive when it sees no clear tape ("I can't see": no tape, a table nearly as dark as the tape, or ELXIE on a black pad: start on the road, not on a pad), a strongly patterned table ("Hard to see!") or no turn ("I can't turn"). Nothing is scored.
+- All the safety stops of a run apply. Without a gyro the check is skipped and the saved calibration is used.
+- Needs matte black tape on a light, plain table, indoors. Robot test 29 Dec 2026: a good run on a light wooden table; other surfaces still to test.
+
 ## How a child plays
 
 1. Main menu -> **Games** -> **Adventure 4** -> a mission. It opens once every mission up to 3.5 has a star; its missions open in order.
-2. "Pat to go" (or "Put me on the road" when the line sensors see no line). Place ELXIE on the road, then **head tap** or **remote A** starts a run. 4.5 and 4.6: first pick the speed with the **joystick left/right** (`< Slow >`, `< Medium >`, `< Fast >`; the speed cards come later).
+2. "Pat to go" (or "Put me on the road" when the line sensors see no line). Place ELXIE on the road, then **head tap** or **remote A** starts the surface check and then the run. 4.5 and 4.6: first pick the speed with the **joystick left/right** (`< Slow >`, `< Medium >`, `< Fast >`; the speed cards come later).
 3. ELXIE follows the line (blue chase lights). A run ends when:
    - **lost**: no line for 0.3 s (it left the road, or was lifted off it): dizzy face, "I'm lost!";
    - **finish**: on the finish pad (4.3, 4.4 and 4.7: 6 or more of the 8 line sensors on black for about 6 cm, not in the first second; in the other missions black for 1 s = lost): "Finish!";
@@ -42,21 +52,21 @@ A finish, "left the road", or a stop for a hand counts only after **2 s of follo
 | 4.6 Twisty Turn | As 4.5, on the small circle (judged on its own, decision 2026-12-28) | A lap in each direction, at any speeds that work | Laps at 2 different speeds (with the first star) |
 | 4.7 My Road Trip (checkride) | ELXIE travels from start to the finish pad on the child's own road | A hand stops ELXIE on the way (toll gate), a pat pays, and that next run reaches the pad | The road had 3 curves or more; curves before and after the toll gate add up |
 
-Curves (4.3, 4.7): ELXIE counts a turn of 45° or more between two straights (turning slower than 12 °/s for 0.6 s).
+Curves (4.3, 4.7): ELXIE counts a turn of 45° or more between two straights (turning slower than 8 °/s for 0.6 s).
 
 ## Decisions (to review)
 
 - Missions from the robot menu, as Adventures 1-3 (no challenge cards).
-- Speeds are picked on the robot (joystick), not with speed cards: no card codes are assigned yet (codes 16-31 are free). Slow / Medium / Fast = 22 / 35 / 55 % (to tune). Missions other than 4.2 (half of it), 4.5 and 4.6 run at Adventure 2's grid speed (`gridcal speed`, default 20 %).
+- Speeds are picked on the robot (joystick), not with speed cards: no card codes are assigned yet (codes 16-31 are free). Slow / Medium / Fast = 10 / 20 / 55 % (to tune). The other missions run at half of Adventure 2's grid speed (`ROAD_BASE_SPEED` x `gridcal speed`, default 10 %), as 4.2 did when it followed a hand-made track (29 Dec 2026).
 - "2 different spots" (4.1) and "2 different fixes" (4.4) are asked; "a longer road" (4.3) is measured by time (1.5x).
 - 4.6 does not remember 4.5's speeds.
 - The robot has no "picked up" sensor any more (the bottom sensors moved into the card slot), so a lift is seen as the line disappearing: "I'm lost".
-- 4.5 and 4.6 use the Blocks engine's existing follower (`Motion::followLine`, P steering, `FOLLOW_KP`), so "too fast" still shows. 4.2 uses `Motion::followRoad` in circle mode (`ROAD_CIRCLE_*`): half the speed of 4.1, no corner detection, each wheel's speed corrected to keep the tape under the middle sensors, and a turn on the spot towards the tape (1 s at most) when it slips off one end; it prints `[Circle]` lines on serial while driving. The other missions use `Motion::followRoad`, the same steering plus corners and junctions (`src/blocks/road_follow.h`, values `ROAD_*`): the road goes on ahead (side road, crossroads) = straight on; it does not and the branch was on one side = turn there on the spot; branches on both sides (end of a T) = right (`ROAD_T_LEFT`), then left if no road is there; no branch before the line ends (gap, dead end) = lost. Robot test 29 Dec 2026 (4.1 on the grid mat, some lines covered): right turns of 87-90 degrees and crossings are good. Still to test on the robot: left turns, the finish pad, a gap in the road.
+- 4.5 and 4.6 use the Blocks engine's existing follower (`Motion::followLine`, P steering, `FOLLOW_KP`), so "too fast" still shows. 4.2 uses `Motion::followRoad` in circle mode (`ROAD_CIRCLE_*`): no corner detection, each wheel's speed corrected to keep the tape under the middle sensors, and a turn on the spot towards the tape (1 s at most) when it slips off one end; it prints `[Circle]` lines on serial while driving. The other missions use `Motion::followRoad`, the same steering plus corners and junctions (`src/blocks/road_follow.h`, values `ROAD_*`): the road goes on ahead (side road, crossroads) = straight on; it does not and the branch was on one side = turn there on the spot; branches on both sides (end of a T) = right (`ROAD_T_LEFT`), then left if no road is there; no branch before the line ends (gap, dead end) = lost. Robot test 29 Dec 2026 (4.1 on the grid mat, some lines covered): right turns of 87-90 degrees and crossings are good. Still to test on the robot: left turns, the finish pad, a gap in the road.
 
 ## What you need
 
 - The mat's road side (a line and a big circle) or black tape (about 2 cm wide) on a light floor or chart paper; a **small circle** for 4.6; a **finish pad**: a black square about 10 × 10 cm (wider than ELXIE's sensor bar) at the end of the road.
-- Calibrated line sensors (they must read the tape as black and the floor as white).
+- Line sensors calibrated once at the factory; the surface check adapts them to each table.
 - Indoor light (sunlight disturbs the IR sensors).
 
 ## Robot test checklist (supervised)
