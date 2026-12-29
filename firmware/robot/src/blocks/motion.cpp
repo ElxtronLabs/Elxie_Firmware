@@ -82,6 +82,14 @@ uint32_t Motion::followLine(float speed, float secs) {
   return newJob(FOLLOW);
 }
 
+uint32_t Motion::followRoad(float speed, float secs, float mmPerS) {
+  speed_ = clampSpeed(fabsf(speed));
+  endMs_ = millis() + (uint32_t)(constrain(secs, 0.0f, 600.0f) * 1000.0f);
+  road_.start(speed_, mmPerS);
+  roadPos_ = 0;
+  return newJob(ROAD);
+}
+
 uint32_t Motion::joystickDrive(float secs) {
   timed_ = secs > 0;
   endMs_ = millis() + (uint32_t)(constrain(secs, 0.0f, 3600.0f) * 1000.0f);
@@ -185,6 +193,24 @@ void Motion::update(uint32_t dtMs) {
       const float corr = FOLLOW_KP * s.linePosition / 100.0f * speed_;
       tl = constrain(speed_ + corr, -speed_, (float)MOTOR_MAX_SPEED);
       tr = constrain(speed_ - corr, -speed_, (float)MOTOR_MAX_SPEED);
+      break;
+    }
+    case ROAD: {
+      if ((int32_t)(now - endMs_) >= 0) { stop(); break; }
+      road::Input in;
+      const road::View view = road::look(s.line);
+      in.black = view.black;
+      if (view.seen) roadPos_ = view.position;
+      in.position = view.seen ? roadPos_ : (roadPos_ < 0 ? -100.0f : (roadPos_ > 0 ? 100.0f : 0.0f));
+      in.yaw = s.yaw;
+      in.yawOk = s.imuOk;
+      in.outLeft = outL_;
+      in.outRight = outR_;
+      in.dtMs = dtMs;
+      const road::Output o = road_.update(in);
+      tl = o.left;
+      tr = o.right;
+      if (tl == 0 && tr == 0 && brakeOnStop_) brakeUntil_ = now + 80;  // stop on the new road, not past it
       break;
     }
     case JOYSTICK: {

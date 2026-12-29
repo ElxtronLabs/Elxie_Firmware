@@ -7,7 +7,7 @@ Game design: [Game Guide](../ELXIE%20Game%20Guide%20From%20Unboxing%20to%20Level
 | The missions in the engine (pure C++, one class for 4.1-4.7) | `firmware/robot/src/games/missions/adventure4/`: `Mission4xRoad`, `Adventure4Config.h`, `Adventure4` (factory/storage), registered in `MissionRunner` |
 | Robot side: ELXIE follows the road by itself | `firmware/robot/src/blocks/road_runner.*` (Blocks mode, like Card Magic); values in `blocks_config.h` (`ROAD_*`) |
 | Menu | `firmware/robot/src/core/LocalMenu.cpp` (Games -> Adventure 1 / 2 / 3 / 4) |
-| Tests | `bash firmware/robot/test_host/missions/run.sh` (`test_adventure4.cpp`, the rules) and `bash firmware/robot/test_host/cards/run.sh` (`test_road_runner.cpp`, the robot side with the real engine, end to end) |
+| Tests | `bash firmware/robot/test_host/missions/run.sh` (`test_adventure4.cpp`, the rules) and `bash firmware/robot/test_host/cards/run.sh` (`test_road_runner.cpp`, the robot side with the real engine, end to end), `bash firmware/robot/test_host/road/run.sh` (corners and junctions on simulated roads) |
 
 Road Builders is available alongside Adventures 1–3. Completion earns one star and the bonus earns a second. The firmware saves both objective marks per child and reports them through Companion sync. Robot calibration and physical playtesting are pending.
 
@@ -17,7 +17,7 @@ Road Builders is available alongside Adventures 1–3. Completion earns one star
 2. "Pat to go" (or "Put me on the road" when the line sensors see no line). Place ELXIE on the road, then **head tap** or **remote A** starts a run. 4.5 and 4.6: first pick the speed with the **joystick left/right** (`< Slow >`, `< Medium >`, `< Fast >`; the speed cards come later).
 3. ELXIE follows the line (blue chase lights). A run ends when:
    - **lost**: no line for 0.3 s (it left the road, or was lifted off it): dizzy face, "I'm lost!";
-   - **finish**: on the finish pad (6 or more of the 8 line sensors on black for 0.15 s, not in the first second): "Finish!";
+   - **finish**: on the finish pad (4.3, 4.4 and 4.7: 6 or more of the 8 line sensors on black for about 6 cm, not in the first second; in the other missions black for 1 s = lost): "Finish!";
    - **remote B**: "Stopped";
    - **safety**: something within 8 cm in front ("Too close!"), A + B held, an edge detected, a connected remote drops out, or tilted while driving ("Put me down").
    After 2 s ELXIE is ready again. **Nothing resumes by itself**: each run starts with a tap or A.
@@ -44,11 +44,11 @@ Curves (4.7): ELXIE counts a turn of 45° or more between two straights (turning
 ## Decisions (to review)
 
 - Missions from the robot menu, as Adventures 1-3 (no challenge cards).
-- Speeds are picked on the robot (joystick), not with speed cards: no card codes are assigned yet (codes 16-31 are free). Slow / Medium / Fast = 22 / 35 / 55 % (to tune). Missions other than 4.5 / 4.6 run at Slow.
+- Speeds are picked on the robot (joystick), not with speed cards: no card codes are assigned yet (codes 16-31 are free). Slow / Medium / Fast = 22 / 35 / 55 % (to tune). Missions other than 4.5 / 4.6 run at Adventure 2's grid speed (`gridcal speed`, default 20 %).
 - "2 different spots" (4.1) and "2 different fixes" (4.4) are asked; "a longer road" (4.3) is measured by time (1.5x).
 - 4.6 does not remember 4.5's speeds.
 - The robot has no "picked up" sensor any more (the bottom sensors moved into the card slot), so a lift is seen as the line disappearing: "I'm lost".
-- Line following is the Blocks engine's existing follower (`Motion::followLine`, P steering, `FOLLOW_KP`). It is not tuned for tight curves or speed yet.
+- 4.5 and 4.6 use the Blocks engine's existing follower (`Motion::followLine`, P steering, `FOLLOW_KP`), so "too fast" still shows. The other missions use `Motion::followRoad`, the same steering plus corners and junctions (`src/blocks/road_follow.h`, values `ROAD_*`): the road goes on ahead (side road, crossroads) = straight on; it does not and the branch was on one side = turn there on the spot; branches on both sides (end of a T) = right (`ROAD_T_LEFT`), then left if no road is there; no branch before the line ends (gap, dead end) = lost. Robot test 29 Dec 2026 (4.1 on the grid mat, some lines covered): right turns of 87-90 degrees and crossings are good. Still to test on the robot: left turns, the finish pad, a gap in the road.
 
 ## What you need
 

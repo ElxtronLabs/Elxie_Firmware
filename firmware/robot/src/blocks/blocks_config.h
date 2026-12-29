@@ -136,17 +136,55 @@
 
 // ------------------------------------------------------------ Adventure 4 (Road Runner, src/blocks/road_runner)
 // ELXIE follows a road by itself (Motion FOLLOW, FOLLOW_KP). Starting values, not robot-tested.
-#define ROAD_SPEED_SLOW    22      // % speed card Slow (and the speed of every mission but 4.5 / 4.6)
+#define ROAD_SPEED_SLOW    22      // % speed card Slow (4.5 / 4.6; the others drive at the grid speed of Adventure 2)
 #define ROAD_SPEED_MEDIUM  35      // % Medium
 #define ROAD_SPEED_FAST    55      // % Fast
 #define ROAD_LOST_MS       300     // no line seen this long while following = lost ("I'm lost")
 #define ROAD_PAD_SENSORS   6       // this many of the 8 line sensors on black = the finish pad ...
-#define ROAD_PAD_MS        150     // ... for this long
+#define ROAD_PAD_MM        60.0f   // ... over this length (a 2 cm tape across the road is no pad). 4.3, 4.4, 4.7 only
+#define ROAD_NO_ROAD_MS    1000    // the other missions have no pad: black this long = lifted or off the road, lost
 #define ROAD_START_MS      1000    // after a start, ignore the pad this long (ELXIE may start on a start pad)
 #define ROAD_SAFETY_CM     8       // something this close in front: stop (a safety stop, never resumes by itself)
 #define ROAD_STRAIGHT_DPS  12      // curves: turning slower than this ...
 #define ROAD_STRAIGHT_MS   600     // ... for this long is a straight; a turn of ROAD_CURVE_MIN_DEG between straights = a curve
 #define ROAD_ASK_MS        8000    // "a different spot / fix?": no pat in this time = no
+// Corners and junctions (src/blocks/road_follow.h has the rules; not in 4.5 / 4.6). Not robot-tested.
+#define ROAD_T_LEFT        0       // end of a T: 0 = turn right, 1 = turn left
+#define ROAD_BRANCH_SENSORS 4      // this many sensors on black, out to an end of the bar = a branch
+#define ROAD_LINE_FLOOR    45      // a sensor darker than this (0..100) sees road. White floor and lines covered with white
+                                   // tape read up to 23 on the robot (29 Dec 2026), black about 95; keep below LINE_THRESHOLD
+#define ROAD_BRANCH_MIN_MM 7.0f    // shorter than this is a flicker, not a branch
+#define ROAD_AFTER_TURN_MM 30.0f   // straightening up after a turn: no new branch this soon
+#define ROAD_BRANCH_MAX_MM 60.0f   // black longer than this is not a road branch
+#define ROAD_LOOK_MM       15.0f   // drive this far past a branch before deciding if the road goes on
+#define ROAD_AXLE_MM       47.0f   // from the branch's near edge to where ELXIE turns: sensor bar to axle
+                                   // (GRID_SENSOR_OFFSET_MM) + half a tape - coasting
+#define ROAD_ROLL_MAX_MS   600     // never roll blind longer than this
+#define ROAD_PAUSE_MS      150     // wheels at rest before and after the turn
+#define ROAD_TURN_MIN_PCT  50.0f   // % turn on the spot: TURN_KP per degree to go to 90, between this and TURN_MAX_SPEED
+                                   // (30 % did not move the robot, 29 Dec 2026)
+#define ROAD_TURN_BLIND_PCT 50.0f  // no gyro: one power
+#define ROAD_TURN_BOOST_PCT 90.0f  // most power, only while ELXIE does not get round
+#define ROAD_TURN_CHECK_MS 100     // this often: turning slower than ROAD_TURN_SLOW_DPS = 10 % more power,
+#define ROAD_TURN_SLOW_DPS 60      // faster than ROAD_TURN_FAST_DPS = 10 % less of that extra
+#define ROAD_TURN_FAST_DPS 150
+#define ROAD_TURN_STUCK_MS 1500    // turned less than ROAD_TURN_STUCK_DEG by now: stuck, stop (spares the motors)
+#define ROAD_TURN_STUCK_DEG 8.0f
+#define ROAD_TURN_MIN_DEG  72.0f   // from here a road under the middle sensors ends the turn. Sooner, the bar only
+                                   // cuts across the road at a slant (half turns, robot test 29 Dec 2026)
+#define ROAD_TURN_ANY_DEG  86.0f   // from here a road under any sensor does: ELXIE is parallel to it, a bit beside
+#define ROAD_BACK_DEG      45.0f   // the road slipped away while stopping: turn back at most this far for it
+#define ROAD_BACK_MAX_MS   900
+#define ROAD_TURN_MAX_DEG  125.0f  // no road by now: the other way (T) or lost
+#define ROAD_TURN_MAX_MS   4000    // the same limit in time
+#define ROAD_TURN_BLIND_MS 200     // no gyro: this long instead of ROAD_TURN_MIN_DEG
+// ELXIE measures its own speed on every tape it crosses squarely. Robot tests of 29 Dec 2026: 13 to 30 cm/s at the
+// same 20 %, and tape width = speed x time under the bar gave 22-25 mm against the mat's line spacing.
+#define ROAD_TAPE_MM       23.5f   // how wide a 2 cm tape looks to the bar
+#define ROAD_TAPE_SENSORS  7       // crossed squarely: this many sensors on black
+#define ROAD_TAPE_TRUST    0.6f    // weight of a new measurement against the speed so far
+#define ROAD_MMPS_PER_PCT  12.0f   // speed guess, mm/s per %, until gridcal speed has measured it. From the robot
+                                   // test of 29 Dec 2026: 2 cm tapes stayed under the bar for 70-130 ms at 20 %
 // Speed calibration run: from the START pad below square 14, up the column. The bottom border
 // is run-up only (the motors are still speeding up); then 3 timed lines (14/10, 10/6, 6/2:
 // 2 gaps of GRID_PITCH_MM). Ends centred on square 2.

@@ -41,6 +41,8 @@ RemoteLink remote;
 Motion motion;
 static float followPct = 0;
 uint32_t Motion::followLine(float speed, float) { followPct = speed; outL_ = outR_ = speed; mode_ = FOLLOW; return ++token_; }
+uint32_t Motion::followRoad(float speed, float, float mmPerS) { assert(mmPerS > 0); road_.start(speed, mmPerS); return followLine(speed, 0); }
+namespace gridcmd { bool stepParams(float*, float*, uint8_t* pct) { *pct = GRID_SPEED_DEFAULT; return false; } }  // speed not calibrated
 void Motion::stop() { outL_ = outR_ = 0; mode_ = IDLE; ++token_; }
 
 struct Store : mission::ProfilePort, mission::ProgressPort {
@@ -103,7 +105,12 @@ static void follow_the_line() {
   openMission(16);
   assert(lastBig == "Pat to go");
   tap();
-  assert(following() && followPct == ROAD_SPEED_SLOW);
+  assert(following() && followPct == GRID_SPEED_DEFAULT);  // Adventure 2's speed
+  step(1500);
+  see(8);  // a corner or a T is no finish pad, however slowly ELXIE crosses it
+  step(500);
+  online();
+  assert(following());
   step(15200);
   assert(lastBig == "15 s! Now lift me");
   see(0);  // lifted off the line
@@ -120,6 +127,20 @@ static void follow_the_line() {
   step(4500);
   assert(store.best[15] == 2 && left);
   printf("4.1 Follow the Line: ** saved\n");
+}
+
+static void lifted_reads_black() {  // lifted, the sensors may see "black" instead of nothing
+  openMission(16);
+  tap();
+  step(3000);
+  see(8);
+  step(1100);
+  assert(!following() && lastBig == "I'm lost!");
+  afterRun();
+  press(REMOTE_BTN_B);
+  step(100);
+  assert(left);
+  printf("4.1 lifted with all sensors black: lost\n");
 }
 
 static void round_and_round() {
@@ -177,8 +198,13 @@ static void road_repair() {
   afterRun();
   tap();
   step(4000);
+  see(8);  // a tape across the road: not the pad
+  step(150);
+  online();
+  step(500);
+  assert(following());
   see(8);  // the finish pad
-  step(200);
+  step(400);
   assert(!following());
   step(4000);
   assert(store.best[18] == 0 && !left);  // * earned, the attempt goes on for the bonus
@@ -197,7 +223,7 @@ static void my_road_trip_with_three_curves() {
   }
   rate = 0; step(1000);
   see(8);  // the finish pad
-  step(300);
+  step(400);
   step(6500);
   assert(store.best[21] == 2 && left);
   printf("4.7 My Road Trip: ** saved (3 curves), the Licence\n");
@@ -271,6 +297,7 @@ int main() {
   S().touch[0] = false;
   roadrun::begin(&store, &store);
   follow_the_line();
+  lifted_reads_black();
   round_and_round();
   too_fast_with_the_speed_picker();
   road_repair();

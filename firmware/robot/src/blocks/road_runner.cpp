@@ -7,6 +7,7 @@
 #include "../games/missions/adventure4/Adventure4Config.h"
 #include "blocks_config.h"
 #include "face.h"
+#include "grid.h"
 #include "lights.h"
 #include "motion.h"
 #include "platform.h"
@@ -87,15 +88,18 @@ static uint32_t g_until = 0;
 static bool g_overlay = false;
 static bool g_lastSeen = false;  // READY: the line under ELXIE (redraw on change)
 
+// The road under ELXIE; a floor that reads a little dark is no road.
+static bool roadSeen() { return road::look(sensors.state().line).seen; }
+
 static void drawBase() {
   char big[24], small[32];
   switch (g_state) {
     case READY:
       if (pickSpeed()) {
         snprintf(big, sizeof big, "< %s >", kSpeedName[g_speed]);
-        face.message(big, sensors.state().lineSeen ? "pat to go" : "put me on the road");
+        face.message(big, roadSeen() ? "pat to go" : "put me on the road");
       } else {
-        face.message(sensors.state().lineSeen ? "Pat to go" : "Put me on", sensors.state().lineSeen ? kInfo[g_index].goal : "the road");
+        face.message(roadSeen() ? "Pat to go" : "Put me on", roadSeen() ? kInfo[g_index].goal : "the road");
       }
       break;
     case RUN:
@@ -127,7 +131,7 @@ static void toReady() {
   lights.off();
   g_overlay = false;
   g_state = READY;
-  g_lastSeen = sensors.state().lineSeen;
+  g_lastSeen = roadSeen();
   drawBase();
 }
 
@@ -137,6 +141,31 @@ static bool g_lostPending = false, g_padPending = false, g_straightPending = fal
 static float g_yaw0 = 0, g_refYaw = 0;
 static uint8_t g_curves = 0;
 static uint32_t g_followToken = 0;
+static uint8_t g_choices = 0;  // branches reported so far (serial)
+static bool g_wasTurning = false;
+static uint8_t g_faint = 0;    // darkest reading that was not black (floor, covered lines), serial, for tuning
+static uint32_t g_padMs = 0;   // black this long under most sensors = the pad (or no road at all)
+static uint32_t g_bandSince = 0;  // the black band being crossed (serial, for tuning)
+static uint8_t g_bandMax = 0;     // its most sensors, 0 = none
+
+// 4.5 / 4.6 test which speed stays on the circle: there ELXIE only steers, as "too fast" must show.
+static bool corners() { return !pickSpeed(); }
+static bool hasPad() { return g_index == 2 || g_index == 3 || g_index == 6; }  // 4.3, 4.4, 4.7 end on a finish pad
+
+static uint8_t speedPct() {  // the picked speed, or Adventure 2's (gridcal speed, else GRID_SPEED_DEFAULT)
+  if (pickSpeed()) return kSpeedPct[g_speed];
+  float mmps, trim;
+  uint8_t pct = GRID_SPEED_DEFAULT;
+  gridcmd::stepParams(&mmps, &trim, &pct);
+  return pct;
+}
+
+static float roadMmPerS(uint8_t pct) {
+  float mmps, trim;
+  uint8_t calPct;
+  if (gridcmd::stepParams(&mmps, &trim, &calPct) && calPct) return mmps * pct / calPct;
+  return ROAD_MMPS_PER_PCT * pct;
+}
 
 static void startRun(uint32_t now) {
   const SensorState& s = sensors.state();
@@ -152,12 +181,19 @@ static void startRun(uint32_t now) {
   g_status[0] = 0;
   g_runHadRemote = remote.connected();
   g_abMs = g_liftMs = 0;
-  g_followToken = motion.followLine(kSpeedPct[g_speed], 600);
+  g_choices = 0;
+  g_wasTurning = false;
+  g_faint = 0;
+  g_bandMax = 0;
+  const uint8_t pct = speedPct();
+  const float mmps = roadMmPerS(pct);
+  g_padMs = hasPad() ? (uint32_t)(ROAD_PAD_MM * 1000.0f / mmps) : ROAD_NO_ROAD_MS;
+  g_followToken = corners() ? motion.followRoad(pct, 600, mmps) : motion.followLine(pct, 600);
   lights.effect(en::effect::CHASE, 0x00C0FF);
   g_overlay = false;
   g_state = RUN;
   drawBase();
-  Serial.printf("[RoadRunner] run %s at %s (%u%%)\n", kInfo[g_index].id, kSpeedName[g_speed], (unsigned)kSpeedPct[g_speed]);
+  Serial.printf("[RoadRunner] run %s at %s (%u%%)\n", kInfo[g_index].id, kSpeedName[g_speed], (unsigned)pct);
 }
 
 static void closeCurve() {  // a turn of ROAD_CURVE_MIN_DEG since the last straight is a curve
@@ -181,6 +217,7 @@ static void endRun(uint32_t now, RoadEnd how) {
   lights.off();
   Serial.printf("[RoadRunner] run end %u after %lu ms, turned %ld deg, %u curves\n", (unsigned)how,
                 (unsigned long)e.followMs, (long)lroundf(sensors.state().yaw - g_yaw0), (unsigned)g_curves);
+  Serial.printf("[RoadRunner] darkest that was not black: %u%%\n", (unsigned)g_faint);
   g_state = AFTER;
   g_overlay = false;
   switch (how) {
@@ -240,8 +277,28 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
     endRun(now, RoadEnd::STOPPED);
     return;
   }
+  // corners and junctions: no line, or a wide one, is expected while ELXIE turns
+  bool turning = false;
+  if (corners()) {
+    const road::Follower& road = motion.roadState();
+    if (road.choices() != g_choices) {
+      g_choices = road.choices();
+      Serial.printf("[RoadRunner] %s (%ld mm/s)\n", road::choiceName(road.lastChoice()), (long)lroundf(road.mmPerS()));
+    }
+    if (road.lost()) {  // turned, and found no road
+      g_lostPending = false;
+      if (road.stuck()) Serial.println("[RoadRunner] could not turn (wheels stuck or battery weak)");
+      endRun(now, RoadEnd::LOST);
+      return;
+    }
+    turning = road.turning();
+    if (g_wasTurning && !turning) Serial.printf("[RoadRunner] turned %ld deg\n", (long)lroundf(road.turnedDeg()));
+    g_wasTurning = turning;
+  }
   // lost: no line for ROAD_LOST_MS
-  if (!s.lineSeen) {
+  if (turning) {
+    g_lostPending = false;
+  } else if (!roadSeen()) {
     if (!g_lostPending) {
       g_lostPending = true;
       g_lostSince = now;
@@ -253,16 +310,27 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   } else {
     g_lostPending = false;
   }
+  if (!roadSeen() || turning)
+    for (uint8_t i = 0; i < 8; ++i)
+      if (s.line[i] < LINE_THRESHOLD && s.line[i] > g_faint) g_faint = s.line[i];
+  if (hasPad()) g_padMs = (uint32_t)(ROAD_PAD_MM * 1000.0f / motion.roadState().mmPerS());  // speed as measured
   // finish pad: most sensors on black
   uint8_t black = 0;
   for (uint8_t i = 0; i < 8; ++i) black += sensors.lineAt(i) ? 1 : 0;
-  if (black >= ROAD_PAD_SENSORS && now - g_runStart >= ROAD_START_MS) {
+  if (!turning && black >= ROAD_BRANCH_SENSORS) {
+    if (!g_bandMax) g_bandSince = now;
+    if (black > g_bandMax) g_bandMax = black;
+  } else if (g_bandMax) {
+    Serial.printf("[RoadRunner] black band: %lu ms, %u of 8 sensors\n", (unsigned long)(now - g_bandSince), (unsigned)g_bandMax);
+    g_bandMax = 0;
+  }
+  if (!turning && black >= ROAD_PAD_SENSORS && now - g_runStart >= ROAD_START_MS) {
     if (!g_padPending) {
       g_padPending = true;
       g_padSince = now;
     }
-    if (now - g_padSince >= ROAD_PAD_MS) {
-      endRun(now, RoadEnd::FINISH);
+    if (now - g_padSince >= g_padMs) {
+      endRun(now, hasPad() ? RoadEnd::FINISH : RoadEnd::LOST);
       return;
     }
   } else {
@@ -520,10 +588,10 @@ void tick(uint32_t dtMs) {
         g_overlay = false;
         drawBase();
       } else if (aPress || touchPress) {
-        if (!s.lineSeen) flash("I can't see", "the road under me", sfx::ERROR, 1500);
+        if (!roadSeen()) flash("I can't see", "the road under me", sfx::ERROR, 1500);
         else startRun(now);
-      } else if (!g_overlay && s.lineSeen != g_lastSeen) {
-        g_lastSeen = s.lineSeen;
+      } else if (!g_overlay && roadSeen() != g_lastSeen) {
+        g_lastSeen = roadSeen();
         drawBase();
       }
       break;

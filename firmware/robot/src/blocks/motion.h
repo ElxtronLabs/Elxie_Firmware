@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "grid_step.h"
+#include "road_follow.h"
 
 class Motion {
  public:
@@ -18,6 +19,9 @@ class Motion {
   uint32_t arc(bool left, float speed, float secs);
   uint32_t moveUntil(bool forward, float speed, uint8_t until);  // 1 obstacle, 2 line, 3 edge
   uint32_t followLine(float speed, float secs);                    // secs 0 = until a junction
+  // Follow a road round corners and over junctions (Adventure 4): see road_follow.h
+  uint32_t followRoad(float speed, float secs, float mmPerS);
+  const road::Follower& roadState() const { return road_; }
   uint32_t joystickDrive(float secs);                              // secs 0 = until stopped
   // One grid square forward (or the speed calibration run), lines + calibrated speed: see grid_step.h
   uint32_t gridStep(float mmPerS, float trimMm, bool calibrate, uint8_t speedPct);
@@ -33,7 +37,7 @@ class Motion {
   float outRight() const { return outR_; }
 
  private:
-  enum Mode : uint8_t { IDLE, TIMED, TURN, CONTINUOUS, SPIN, ARC, UNTIL, FOLLOW, JOYSTICK, GRID };
+  enum Mode : uint8_t { IDLE, TIMED, TURN, CONTINUOUS, SPIN, ARC, UNTIL, FOLLOW, JOYSTICK, GRID, ROAD };
   uint32_t newJob(Mode m);
   Mode mode_ = IDLE;
   uint32_t token_ = 0;
@@ -49,6 +53,8 @@ class Motion {
   bool untilMet_ = false;
   bool arcLeft_ = false;
   grid::Step grid_;
+  road::Follower road_;
+  float roadPos_ = 0;  // where the road was last seen
 };
 
 extern Motion motion;

@@ -1,0 +1,89 @@
+// Road following with corners and junctions (Adventure 4): pure logic, no hardware, so it is
+// tested on the PC (test_host/road). Motion feeds it the 8 line sensors, the gyro heading and the
+// wheels' real output every control tick, and drives the wheels at what it returns.
+//
+// ELXIE follows the line as before until a branch appears: ROAD_BRANCH_SENSORS or more sensors on
+// black, out to the end of the bar. It then drives straight over it and looks what is left:
+//   the road goes on ahead (side road, crossroads, the bar of a T)  -> straight on
+//   nothing ahead, branch on one side (a corner)                    -> turn to that side
+//   nothing ahead, branch on both sides (the end of a T)            -> turn ROAD_T_LEFT ? left : right,
+//                                                                      then the other way if no road is there
+//   nothing ahead and no branch before it (a gap, a dead end)       -> no turn: the caller sees "no line"
+// A turn: roll until the wheels are over the corner, pause, turn on the spot until ELXIE is about
+// parallel to the new road and the sensors see it. If it slips away while stopping, turn back a
+// little. No road within ROAD_TURN_MAX_DEG: LOST.
+// The finish pad (black that stays) is the caller's to judge, see road_runner.
+#pragma once
+#include <stdint.h>
+
+namespace road {
+
+enum class Phase : uint8_t { TRACK, BRANCH, LOOK, ROLL, PAUSE, TURN, SETTLE, BACK, LOST };
+enum class Choice : uint8_t { NONE, STRAIGHT, LEFT, RIGHT, T_LEFT, T_RIGHT };
+const char* choiceName(Choice c);
+
+// What the line sensors (0 = white .. 100 = black) say about the road. The floor is never road,
+// even where it reads a little dark.
+struct View {
+  uint8_t black = 0;   // bit i = sensor i on black
+  float position = 0;  // -100 (left) .. +100 (right), valid when seen
+  bool seen = false;
+};
+View look(const uint8_t line[8]);
+
+struct Input {
+  uint8_t black = 0;       // bit i = line sensor i on black (0 = left end of the bar)
+  float position = 0;      // -100 (left) .. +100 (right)
+  float yaw = 0;           // degrees, positive = left
+  bool yawOk = false;      // gyro there; without it a turn is limited by time only
+  float outLeft = 0, outRight = 0;  // what the wheels got last tick, %
+  uint32_t dtMs = 0;
+};
+struct Output {
+  float left = 0, right = 0;  // %
+};
+
+class Follower {
+ public:
+  void start(float speedPct, float mmPerS);  // mmPerS: how fast ELXIE goes at speedPct
+  Output update(const Input& in);
+  Phase phase() const { return phase_; }
+  bool lost() const { return phase_ == Phase::LOST; }
+  // Between the branch and the new road: seeing no line (or a wide one) is expected here.
+  bool turning() const { return phase_ >= Phase::ROLL && phase_ <= Phase::BACK; }
+  float mmPerS() const { return mmPerS_; }  // measured on the tapes crossed so far
+  bool stuck() const { return stuck_; }  // LOST because the wheels could not turn ELXIE
+  Choice lastChoice() const { return choice_; }
+  float turnedDeg() const { return turned_; }   // the last turn, + = the way it chose
+  uint8_t choices() const { return choices_; }  // counts up with every branch decided
+
+ private:
+  void enter(Phase p) { phase_ = p; phaseMs_ = 0; }
+  void decide(Choice c) { choice_ = c; ++choices_; }
+  void beginTurn(const Input& in);
+  Output spin(const Input& in, int8_t dir, float base);
+  Phase phase_ = Phase::TRACK;
+  Choice choice_ = Choice::NONE;
+  uint8_t choices_ = 0;
+  float speed_ = 0, mmPerS_ = 0;
+  float mm_ = 0;        // driven since the branch's leading edge
+  float lookMm_ = 0;    // driven since the branch was behind the bar
+  uint32_t phaseMs_ = 0;
+  bool left_ = false, right_ = false;  // branches seen
+  uint8_t ahead_ = 0;   // readings in a row with road ahead
+  uint8_t clear_ = 0;   // readings in a row without a branch
+  int8_t sign_ = 1;     // turn direction, +1 = left
+  bool second_ = false; // T: the other way
+  float yaw0_ = 0;      // heading when the first turn began
+  float boost_ = 0;     // extra turn power while the wheels don't get ELXIE round
+  float checkYaw_ = 0, sideYaw_ = 0;  // heading at the last power check / when this way began
+  uint32_t checkMs_ = 0;
+  bool stuck_ = false;
+  float guess_ = 0;       // mmPerS_ at the start
+  float bandEffMs_ = 0;   // time over the branch, weighted by the wheels' real output
+  uint8_t bandMax_ = 0;   // most sensors on black there
+  float turned_ = 0;
+  float trackMm_ = 1e6f;  // driven since the last turn
+};
+
+}  // namespace road
