@@ -97,8 +97,8 @@ SurfaceResult SurfaceCheck::result(const uint16_t savedWhite[8], const uint16_t 
       rough[i] = 0;
     }
   }
-  // A tape near the middle of the bar passes at least 4 sensors, the two middle ones among them.
-  if (count < 4 || (saw & 0x18) != 0x18) return SurfaceResult::NO_ROAD;
+  // A tape under the bar passes at least 4 sensors, one of the two middle ones among them (on a pad they see no table).
+  if (count < 4 || !(saw & 0x18)) return SurfaceResult::NO_ROAD;
   // The table and the tape as the sensors that saw both know them.
   uint8_t m = 0, roughOnes = 0;
   float tables[8];

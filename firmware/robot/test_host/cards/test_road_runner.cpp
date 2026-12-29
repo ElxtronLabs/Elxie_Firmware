@@ -42,7 +42,7 @@ RemoteLink remote;
 Motion motion;
 static float followPct = 0;
 uint32_t Motion::followLine(float speed, float) { followPct = speed; outL_ = outR_ = speed; mode_ = FOLLOW; return ++token_; }
-static road::Mode followMode = road::Mode::CORNERS;
+static road::Mode followMode = road::Mode::ANY;
 uint32_t Motion::followRoad(float speed, float, float mmPerS, road::Mode mode) { assert(mmPerS > 0); followMode = mode; road_.start(speed, mmPerS, mode); return followLine(speed, 0); }
 uint32_t Motion::surfaceCheck() { surface_.start(S().yaw); mode_ = SURFACE; return ++token_; }
 namespace gridcmd { bool stepParams(float*, float*, uint8_t* pct) { *pct = GRID_SPEED_DEFAULT; return false; } }  // speed not calibrated
@@ -255,7 +255,7 @@ static void road_repair() {
   online();
   step(500);
   assert(following());
-  assert(followMode == road::Mode::CORNERS);
+  assert(followMode == road::Mode::ANY);
   see(8);  // the finish pad
   step(600);  // 6 cm of black at the base speed
   assert(!following());

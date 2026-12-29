@@ -14,15 +14,6 @@ static const float kSpeed = GRID_SPEED_DEFAULT * ROAD_BASE_SPEED;  // % of all m
 struct Seg { float x0, y0, x1, y1; };
 typedef std::vector<Seg> Road;
 
-static bool onTape(const Road& r, float x, float y) {
-  for (const Seg& s : r) {
-    const float dx = s.x1 - s.x0, dy = s.y1 - s.y0, len = sqrtf(dx * dx + dy * dy);
-    const float along = ((x - s.x0) * dx + (y - s.y0) * dy) / len, off = fabsf((x - s.x0) * dy - (y - s.y0) * dx) / len;
-    if (off <= 10 && along >= -10 && along <= len + 10) return true;
-  }
-  return false;
-}
-
 // The middle of the tape is this far away (mm).
 static float tapeDistance(const Road& r, float x, float y) {
   float best = 1e6f;
@@ -34,11 +25,10 @@ static float tapeDistance(const Road& r, float x, float y) {
   return best;
 }
 
-static road::Mode g_mode = road::Mode::CORNERS;
 struct Sim {
   float pitch = 10, speedErr = 1;  // sensor spacing (mm); real speed / the guess
   bool gyro = true;
-  road::Mode mode = g_mode;
+  road::Mode mode = road::Mode::ANY;
   float rightGain = 1;             // the right wheel against the left
   float stall = 35;                // % below which the wheels cannot turn ELXIE on the spot (30 did not)
   float x = 0, y = 0, h = 90;      // axle; degrees, 90 = up
@@ -60,33 +50,17 @@ struct Sim {
       int n = 0;
       for (int i = 0; i < 8; ++i) {
         const float side = (3.5f - i) * pitch;  // + = left
-        line[i] = i >= 6 ? 40 : 12;  // the floor; 40 = a line covered with white tape, worse than measured (23)
-        if (f.centring()) {  // 85 over the tape, about 35 a sensor beside it, wood 15
-          const float d = tapeDistance(r, x + c * GRID_SENSOR_OFFSET_MM - s * side, y + s * GRID_SENSOR_OFFSET_MM + c * side);
-          line[i] = (uint8_t)fminf(85, fmaxf(15, 85 - (d - 4) * 8));
-          n += line[i] >= LINE_THRESHOLD;
-        } else if (onTape(r, x + c * GRID_SENSOR_OFFSET_MM - s * side, y + s * GRID_SENSOR_OFFSET_MM + c * side)) {
-          line[i] = 95;
-          ++n;
-        }
+        // 85 over the tape, about 35 a sensor beside it, the table 15
+        const float d = tapeDistance(r, x + c * GRID_SENSOR_OFFSET_MM - s * side, y + s * GRID_SENSOR_OFFSET_MM + c * side);
+        line[i] = (uint8_t)fminf(85, fmaxf(15, 85 - (d - 4) * 8));
+        n += line[i] >= LINE_THRESHOLD;
       }
-#ifdef OLD_VIEW  // as before 29 Dec: everything over 20 % is line
-      float sum = 0, weighted = 0;
-      for (int i = 0; i < 8; ++i) {
-        if (line[i] >= LINE_THRESHOLD) in.black |= (uint8_t)(1u << i);
-        if (line[i] > 20) { sum += line[i]; weighted += line[i] * (-100 + i * 200.0f / 7); }
-      }
-      const bool seen = sum > 0;
-      if (seen) lastPos = weighted / sum;
-      in.position = seen ? lastPos : (lastPos < 0 ? -100 : lastPos > 0 ? 100 : 0);
-#else
-      const road::View view = road::look(line, f.centring());
+      const road::View view = road::look(line);
       in.seen = view.seen;
       const bool seen = view.seen;
       in.black = view.black;
       if (seen) lastPos = view.position;
       in.position = seen ? lastPos : (lastPos < 0 ? -100 : lastPos > 0 ? 100 : 0);
-#endif
       in.yaw = yaw; in.yawOk = gyro; in.outLeft = outL; in.outRight = outR; in.dtMs = 10;
       const road::Output o = f.update(in);
       if (f.choices() != told) { told = f.choices(); choices.push_back(f.lastChoice()); }
@@ -95,7 +69,7 @@ struct Sim {
       noLineMs = (seen || f.turning()) ? 0 : noLineMs + 10;
       padMs = (n >= ROAD_PAD_SENSORS && !f.turning() && ms >= ROAD_START_MS) ? padMs + 10 : 0;
       if (noLineMs >= (f.searching() ? ROAD_CIRCLE_SEARCH_MS : ROAD_LOST_MS)) lost = true;
-      if (padMs >= (mode != road::Mode::CORNERS ? ROAD_NO_ROAD_MS : ROAD_PAD_MM * 1000 / f.mmPerS())) pad = true;
+      if (padMs >= (mode == road::Mode::CIRCLE ? ROAD_NO_ROAD_MS : ROAD_PAD_MM * 1000 / f.mmPerS())) pad = true;
       auto ramp = [](float out, float t) {  // as Motion::update
         const float st = MOTOR_RAMP_PER_S * 0.01f;
         if (t == 0) return 0.0f;
@@ -164,7 +138,7 @@ int main() {
   sweep("gap in the road: lost", {stem, {0, 800, 0, 3000}}, 1800, [](const Sim& s) { return s.lost && s.choices.empty(); });
   sweep("dead end: lost", {stem}, 1800, [](const Sim& s) { return s.lost && s.choices.empty(); });
   Road padRoad = {stem};
-  for (int i = 0; i <= 4; ++i) padRoad.push_back({-50, 510.0f + i * 20, 50, 510.0f + i * 20});
+  for (int i = 0; i <= 16; ++i) padRoad.push_back({-50, 510.0f + i * 5, 50, 510.0f + i * 5});  // solid black
   sweep("finish pad", padRoad, 1800, [](const Sim& s) { return s.pad && s.choices.empty(); });
   sweep("square track, more than a lap", {{0, -300, 0, 500}, {0, 500, -800, 500}, {-800, 500, -800, -300}, {-800, -300, 0, -300}}, 4600,
         [](const Sim& s) { return !s.lost && !s.pad && turns(s, Choice::LEFT) >= 4 && turns(s, Choice::RIGHT) + turns(s, Choice::T_RIGHT) + turns(s, Choice::T_LEFT) == 0 && s.yaw > 350; });
@@ -228,8 +202,7 @@ int main() {
   }
   runs += rings;
   fails += rings - laps;
-  // Mission 4.1: any track. Bends of any angle, both ways, then the corners and junctions of the other missions.
-  g_mode = road::Mode::ANY;
+  // Bends of any angle, both ways, and hand-made junctions.
   for (int deg : {30, 45, 60, 90, 120}) {
     for (int dir : {1, -1}) {
       const float a = (90 + dir * deg) * (float)M_PI / 180;
@@ -255,7 +228,6 @@ int main() {
     }
     sweep("4.1 zigzag, 1.4 m", zig, 1500, [&](const Sim& s) { return !s.lost && !s.pad && tapeDistance(zig, s.x, s.y) < 30 && s.y > 700; });
   }
-  g_mode = road::Mode::CORNERS;
   // the grid mat (5 x 5 lines, 295 mm apart): straight over the crossings, right at the edge, round and
   // round. The left lower corner of the mat is at -295, -100.
   Road mat;

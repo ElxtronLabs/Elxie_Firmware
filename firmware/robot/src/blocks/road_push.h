@@ -1,0 +1,65 @@
+// More power when ELXIE is stuck on a road (Adventure 4): the grid mat holds the wheels more than a table does.
+// No wheel sensors, so it goes by the line sensors: while ELXIE drives, the table and the tape pass under them
+// and their raw readings change; on the spot they hardly do. Recordings of 29 Dec 2026, changes within 1 s:
+// driving on a table 197 or more (its bare wood alone 86), stuck on the mat at 10 % 60 or less.
+// Pure logic, no hardware (test_host/road/test_push.cpp).
+#pragma once
+#include <stdint.h>
+
+#include "blocks_config.h"
+
+namespace road {
+
+class Push {
+ public:
+  void start() { *this = Push(); }
+  // Every control tick. driving: the wheels should move ELXIE along the road (not a pause or a turn).
+  void update(const uint16_t raw[8], bool driving, uint32_t dtMs) {
+    if (!driving) {
+      blocks_ = n_ = 0;
+      blockMs_ = 0;
+      for (uint32_t& s : sum_) s = 0;
+      waitMs_ = 0;
+      return;
+    }
+    for (uint8_t i = 0; i < 8; ++i) sum_[i] += raw[i];
+    ++n_;
+    blockMs_ += dtMs;
+    waitMs_ = waitMs_ > dtMs ? waitMs_ - dtMs : 0;
+    if (blockMs_ < BLOCK_MS) return;
+    for (uint8_t i = 0; i < 8; ++i) {  // the mean of 50 ms, so noise does not count as movement
+      mean_[blocks_ % BLOCKS][i] = (uint16_t)(sum_[i] / n_);
+      sum_[i] = 0;
+    }
+    ++blocks_;
+    n_ = 0;
+    blockMs_ = 0;
+    if (blocks_ < BLOCKS || waitMs_ > 0) return;
+    for (uint8_t i = 0; i < 8; ++i) {
+      uint16_t lo = 65535, hi = 0;
+      for (uint8_t k = 0; k < BLOCKS; ++k) {
+        if (mean_[k][i] < lo) lo = mean_[k][i];
+        if (mean_[k][i] > hi) hi = mean_[k][i];
+      }
+      if (hi - lo >= ROAD_PUSH_RAW) return;  // it moves
+    }
+    extra_ = extra_ + ROAD_PUSH_STEP > ROAD_PUSH_MAX ? ROAD_PUSH_MAX : extra_ + ROAD_PUSH_STEP;
+    waitMs_ = ROAD_PUSH_WAIT_MS;
+  }
+  float extra() const { return extra_; }  // % added to a driving wheel
+  // A wheel's power with the extra; a slow inside wheel gets less of it, a stopped one none.
+  float add(float pct) const { return pct <= 0 ? pct : pct + extra_ * (pct < FULL ? pct / FULL : 1); }
+  // The reverse: what the wheel would get without it (the follower reckons distance with that).
+  float without(float pct) const { return pct <= 0 ? pct : pct >= FULL + extra_ ? pct - extra_ : pct * FULL / (FULL + extra_); }
+
+ private:
+  static constexpr uint32_t BLOCK_MS = 50;
+  static constexpr uint32_t BLOCKS = 20;  // 1 s
+  static constexpr float FULL = 10;       // % from which a wheel gets all of the extra
+  uint16_t mean_[BLOCKS][8] = {};
+  uint32_t sum_[8] = {};
+  uint32_t blocks_ = 0, n_ = 0, blockMs_ = 0, waitMs_ = 0;
+  float extra_ = 0;
+};
+
+}  // namespace road

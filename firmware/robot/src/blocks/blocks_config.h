@@ -153,15 +153,20 @@
 #define ROAD_STRAIGHT_DPS  8       // curves: turning slower than this ...
 #define ROAD_STRAIGHT_MS   600     // ... for this long is a straight; a turn of ROAD_CURVE_MIN_DEG between straights = a curve
 #define ROAD_ASK_MS        8000    // "a different spot / fix?": no pat in this time = no
+// Stuck while driving (src/blocks/road_push.h): more power step by step until ELXIE moves. Not in 4.5 / 4.6.
+#define ROAD_PUSH_RAW      75      // raw line sensor readings that change less than this in 1 s: ELXIE does not move
+#define ROAD_PUSH_STEP     4.0f    // % more each time ...
+#define ROAD_PUSH_WAIT_MS  300     // ... this long apart
+#define ROAD_PUSH_MAX      15.0f   // at most (10 % becomes 25 %: 30 % more motor power)
 // The surface check before a run (src/blocks/road_surface.h): turn a little left and right, learn the table and the tape.
 // Raw readings, 29 Dec 2026: tape about 700 to 1500 above a light wooden table, the wood itself varies by up to 300.
 #define ROAD_SURFACE_DEG   30.0f   // this far to each side: the bar moves about 2.5 cm each way
 #define ROAD_SURFACE_COAST_DEG 8.0f // wheels off this much early
 #define ROAD_SURFACE_LEG_MS 1500   // one turn takes longer: the wheels cannot turn ELXIE
-#define ROAD_SURFACE_MIN_RAW 500   // tape must be this much darker than the table
+#define ROAD_SURFACE_MIN_RAW 400   // tape must be this much darker than the table (the printed lines of the mat: from 540)
 #define ROAD_SURFACE_ROUGH 0.30f   // the table's own pattern, as a share of table to tape: more is too patterned
 #define ROAD_SURFACE_MARGIN 0.10f  // white is set this much above the table's middle reading
-// 4.1 and 4.2 (tracks taped by hand, with sharp bends): each wheel's speed corrected to keep the tape under
+// Steering on tracks taped by hand, with sharp bends: each wheel's speed corrected to keep the tape under
 // the middle sensors. 4.2 looks for no corners. Readings on a wooden table (29 Dec 2026): wood up to 21, tape 75-93 under
 // a sensor and 28-39 beside it.
 #define ROAD_CIRCLE_STEER  30.0f   // % added to one wheel and taken from the other (never below 0) with the tape at the end of the bar
@@ -190,9 +195,8 @@
 #define ROAD_TURN_FAST_DPS 150
 #define ROAD_TURN_STUCK_MS 1500    // turned less than ROAD_TURN_STUCK_DEG by now: stuck, stop (spares the motors)
 #define ROAD_TURN_STUCK_DEG 8.0f
-#define ROAD_TURN_MIN_DEG  72.0f   // from here a road under the middle sensors ends the turn. Sooner, the bar only
-                                   // cuts across the road at a slant (half turns, robot test 29 Dec 2026)
-#define ROAD_ANY_MIN_DEG   25.0f   // 4.1 (any track): sooner, as a bend can have any angle; its steering straightens ELXIE up
+#define ROAD_TURN_MIN_DEG  25.0f   // from here a road under the middle sensors ends the turn: a bend can have any angle, and
+                                   // the steering straightens ELXIE up
 #define ROAD_TURN_ANY_DEG  86.0f   // from here a road under any sensor does: ELXIE is parallel to it, a bit beside
 #define ROAD_BACK_DEG      45.0f   // the road slipped away while stopping: turn back at most this far for it
 #define ROAD_BACK_MAX_MS   900

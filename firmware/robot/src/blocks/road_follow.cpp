@@ -25,15 +25,14 @@ static uint8_t count(uint8_t v) {
 }
 static float clampPct(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-View look(const uint8_t line[8], bool edges) {
+View look(const uint8_t line[8]) {
   View v;
-  const uint8_t floor = edges ? ROAD_CIRCLE_FLOOR : ROAD_LINE_FLOOR;
   float sum = 0, weighted = 0;
   for (uint8_t i = 0; i < 8; ++i) {
     if (line[i] >= LINE_THRESHOLD) v.black |= (uint8_t)(1u << i);
     if (line[i] > ROAD_LINE_FLOOR) v.seen = true;
-    if (line[i] <= floor) continue;
-    const float w = line[i] - floor;
+    if (line[i] <= ROAD_CIRCLE_FLOOR) continue;
+    const float w = line[i] - ROAD_CIRCLE_FLOOR;
     sum += w;
     weighted += w * (-100.0f + i * (200.0f / 7.0f));
   }
@@ -73,7 +72,7 @@ Output Follower::spin(const Input& in, int8_t dir, float base) {
   return {-pct * dir, pct * dir};
 }
 
-// 4.1, 4.2: the wheel on the outside of the bend faster, the inside one slower, by how far the tape is off the middle.
+// The wheel on the outside of the bend faster, the inside one slower, by how far the tape is off the middle.
 Output Follower::centre(const Input& in) {
   if (in.seen) {
     lastPos_ = in.position;
@@ -121,9 +120,7 @@ Output Follower::update(const Input& in) {
         searching_ = false;
         return straight;
       }
-      if (mode_ == Mode::ANY) return centre(in);
-      const float corr = FOLLOW_KP * in.position / 100.0f * speed_;
-      return {clampPct(speed_ + corr, -speed_, MOTOR_MAX_SPEED), clampPct(speed_ - corr, -speed_, MOTOR_MAX_SPEED)};
+      return centre(in);
     }
 
     case Phase::BRANCH:  // over the branch: no steering, its black would pull ELXIE to one side
@@ -161,7 +158,7 @@ Output Follower::update(const Input& in) {
       if (lookMm_ < ROAD_LOOK_MM) return straight;
       if (ahead_ >= 2) {
         decide(Choice::STRAIGHT);
-        branchSide_ = mode_ != Mode::ANY || left_ == right_ ? 0 : (left_ ? -100 : 100);
+        branchSide_ = left_ == right_ ? 0 : (left_ ? -100 : 100);
         enter(Phase::TRACK);
         return straight;
       }
@@ -187,7 +184,7 @@ Output Follower::update(const Input& in) {
       const float turned = in.yawOk ? (in.yaw - yaw0_) * sign_ : 0;  // from the first heading, this way
       turned_ = turned;
       const bool mid = in.black & 0x18;  // the two middle sensors
-      const bool found = in.yawOk ? (turned >= (mode_ == Mode::ANY ? ROAD_ANY_MIN_DEG : ROAD_TURN_MIN_DEG) && mid) || (turned >= ROAD_TURN_ANY_DEG && in.black)
+      const bool found = in.yawOk ? (turned >= ROAD_TURN_MIN_DEG && mid) || (turned >= ROAD_TURN_ANY_DEG && in.black)
                                   : phaseMs_ >= ROAD_TURN_BLIND_MS * (second_ ? 3u : 1u) && mid;
       if (found) {
         enter(Phase::SETTLE);

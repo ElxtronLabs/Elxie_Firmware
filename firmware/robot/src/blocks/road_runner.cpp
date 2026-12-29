@@ -152,6 +152,7 @@ static uint32_t g_followToken = 0;
 static uint8_t g_choices = 0;  // branches reported so far (serial)
 static bool g_wasTurning = false;
 static uint32_t g_traceAt = 0;
+static float g_extra = 0;  // more power so far (serial)
 static uint8_t g_faint = 0;    // darkest reading that was not black (floor, covered lines), serial, for tuning
 static uint32_t g_padMs = 0;   // black this long under most sensors = the pad (or no road at all)
 static uint32_t g_bandSince = 0;  // the black band being crossed (serial, for tuning)
@@ -159,8 +160,8 @@ static uint8_t g_bandMax = 0;     // its most sensors, 0 = none
 
 // 4.5 / 4.6 test which speed stays on the circle: there ELXIE only steers, as "too fast" must show.
 static bool corners() { return !pickSpeed(); }
-// 4.1: any track. 4.2: a circle has no corners to look for.
-static road::Mode roadMode() { return g_index == 0 ? road::Mode::ANY : g_index == 1 ? road::Mode::CIRCLE : road::Mode::CORNERS; }
+// Any track; in 4.2 a circle has no corners to look for.
+static road::Mode roadMode() { return g_index == 1 ? road::Mode::CIRCLE : road::Mode::ANY; }
 static bool hasPad() { return g_index == 2 || g_index == 3 || g_index == 6; }  // 4.3, 4.4, 4.7 end on a finish pad
 
 static uint8_t speedPct() {  // the picked speed, or Adventure 2's (gridcal speed, else GRID_SPEED_DEFAULT) x ROAD_BASE_SPEED
@@ -199,6 +200,7 @@ static void startRun(uint32_t now) {
   g_abMs = g_liftMs = 0;
   g_choices = 0;
   g_wasTurning = false;
+  g_extra = 0;
   g_faint = 0;
   g_bandMax = 0;
   const uint8_t pct = speedPct();
@@ -363,13 +365,17 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
     endRun(now, RoadEnd::STOPPED);
     return;
   }
-  if (g_index <= 1 && now - g_traceAt >= 100) {  // serial, for tuning: the 8 sensors, the tape's position, the wheels
+  if (corners() && now - g_traceAt >= 100) {  // serial, for tuning: the 8 sensors, the tape's position, the wheels
     g_traceAt = now;
-    const road::View v = road::look(s.line, true);
+    const road::View v = road::look(s.line);
     Serial.printf("[Road] %lu | %u %u %u %u %u %u %u %u | pos %ld%s | L %ld R %ld | yaw %ld\n", (unsigned long)(now - g_runStart),
                   s.line[0], s.line[1], s.line[2], s.line[3], s.line[4], s.line[5], s.line[6], s.line[7],
                   (long)lroundf(v.position), v.seen ? "" : " (no tape)", (long)lroundf(motion.outLeft()),
                   (long)lroundf(motion.outRight()), (long)lroundf(s.yaw - g_yaw0));
+  }
+  if (corners() && motion.roadExtra() != g_extra) {
+    g_extra = motion.roadExtra();
+    Serial.printf("[RoadRunner] stuck: %ld%% more power\n", (long)lroundf(g_extra));
   }
   // corners and junctions: no line, or a wide one, is expected while ELXIE turns
   bool turning = false;

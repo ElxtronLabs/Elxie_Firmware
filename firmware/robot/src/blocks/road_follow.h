@@ -2,7 +2,8 @@
 // tested on the PC (test_host/road). Motion feeds it the 8 line sensors, the gyro heading and the
 // wheels' real output every control tick, and drives the wheels at what it returns.
 //
-// ELXIE follows the line as before until a branch appears: ROAD_BRANCH_SENSORS or more sensors on
+// ELXIE keeps the tape under the middle sensors, each wheel faster or slower by how far it is off. The tape
+// slipped off one end of the bar: turn on the spot to that side. Until a branch appears: ROAD_BRANCH_SENSORS or more sensors on
 // black, out to the end of the bar. It then drives straight over it and looks what is left:
 //   the road goes on ahead (side road, crossroads, the bar of a T)  -> straight on
 //   nothing ahead, branch on one side (a corner)                    -> turn to that side
@@ -22,12 +23,8 @@ enum class Phase : uint8_t { TRACK, BRANCH, LOOK, ROLL, PAUSE, TURN, SETTLE, BAC
 enum class Choice : uint8_t { NONE, STRAIGHT, LEFT, RIGHT, T_LEFT, T_RIGHT };
 const char* choiceName(Choice c);
 
-// How a road is followed:
-//   CORNERS  gentle steering, corners of about 90 degrees and junctions as above
-//   CIRCLE   4.2: strong steering to keep the tape under the middle sensors, no corners or junctions; the tape
-//            slipped off one end: turn on the spot to that side
-//   ANY      4.1: any track. The steering of CIRCLE, and at a branch the choices above, with bends of any angle
-enum class Mode : uint8_t { CORNERS, CIRCLE, ANY };
+// ANY: every road, bends of any angle and the junctions above. CIRCLE: 4.2, no corners or junctions looked for.
+enum class Mode : uint8_t { ANY, CIRCLE };
 
 // What the line sensors (0 = white .. 100 = black) say about the road. The floor is never road,
 // even where it reads a little dark.
@@ -36,8 +33,8 @@ struct View {
   float position = 0;  // -100 (left) .. +100 (right), valid when seen
   bool seen = false;
 };
-// edges: the faint edges of the tape count for the position too (CIRCLE, ANY).
-View look(const uint8_t line[8], bool edges = false);
+// The faint edges of the tape count for the position, but alone they are no road.
+View look(const uint8_t line[8]);
 
 struct Input {
   uint8_t black = 0;       // bit i = line sensor i on black (0 = left end of the bar)
@@ -55,10 +52,10 @@ struct Output {
 class Follower {
  public:
   // mmPerS: how fast ELXIE goes at speedPct.
-  void start(float speedPct, float mmPerS, Mode mode = Mode::CORNERS);
+  void start(float speedPct, float mmPerS, Mode mode = Mode::ANY);
   Output update(const Input& in);
   Phase phase() const { return phase_; }
-  bool centring() const { return mode_ != Mode::CORNERS; }
+  bool driving() const { return phase_ <= Phase::ROLL && !searching_; }  // along the road, not a pause or a turn
   bool searching() const { return searching_; }  // turning to where the tape went
   bool lost() const { return phase_ == Phase::LOST; }
   // Between the branch and the new road: seeing no line (or a wide one) is expected here.
@@ -78,9 +75,9 @@ class Follower {
   Phase phase_ = Phase::TRACK;
   Choice choice_ = Choice::NONE;
   uint8_t choices_ = 0;
-  Mode mode_ = Mode::CORNERS;
+  Mode mode_ = Mode::ANY;
   bool searching_ = false;
-  float branchSide_ = 0;  // ANY: the last branch passed was on this side (-100 left, 100 right, 0 none or both)
+  float branchSide_ = 0;  // the last branch passed was on this side (-100 left, 100 right, 0 none or both)
   float lastPos_ = 0;   // where the tape was last seen
   float speed_ = 0, mmPerS_ = 0;
   float mm_ = 0;        // driven since the branch's leading edge

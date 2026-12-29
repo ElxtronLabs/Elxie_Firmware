@@ -7,3 +7,5 @@ g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$S" "$H/test_road
 ./test_road
 g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$S" "$H/test_surface.cpp" "$S/road_surface.cpp" -o test_surface
 ./test_surface
+g++ -std=gnu++17 -Wall -Wextra -fsanitize=address,undefined -I"$S" "$H/test_push.cpp" -o test_push
+./test_push

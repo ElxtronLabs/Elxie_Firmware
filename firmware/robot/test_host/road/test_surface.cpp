@@ -17,6 +17,9 @@ static Raw kMatBlack = {3309, 3027, 3367, 3323, 3416, 3301, 2662, 2697};
 static Raw kWood = {2223, 2339, 2641, 2693, 2617, 2700, 2169, 2197};      // a light wooden table
 static Raw kTape = {3600, 3500, 3580, 3560, 3530, 3600, 3440, 3490};
 
+static Raw kMat = {1470, 1565, 1976, 2084, 2064, 2086, 1250, 1290};          // the grid mat, and its printed lines
+static Raw kLines = {2401, 2441, 2829, 2841, 2663, 2782, 2627, 2317};
+
 enum Track { STRAIGHT, BEND, CROSSING, START_PAD, NOTHING };
 struct Case {
   const char* name;
@@ -25,6 +28,8 @@ struct Case {
   float grain;    // +- raw, stripes 14 mm apart
   Track track;
   SurfaceResult want;
+  Raw* tape = &kTape;
+  float off = 0;  // the tape this far off the middle (mm)
 };
 
 static int fails = 0, runs = 0;
@@ -46,7 +51,7 @@ struct Table {
   float table(int i, float x, float y) const { return (*c.table)[i] + c.shift + c.grain * sinf((x + 0.3f * y) * 2 * (float)M_PI / 14); }
   float mix(int i, float d, float x, float y) const {
     const float on = fminf(1, fmaxf(0, 1 - (d - 4) / 11));
-    return table(i, x, y) + (kTape[i] - table(i, x, y)) * on;
+    return table(i, x, y) + ((*c.tape)[i] - table(i, x, y)) * on;
   }
 };
 
@@ -58,7 +63,7 @@ static void check(const Case& c) {
     for (float x0 : {-12.0f, 0.0f, 12.0f})
       for (float stall : {35.0f, 65.0f})
         for (float speed : {0.7f, 1.0f, 1.4f}) {
-          const Table t{c, pitch, x0};
+          const Table t{c, pitch, x0 + c.off};
           static road::SurfaceCheck s;
           float h = 0, w = 0, outR = 0, most = 0;
           int ms = 0;
@@ -82,7 +87,7 @@ static void check(const Case& c) {
           if (r == SurfaceResult::OK)
             for (int i = 0; i < 8; ++i) {
               for (float x = 0; x < 14; x += 1) ok &= pct(t.table(i, x, 0), f.white[i], f.black[i]) <= ROAD_CIRCLE_FLOOR;
-              ok &= pct(kTape[i], f.white[i], f.black[i]) >= 65;
+              ok &= pct((*c.tape)[i], f.white[i], f.black[i]) >= 65;
               wrongBefore += pct(t.table(i, 0, 0), sw[i], sb[i]) >= ROAD_LINE_FLOOR;
             }
           ++n;
@@ -99,6 +104,9 @@ int main() {
   const Case cases[] = {
       {"grid mat / white table", &kMatWhite, 0, 20, STRAIGHT, ok},
       {"light wood", &kWood, 0, 60, STRAIGHT, ok},
+      {"grid mat, printed lines", &kMat, 0, 20, STRAIGHT, ok, &kLines},
+      {"light wood, tape left of the middle", &kWood, 0, 60, STRAIGHT, ok, &kTape, -14},
+      {"light wood, tape right of the middle", &kWood, 0, 60, STRAIGHT, ok, &kTape, 14},
       {"light wood, a bend", &kWood, 0, 60, BEND, ok},
       {"light wood, a crossing ahead", &kWood, 0, 60, CROSSING, ok},
       {"light wood, on a start pad", &kWood, 0, 60, START_PAD, SurfaceResult::NO_ROAD},
