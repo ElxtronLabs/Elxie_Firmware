@@ -43,6 +43,7 @@ Motion motion;
 static int turns = 0;
 void Motion::drive(bool forward, float speed) { outL_ = outR_ = forward ? speed : -speed; mode_ = CONTINUOUS; ++token_; }
 void Motion::stop() { outL_ = outR_ = 0; mode_ = IDLE; ++token_; }
+uint32_t Motion::driveTimed(bool forward, float speed, float secs) { outL_ = outR_ = forward ? speed : -speed; mode_ = TIMED; endMs_ = t + (uint32_t)(secs * 1000); return ++token_; }
 uint32_t Motion::turn(bool, float) { outL_ = -50; outR_ = 50; mode_ = TURN; turns++; return ++token_; }
 
 // One child; progress in RAM.
@@ -73,10 +74,12 @@ static void step(int ms) {
   for (int i = 0; i < ms; i += 10) {
     t += 10;
     if (motion.mode_ == Motion::TURN && turns && (t % 500) == 0) { motion.outL_ = motion.outR_ = 0; motion.mode_ = Motion::IDLE; }  // a turn takes ~0.5 s
+    if (motion.mode_ == Motion::TIMED && t >= motion.endMs_) { motion.outL_ = motion.outR_ = 0; motion.mode_ = Motion::IDLE; }
     batears::tick(10);
     if (batears::takeLeave()) { left = true; batears::end(); }
   }
 }
+static bool backing() { return motion.outL_ < 0 && motion.outR_ < 0; }
 static void press(int bit) { btn(bit, true); step(30); btn(bit, false); step(30); }
 static void tap() { S().touch[0] = true; step(30); S().touch[0] = false; step(30); }
 static bool rolling() { return motion.outL_ > 0 && motion.outR_ > 0; }
@@ -103,7 +106,9 @@ static void peekaboo() {
   assert(still());  // stays while the hand is there
   dist(US_MAX_CM); step(1200);
   assert(rolling() && lastBig == "Peekaboo! 1/3");
-  show(12);
+  show(12, 3200, 500);  // a long one
+  assert(lastBig == "Long peekaboo!");
+  step(1000);
   show(5);  // pushed in too close: a safety stop, not counted, and no rolling on by itself
   assert(lastBig == "Too close!" && still());
   step(2000);
@@ -116,8 +121,8 @@ static void peekaboo() {
   tap();  // yes
   step(200);
   step(4500);
-  assert(store.best[10] == 2 && left);
-  printf("3.1 Peekaboo: win and bonus saved\n");
+  assert(store.best[10] == 3 && left);
+  printf("3.1 Peekaboo: all three stars saved\n");
 }
 
 static void peekaboo_waits_and_leaves() {
@@ -152,6 +157,7 @@ static void freeze() {
   for (int game = 0; game < 2; game++)
     for (int r = 0; r < 6; r++) {
       step(300);
+      if (r == 2) for (int i = 0; i < 300 && !backing(); i++) step(10);
       dist(15); step(20);
       assert(still() && lastBig == "Freeze!");
       step(900);
@@ -160,110 +166,167 @@ static void freeze() {
       assert(!still() || (game == 1 && r == 5));  // the last round ends the mission
     }
   step(4500);
-  assert(store.best[11] == 2 && left);
-  printf("3.2 Freeze!: win and bonus saved\n");
+  assert(store.best[11] == 3 && left);
+  printf("3.2 Freeze!: all three stars saved\n");
+}
+
+static void pick(const char* name) {  // the joystick to a command (there are 7 at most)
+  for (int i = 0; i < 7 && lastBig != std::string("< ") + name + " >"; i++) { joy(100); step(50); joy(0); step(50); }
+  assert(lastBig == std::string("< ") + name + " >");
 }
 
 static void teach_stop() {
   openMission(13);
   step(3000);
-  assert(lastBig == "THEN STOP");
-  joy(100); step(50); joy(0); step(50);
-  assert(lastBig == "THEN STOP");  // 3.3: STOP only
+  assert(lastBig == "< STOP >");
+  const char* names[] = {"BACK", "HAPPY", "BEEP", "FACE", "SPIN", "STOP"};
+  for (const char* n : names) {
+    joy(100); step(50); joy(0); step(50);
+    assert(lastBig == std::string("< ") + n + " >");
+  }
+  // just for fun: BACK rolls back for a second, then waits until the thing has gone
+  pick("BACK");
   press(REMOTE_BTN_A);
-  step(1600);
-  step(1000);
+  step(2600);
+  assert(rolling());
+  dist(15); step(500);
+  assert(backing());
+  step(700);
+  assert(still() && lastBig == "Just for fun!");
+  dist(US_MAX_CM); step(1500);
+  assert(rolling() && store.best[12] == 0);
+  press(REMOTE_BTN_B); step(50);
+  pick("STOP");
+  press(REMOTE_BTN_A);
+  step(2600);
   assert(rolling());
   dist(15); step(20);
   assert(still());  // IF something in front THEN stop
   step(500);
   dist(US_MAX_CM); step(1500);
   assert(rolling());
+  press(REMOTE_BTN_B); step(50);  // STOP again, as a second run
+  assert(lastBig == "< STOP >");
+  press(REMOTE_BTN_A);
+  step(2600);
   show(15, 500, 1500);
   assert(lastBig == "A different thing?");
   tap();
   step(4800);
-  assert(store.best[12] == 2 && left);
-  printf("3.3 Teach ELXIE to Stop: win and bonus saved\n");
+  assert(store.best[12] == 3 && left);
+  printf("3.3 Teach ELXIE to Stop: all three stars saved\n");
+}
+
+// ---- 3.4: the scene is the first screen; {good answer, the other one}
+static const char* const kScenes[5][3] = {{"A monster!", "BACK", "SPIN"}, {"Rock ahead", "STOP", "BACK"},
+                                          {"A friend!", "HAPPY", "BEEP"}, {"Sleepy cat", "STOP", "BEEP"}, {"Clear road", "GO", ""}};
+static int scene() {
+  for (int i = 0; i < 5; i++) if (lastBig == kScenes[i][0]) return i;
+  printf("no scene on the screen: %s / %s\n", lastBig.c_str(), lastSmall.c_str());
+  assert(false);
+  return -1;
+}
+// Pick, send and act out; ends just after the result came up.
+static void actOut(int sc, const char* name) {
+  step(2100);  // the scene, then the picker
+  pick(name);
+  assert(lastSmall == std::string(kScenes[sc][0]) + " - A: send");
+  press(REMOTE_BTN_A);
+  step(1000);
+  if (sc != 4) dist(15);
+  for (int i = 0; i < 700 && lastBig != "Solved!" && lastBig != "Not quite!" && lastBig != "Well done!" && lastBig != "Good idea!" && lastBig != "Saving..."; i++) step(10);
+  dist(US_MAX_CM);
+  assert(still());
 }
 
 static void silly_rules() {
-  openMission(14);
-  step(3000);
-  assert(lastBig == "< STOP >");
-  const char* names[] = {"BEEP", "FACE", "SPIN"};
-  for (int k = 0; k < 3; k++) {
-    joy(100); step(50); joy(0); step(50);
-    assert(lastBig == std::string("< ") + names[k] + " >");
-    press(REMOTE_BTN_A);
-    step(1600 + 1000);
-    assert(rolling());
-    const int turnsBefore = turns;
-    dist(15); step(20);
-    if (k < 2) assert(rolling());  // beep / face: ELXIE goes on rolling ...
-    else assert(turns == turnsBefore + 1);  // spin: turns away
-    if (k < 2) { dist(6); step(20); assert(still() && lastBig == "Too close!"); }  // ... safety stop at 8 cm
-    dist(US_MAX_CM); step(1500);
-    if (k < 2) assert(still());  // waits for the child: never rolls on by itself after a safety stop
-    if (k < 2) { press(REMOTE_BTN_B); step(50); }  // back to the picker
-  }
-  step(4800);
-  assert(store.best[13] == 2 && left);
-  printf("3.4 Silly Rules: win and bonus saved\n");
-}
-
-static void blocked_spin_does_not_count() {
   store.best[13] = 0;
   openMission(14);
-  step(3000);
-  for (int k = 0; k < 3; k++) { joy(100); step(50); joy(0); step(50); }  // SPIN
-  assert(lastBig == "< SPIN >");
-  press(REMOTE_BTN_A);
   step(2600);
-  assert(rolling());
+  bool idea = false;
+  for (int solved = 0; solved < 3; solved++) {
+    const int sc = scene();
+    actOut(sc, kScenes[sc][1]);
+    if (solved == 2) break;  // the third in a row ends it
+    assert(lastBig == "Solved!");
+    step(2100);
+    if (!idea && sc != 4) {
+      assert(lastBig == "Another idea?" && still());
+      tap();
+      assert(scene() == sc && lastSmall == "another idea?");
+      step(2100);
+      pick(kScenes[sc][1]);  // the same answer: refused
+      press(REMOTE_BTN_A);
+      assert(lastBig == "Same idea!");
+      actOut(sc, kScenes[sc][2]);
+      assert(lastBig == "Good idea!");
+      idea = true;
+      step(2100);
+    }
+  }
+  step(4800);
+  assert(idea && store.best[13] == 3 && left);
+  printf("3.4 Silly Rules: all three stars saved\n");
+}
+
+// Every scene: a wrong answer, then right; a thing on the clear road only makes ELXIE wait.
+static void silly_rules_wrong_answers() {
+  store.best[13] = 0;
+  openMission(14);
+  step(2600);
+  for (int k = 0; k < 5; k++) {
+    const int sc = scene();
+    actOut(sc, "FACE");
+    assert(lastBig == "Not quite!");
+    step(2100);
+    assert(scene() == sc);
+    if (sc == 4) {
+      step(2100);
+      pick("GO");
+      press(REMOTE_BTN_A);
+      step(1500);
+      assert(rolling());
+      dist(15); step(20);
+      assert(still() && lastBig == "Clear road!");
+      step(4000);
+      assert(still());
+      dist(US_MAX_CM); step(2000);
+      assert(rolling());  // the 3 s start again
+      step(2500);
+      assert(lastBig == "Solved!" || lastBig == "Well done!");
+    } else {
+      actOut(sc, kScenes[sc][2]);
+      assert(lastBig == "Solved!" || lastBig == "Well done!");
+    }
+    step(2100);
+    if (sc != 4) { assert(lastBig == "Another idea?"); press(REMOTE_BTN_B); }
+  }
+  step(2100);
+  press(REMOTE_BTN_B); step(5000);  // leave: the first star is saved
+  assert(left && store.best[13] == 1);
+  printf("3.4 Silly Rules: wrong answers, a clear road, one star saved\n");
+}
+
+static void blocked_move_does_not_count() {
+  store.best[13] = 0;
+  openMission(14);
+  step(2600);
+  while (scene() == 4) { actOut(4, "GO"); step(2100); }
+  const int sc = scene();
+  step(2100);
+  pick("SPIN");
+  press(REMOTE_BTN_A);
+  step(1600);
   motion.guardActive_ = true;  // the cliff guard holds the wheels during the turn
   dist(15); step(600);
   motion.guardActive_ = false;
+  assert(still() && lastBig == "Can't spin");  // neither right nor wrong
   dist(US_MAX_CM); step(1500);
-  assert(store.best[13] == 0 && lastSmall != "* earned! keep going");
+  assert(rolling() && lastBig == kScenes[sc][0]);
   press(REMOTE_BTN_B); step(50);
   press(REMOTE_BTN_B); step(100);  // leave with nothing: nothing saved
   assert(left && store.best[13] == 0);
-  store.best[13] = 2;
-}
-
-// The count on the screen follows the engine's through safety stops, the picker and new rules.
-static void silly_count_stays_on_screen() {
-  store.best[13] = 0;
-  openMission(14);
-  step(3000);
-  joy(100); step(50); joy(0); step(50);  // BEEP
-  press(REMOTE_BTN_A);
-  step(2600);
-  dist(15); step(100); dist(6); step(20);
-  assert(lastBig == "Too close!" && lastSmall == "1/3 tap or A: go on");
-  dist(US_MAX_CM); step(500);
-  tap(); step(1500);
-  assert(rolling() && lastBig == "Silly 1/3" && lastSmall == "B: try another action");
-  show(15);  // BEEP again: still one action, and the screen says what to do
-  assert(lastBig == "Silly 1/3" && lastSmall == "B: try another action");
-  press(REMOTE_BTN_B); step(50);
-  assert(lastBig == "< BEEP >" && lastSmall == "tried, 1/3 - A: send");
-  joy(100); step(50); joy(0); step(50);  // FACE
-  assert(lastBig == "< FACE >" && lastSmall == "1/3 - A: send");
-  press(REMOTE_BTN_A);
-  step(2600);
-  assert(rolling() && lastBig == "Silly 1/3" && lastSmall == "IF thing THEN FACE");  // not lost with the new rule
-  show(15, 800, 1000);
-  assert(lastBig == "Silly 2/3");
-  press(REMOTE_BTN_B); step(50);
-  press(REMOTE_BTN_B); step(5000);  // leave: the win is saved
-  assert(left && store.best[13] == 1);
-  openMission(14);  // a new attempt starts from nothing
-  step(3000);
-  assert(lastBig == "< STOP >" && lastSmall == "IF thing - A: send");
-  batears::end();
-  store.best[13] = 2;
+  store.best[13] = 3;
 }
 
 static void treasure_guard_and_app_rule() {
@@ -282,18 +345,23 @@ static void treasure_guard_and_app_rule() {
   assert(lastSmall == "on guard THEN FACE");
   for (int i = 0; i < 3; i++) { show(15, 400, 1000); assert(still()); }
   assert(store.best[14] == 0);
+  press(REMOTE_BTN_B); step(50);  // a new plan
+  pick("SPIN");
+  press(REMOTE_BTN_A);
+  step(1600);
+  for (int i = 0; i < 3; i++) { show(15, 700, 1000); assert(still()); }
   step(60000);
   step(4800);
-  assert(store.best[14] == 2 && left);
+  assert(store.best[14] == 3 && left);
   assert(!batears::appRule(1));  // no rule mission open any more
-  printf("3.5 Treasure Guard: win and bonus saved (rule from the app)\n");
+  printf("3.5 Treasure Guard: all three stars saved (rule from the app)\n");
 }
 
 static void locks_and_app_refusals() {
   // 3.3 takes only STOP from the app; 3.1 takes no rule
   openMission(13);
   step(3000);
-  assert(!batears::appRule(2) && batears::appRule(1));
+  assert(!batears::appRule(2) && !batears::appRule(5) && batears::appRule(1));
   batears::end();
   openMission(11);
   step(3000);
@@ -319,8 +387,8 @@ int main() {
   freeze();
   teach_stop();
   silly_rules();
-  blocked_spin_does_not_count();
-  silly_count_stays_on_screen();
+  silly_rules_wrong_answers();
+  blocked_move_does_not_count();
   treasure_guard_and_app_rule();
   locks_and_app_refusals();
   printf("bat ears tests passed\n");

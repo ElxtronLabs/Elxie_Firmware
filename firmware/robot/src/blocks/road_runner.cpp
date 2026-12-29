@@ -49,6 +49,7 @@ enum State : uint8_t { OFF, NOTICE, PREP, READY, RUN, AFTER, ASK, DONE };
 static State g_state = OFF;
 static bool g_leave = false, g_leaving = false, g_ready = false;
 static MissionRunner g_runner;
+static bool g_blocked = false;  // 4.1 / 4.7: a hand stopped the last run and it counts: a pat goes on
 static uint8_t g_index = 0;  // 0..6 = 4.1..4.7
 static uint8_t g_speed = 1;  // 1 slow .. 3 fast
 
@@ -88,6 +89,8 @@ static uint32_t g_until = 0;
 static bool g_overlay = false;
 static bool g_lastSeen = false;  // READY: the line under ELXIE (redraw on change)
 
+static bool handInFront() { return sensors.state().distanceCm <= ROAD_SAFETY_CM; }
+
 // The road under ELXIE; a floor that reads a little dark is no road.
 static bool roadSeen() { return road::look(sensors.state().line).seen; }
 
@@ -99,7 +102,9 @@ static void drawBase() {
         snprintf(big, sizeof big, "< %s >", kSpeedName[g_speed]);
         face.message(big, roadSeen() ? "pat to go" : "put me on the road");
       } else {
-        face.message(roadSeen() ? "Pat to go" : "Put me on", roadSeen() ? kInfo[g_index].goal : "the road");
+        const char* go = !g_blocked ? "Pat to go" : g_index == 6 ? "Pat to pay" : "Pat: go on";
+        const char* goal = !g_blocked ? kInfo[g_index].goal : g_index == 6 ? "then I drive on" : "5 more seconds";
+        face.message(roadSeen() ? go : "Put me on", roadSeen() ? goal : "the road");
       }
       break;
     case RUN:
@@ -168,11 +173,16 @@ static float roadMmPerS(uint8_t pct) {
 }
 
 static void startRun(uint32_t now) {
+  if (handInFront()) {  // it would stop at once
+    flash("Too close!", "clear the road first", sfx::ERROR, 1500);
+    return;
+  }
   const SensorState& s = sensors.state();
   RoadEvent e;
   e.kind = RoadEvent::Kind::START;
   e.speed = g_speed;
   if (!queue(e)) return;
+  g_blocked = false;
   g_runStart = g_straightSince = now;
   g_lostPending = g_padPending = false;
   g_straightPending = true;
@@ -219,6 +229,7 @@ static void endRun(uint32_t now, RoadEnd how) {
                 (unsigned long)e.followMs, (long)lroundf(sensors.state().yaw - g_yaw0), (unsigned)g_curves);
   Serial.printf("[RoadRunner] darkest that was not black: %u%%\n", (unsigned)g_faint);
   g_state = AFTER;
+  g_blocked = false;  // ROAD_BLOCK says when it counts
   g_overlay = false;
   switch (how) {
     case RoadEnd::LOST:
@@ -232,13 +243,13 @@ static void endRun(uint32_t now, RoadEnd how) {
       lights.effect(en::effect::PULSE, 0x00FF40);
       break;
     case RoadEnd::STOPPED: face.message("Stopped", ""); break;
-    default: break;  // SAFETY: the caller shows why
+    default: break;  // SAFETY, BLOCKED: the caller shows why
   }
   g_until = now + 2200;
 }
 
-static void safetyStop(uint32_t now, const char* big, const char* small) {  // the reason on the screen and serial
-  endRun(now, RoadEnd::SAFETY);
+static void safetyStop(uint32_t now, const char* big, const char* small, RoadEnd how = RoadEnd::SAFETY) {  // the reason on the screen and serial
+  endRun(now, how);
   face.message(big, small);
   Serial.printf("[RoadRunner] safety stop: %s%s%s\n", big, small[0] ? ", " : "", small);
 }
@@ -269,8 +280,8 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
     sound.playEffect(sfx::ERROR);
     return;
   }
-  if (s.distanceCm <= ROAD_SAFETY_CM) {
-    safetyStop(now, "Too close!", "something in front");
+  if (handInFront()) {
+    safetyStop(now, "Too close!", "something in front", RoadEnd::BLOCKED);
     sound.playEffect(sfx::ERROR);
     return;
   }
@@ -363,6 +374,16 @@ static void showHint() {
   }
 }
 
+static void reward(uint32_t now, const char* big, const char* small) {  // in a run: over its screen, ELXIE goes on
+  if (g_state == RUN) {
+    flash(big, small, sfx::LEVELUP, 2000);
+    return;
+  }
+  face.message(big, small);
+  sound.playEffect(sfx::LEVELUP);
+  if (g_state == AFTER) g_until = now + 2500;
+}
+
 // ---- the mission engine: one step per control tick
 static void stepRunner(uint32_t now) {
   const SensorState& s = sensors.state();
@@ -414,11 +435,20 @@ static void stepRunner(uint32_t now) {
         break;
       case FeedbackKind::ROAD_TRY: break;  // the run's own screen says enough
       case FeedbackKind::ROAD_ASK: ask = true; break;
+      case FeedbackKind::ROAD_BLOCK:  // 4.1 roadblock, 4.7 toll gate
+        g_blocked = true;
+        face.message(g_index == 6 ? "Toll gate!" : "Roadblock!", g_index == 6 ? "hand away, pat to pay" : "hand away, then pat");
+        Serial.println("[RoadRunner] stopped for a hand: a pat goes on");
+        break;
+      case FeedbackKind::ROAD_EXTRA:  // the second star comes with the first one
+        reward(now, g_index == 0 ? "Roadblock done!" : g_index == 4 ? "Good climb!" : "Both ways!",
+               g_index == 4 ? "now a slower lap" : "star 2 after star 1");
+        Serial.println("[RoadRunner] second star goal met, waiting for the first star");
+        break;
       case FeedbackKind::ROAD_STARS:
-        if (f.arg == 1) {
-          face.message("Well done!", "* earned! keep going");
-          sound.playEffect(sfx::LEVELUP);
-          if (g_state == AFTER) g_until = now + 2500;
+        if (r.phase == Phase::RUNNING) {  // the bonus ends the attempt: "Saving..." follows
+          snprintf(small, sizeof small, "%u of 3 stars! Go on", (unsigned)f.arg);
+          reward(now, "Well done!", small);
         }
         Serial.printf("[RoadRunner] stars so far: %u\n", (unsigned)f.arg);
         break;
@@ -428,7 +458,7 @@ static void stepRunner(uint32_t now) {
       case FeedbackKind::CELEBRATE:
         snprintf(small, sizeof small, "%.*s saved", (int)(f.arg > 3 ? 3 : f.arg), "***");
         face.message(g_index == 6 ? "ELXIE Licence!" : "Well done!", small);
-        if (f.arg >= 2 || g_index == 6) {
+        if (f.arg >= 3 || g_index == 6) {
           sound.playMelody(3);  // victory
           lights.effect(en::effect::RAINBOW, 0);
         } else {
@@ -498,7 +528,7 @@ bool takeLeave() {
 }
 
 void start(uint8_t missionId) {
-  g_leave = g_leaving = false;
+  g_leave = g_leaving = g_blocked = false;
   g_fifoN = 0;
   g_status[0] = 0;
   g_overlay = false;
@@ -600,7 +630,8 @@ void tick(uint32_t dtMs) {
       runTick(now, bPress, a, b, dtMs);
       break;
     case AFTER:
-      if ((int32_t)(now - g_until) >= 0) toReady();
+      if (g_blocked && (aPress || touchPress) && roadSeen() && !handInFront()) startRun(now);  // no need to wait
+      else if ((int32_t)(now - g_until) >= 0) toReady();
       break;
     case ASK:  // pat (or A) = yes; B or no pat in ROAD_ASK_MS = no
       if (touchPress || aPress) {

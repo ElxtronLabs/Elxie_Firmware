@@ -30,6 +30,7 @@ public:
 
     bool inSight() const { return inSight_; }
     bool wasMoving() const { return wasMoving_; }          // driving when it was seen
+    bool wasBackward() const { return wasMoving_ && backward_; } // ... and rolling backward
     int16_t firstCm() const { return firstCm_; }           // distance when first seen
     bool late() const { return firstCm_ < cfg::SEE_LATE_CM; }   // it came in too close to stop for
     bool stoppedInTime() const { return stopped_ && stopMs_ <= cfg::SEE_FREEZE_MS; }
@@ -43,6 +44,8 @@ private:
     bool moved_ = false;
     bool farPending_ = false;
     bool everMoved_ = false;
+    bool lastBackward_ = false; // the way the wheels last turned
+    bool backward_ = false;     // ... when it was seen
     int16_t firstCm_ = 0;
     Ms seenAt_ = 0;
     Ms stopMs_ = 0;

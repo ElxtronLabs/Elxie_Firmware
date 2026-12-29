@@ -16,14 +16,17 @@ namespace mission
 //   Otherwise FREEZE_MISS (arg: round), with SENSE_TOO_CLOSE first when the hand came in too close.
 //   After FREEZE_ROUNDS rounds: FREEZE_GAME (arg: correct rounds) and a new game starts.
 //   ★   a game with FREEZE_WIN or more correct rounds -> SENSE_STARS 1.
-//   Bonus: two games won in a row -> SENSE_STARS 2, the attempt ends. A lost game breaks the run.
-//   LEAVE ends the attempt with ★ (none: cancelled). The second star (another approach) is not defined yet, never awarded.
+//   Second star: a won game with at least one correct round in which ELXIE was rolling backward.
+//   Bonus: two games won in a row, the attempt ends. A lost game breaks the run.
+//   SENSE_STARS (arg: stars so far) whenever the stars go up.
+//   LEAVE ends the attempt with the stars so far (none: cancelled).
 //   HINT_NUDGE (arg 0) after HINT_NUDGE_MS without a round.
-// Evidence bits: BASE, TWICE.
+// Evidence bits: BASE, BACKWARD, TWICE.
 class Mission32Freeze : public Mission
 {
 public:
     static constexpr uint8_t EVIDENCE_BASE = OBJECTIVE_COMPLETION;
+    static constexpr uint8_t EVIDENCE_BACKWARD = OBJECTIVE_ANOTHER;
     static constexpr uint8_t EVIDENCE_TWICE = OBJECTIVE_BONUS;
 
     MissionId id() const override { return MissionId::M3_2; }
@@ -35,6 +38,7 @@ private:
     SightTracker sight_;
     uint8_t round_ = 0;   // rounds played in this game
     uint8_t correct_ = 0; // correct rounds in this game
+    bool backward_ = false; // a correct round in this game caught ELXIE going backward
     bool lastWon_ = false;
     uint8_t evidence_ = 0; // objectives met in this attempt
     bool nudged_ = false;

@@ -8,9 +8,12 @@
 //   3.2 Freeze!     Echo Discovery first. Then ELXIE moves a little forward and back (green light)
 //                   and freezes while a hand is in front (red light).
 //   3.3-3.5 Rules   the rule picker: "IF something in front THEN <action>". Joystick left/right or
-//                   head tap = next action (3.3: STOP only), A = send. The app may send the rule
-//                   instead (mission.setRule). In 3.3 and 3.4 ELXIE then rolls forward and does the
-//                   action when something is in front; in 3.5 it stands still and guards.
+//                   head tap = next action, A = send. The app may send the rule instead
+//                   (mission.setRule). In 3.3 and 3.4 ELXIE then rolls forward and does the action
+//                   when something is in front; in 3.5 it stands still and guards.
+//   3.4 Silly Rules the mission gives a scene ("A monster!"), the child picks what ELXIE should do and
+//                   acts it out. A clear road: nothing may be in front; after CLEAR_ROAD_MS of rolling
+//                   ELXIE does the action.
 //   Remote B        from a running rule: back to the picker. Otherwise: leave the mission (the stars
 //                   earned so far are saved first).
 //   Safety          ELXIE always stops at BAT_SAFETY_CM, also with a beep or face rule; it stops and
@@ -35,7 +38,8 @@ void tick(uint32_t dtMs);      // from app::tick while active
 void service();                // every Blocks loop pass, also when not active: finishes a pending save
 bool savePending();            // a result is being saved (a profile switch must wait)
 bool takeLeave();              // true once when Bat Ears is done (back to the menu)
-// A rule from the app (mission.setRule): action = mission::RuleAction (1 stop .. 4 spin).
+// A rule from the app (mission.setRule): action = mission::RuleAction (1 stop .. 4 spin;
+// the other commands are on the robot only). 3.3 takes only STOP from the app (contract 0.4.0).
 // True when a rule mission (3.3-3.5) is open and took it; false otherwise.
 bool appRule(uint8_t action);
 

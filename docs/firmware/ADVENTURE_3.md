@@ -18,25 +18,29 @@ Status (2026-12-23): implemented and host-tested, merged into `adv3_firm_merged`
 2. The face shows the mission and its goal. Remote **B** leaves (the stars earned so far are saved first); in a running rule (3.3-3.5) B goes back to the rule picker.
 3. **3.1 Peekaboo!** ELXIE rolls forward slowly. Put a hand (or a book...) in front: ELXIE stops and looks surprised. Take it away: ELXIE rolls on after a moment.
 4. **3.2 Freeze!** First the Echo Discovery screens (Bat Ears send a sound and listen for the echo). Then ELXIE moves a little forward and back (green lights). Hold a hand in front: red light, ELXIE freezes (red lights). Hand away: green again. 6 red lights = one game.
-5. **3.3-3.5 Rules.** The picker shows `IF thing` / `THEN < STOP >`. Joystick left/right or a head tap = next action (STOP, BEEP, FACE, SPIN; 3.3 is STOP only). Remote **A** sends the rule. The app may send it instead.
-   - 3.3 and 3.4: ELXIE rolls forward and does the action when something is in front. STOP: it stops until the thing goes. BEEP / FACE: it beeps or shows a surprised face and **rolls on**, so the safety stop at 8 cm stops it (compare the results!). SPIN: it turns around and rolls away. An action counts only once ELXIE has finished it: a spin held by the cliff guard or cut short by a safety stop does not count.
-   - 3.5: put a toy **behind** ELXIE. ELXIE stands still and guards (blue pulse, a clock). When someone comes near the front: STOP = "STOP!" with red lights and an alarm, BEEP = alarm and police lights, FACE = an angry face, SPIN = a full turn.
-6. When ELXIE asks "**2 different things?**" / "**A different thing?**": pat its head (or A) = yes, B or 8 s without a pat = no. The robot cannot tell a hand from a book, so it asks.
-7. The attempt ends at the bonus, or when the child leaves with a win: "Saving...", "Well done! 2 of 3 stars" (the child's total for the mission), back to the list.
+5. **3.3-3.5 Rules.** The picker shows `< STOP >` / `IF thing - A: send`. Joystick left/right or a head tap = next command. Remote **A** sends the rule. The app may send it instead (STOP, BEEP, FACE, SPIN only; 3.3 takes only STOP from the app).
+   - 3.3 (STOP, BACK, HAPPY, BEEP, FACE, SPIN): ELXIE rolls forward and does the command when something is in front. STOP: it stops until the thing goes. BACK: it rolls back for 1 s and waits until the thing goes. HAPPY / BEEP / FACE: it does its show and **rolls on**, so the safety stop at 8 cm stops it. SPIN: it turns around and rolls away. Only STOP wins stars; the others say "Just for fun!".
+   - 3.4 (the same and GO): ELXIE shows a scene, the child picks the command that fits, sends it and acts the scene out in front of ELXIE. ELXIE does the command, then says "Solved!" or "Not quite!" (the same scene again). For "Clear road" nothing may be in front: ELXIE does the command after 3 s of rolling; something in front makes it wait and start the 3 s again.
+   - 3.5 (STOP, BEEP, FACE, SPIN): put a toy **behind** ELXIE. ELXIE stands still and guards (blue pulse, a clock). When someone comes near the front: STOP = "STOP!" with red lights and an alarm, BEEP = alarm and police lights, FACE = an angry face, SPIN = a full turn.
+   - A command counts only once ELXIE has finished it: a spin or a roll back held by the cliff guard, or cut short by a safety stop, does not count.
+6. When ELXIE asks "**2 different things?**" / "**A different thing?**" / "**Another idea?**" (3.4): pat its head (or A) = yes, B or 8 s without a pat = no. The robot cannot tell a hand from a book, so it asks.
+7. The attempt ends at the bonus, or when the child leaves with a win: "Saving...", "Well done! 3 of 3 stars" (the child's total for the mission), back to the list.
 
 Safety: ELXIE stops at **8 cm** whatever the rule says and **waits for a tap or A** ("Too close!"; interrupted motion never resumes by itself); it stops and waits ("Anybody there?", tap or A to go on) after 8 s of rolling without seeing anything; lifted or tilted while driving -> "Put me down"; remote A + B held -> "Stopped". The cliff guard stays on. Speed is 18 %.
 
 ## Missions
 
-"Seen" = the front sensor reads **20 cm or less** (decision 2026-12-23); "gone" = more than 30 cm, or no echo, for 0.3 s. Each objective is worth **one star**, saved per child: the win (evidence bit 1) and the bonus (bit 4). The second star, another approach (bit 2), has no rule for 3.1-3.5 yet and is never awarded, so **two stars are the most a child can have here for now**.
+"Seen" = the front sensor reads **20 cm or less** (decision 2026-12-23); "gone" = more than 30 cm, or no echo, for 0.3 s. Each objective is worth **one star**, saved per child: the win (evidence bit 1), the second star (bit 2) and the bonus (bit 4). The rules follow the *Star Guide, Adventures 3 and 4* (29 Dec 2026). Everything for one star is done in one attempt, and an attempt saves stars only when it includes the win: a second star's goal met before the win is remembered ("star 2 after star 1") and awarded with it. The bonus ends the attempt.
 
-| Mission | Win (1 star) | Bonus (1 more star) |
-|---|---|---|
-| 3.1 Peekaboo! | ELXIE stopped for something 3 times: it was rolling, the thing was first seen at 8 cm or farther, the wheels stopped within 0.5 s | "2 different things?" answered yes (asked after the 3rd stop and after every later one) |
-| 3.2 Freeze! | A game with 5 of 6 rounds correct. A round = a red light held 0.5 s or more; correct = ELXIE was moving, saw the hand at 8 cm or farther, froze within 0.5 s and stayed frozen until the hand went | Two games won in a row (a lost game breaks the run) |
-| 3.3 Teach ELXIE to Stop | The rule IF thing THEN STOP is sent and triggers once | "A different thing?" answered yes (asked from the 2nd trigger on) |
-| 3.4 Silly Rules | A rule with BEEP, FACE or SPIN triggers (STOP does not count) | All three of BEEP, FACE and SPIN have triggered |
-| 3.5 Treasure Guard (checkride) | The rule triggers 3 times in one guard (a guard ends when the child goes back to the picker or a safety stop) | That guard lasted 1 minute |
+| Mission | First star | Second star | Bonus star |
+|---|---|---|---|
+| 3.1 Peekaboo! | ELXIE stopped for something 3 times: it was rolling, the thing was first seen at 8 cm or farther, the wheels stopped within 0.5 s | One of those held for 3 s, then taken away (on the 1st or 2nd: from the 3rd on ELXIE asks at once) | "2 different things?" answered yes (asked at the 3rd stop and at every later one) |
+| 3.2 Freeze! | A game with 5 of 6 rounds correct. A round = a red light held 0.5 s or more; correct = ELXIE was moving, saw the hand at 8 cm or farther, froze within 0.5 s and stayed frozen until the hand went | A won game with at least one correct round while ELXIE rolled backward | Two games won in a row (a lost game breaks the run) |
+| 3.3 Teach ELXIE to Stop | The rule IF thing THEN STOP triggers once | STOP is sent again and triggers in a second run | "A different thing?" answered yes (asked from the 2nd STOP on) |
+| 3.4 Silly Rules | 3 different scenes solved, retries allowed | "Another idea?" answered yes, and the scene solved with its other good command | 3 scenes in a row, each right on the first try (the extra round for another idea neither counts nor breaks the row) |
+| 3.5 Treasure Guard (checkride) | The rule triggers 3 times in one guard (a guard ends when the child goes back to the picker or a safety stop) | 3 triggers in each of 2 guards with different commands | A guard with 3 triggers lasted 1 minute |
+
+Scenes of 3.4 (a different order each attempt, then round again): A monster! = BACK or SPIN; Rock ahead = STOP or BACK; A friend! = HAPPY or BEEP; Sleepy cat = STOP or BEEP; Clear road = GO.
 
 Something first seen closer than 8 cm ("Too close!") came in too late to stop for: it does not count (3.1) or is a missed round (3.2).
 
@@ -44,9 +48,9 @@ Something first seen closer than 8 cm ("Too close!") came in too late to stop fo
 
 - **Missions still never drive.** Here ELXIE's own behaviour (`bat_ears`) drives, and the mission judges what the wheels and the front sensor did: `Observation::selfDriving` says ELXIE's behaviour is running, the wheel values are then its own (motion output scaled to -255..255), `distanceCm` is the median-filtered ultrasonic reading (-1 = no echo).
 - `SightTracker` follows one sighting: seen (was ELXIE driving?), stopped (how soon), moved again, gone (how long it stayed).
-- Rule missions get `Observation::sense` (`SenseEvent`: RULE_SET, RULE_FIRED, ANSWER, LEAVE) with a `RuleAction` (1 STOP, 2 BEEP, 3 FACE, 4 SPIN). Replies are the `SENSE_*`, `FREEZE_*` and `RULE_*` feedback kinds.
+- Rule missions get `Observation::sense` (`SenseEvent`: RULE_SET, RULE_FIRED, ANSWER, LEAVE) with a `RuleAction` (1 STOP, 2 BEEP, 3 FACE, 4 SPIN as in `mission.setRule`; 5 BACK, 6 HAPPY, 7 GO on the robot only). Replies are the `SENSE_*`, `FREEZE_*`, `RULE_*` and (3.4) `SCENE_*` feedback kinds.
 - Bat Ears runs its own `MissionRunner` with the same ports as `MissionHost` (`blocks::setMissionPorts`); a save left pending finishes in `batears::service()`; profile switches wait for it (`blocks::missionSavePending`). `MissionHost` (GAME mode) now refuses anything but Adventure 1.
-- Evidence bits: BASE = `OBJECTIVE_COMPLETION`, and the bonus (DIFFERENT / TWICE / BONUS) = `OBJECTIVE_BONUS`. `MissionStore` accepts Adventures 1 to 3 and merges the objectives per child.
+- Evidence bits: BASE = `OBJECTIVE_COMPLETION`, the second star (LONG / BACKWARD / OTHER) = `OBJECTIVE_ANOTHER`, and the bonus (DIFFERENT / TWICE / BONUS) = `OBJECTIVE_BONUS`. `MissionStore` accepts Adventures 1 to 3 and merges the objectives per child.
 
 ## Decisions (to review)
 
@@ -60,7 +64,7 @@ Something first seen closer than 8 cm ("Too close!") came in too late to stop fo
 
 ## Open items (from the software team's report, 23 Dec)
 
-- Second star rules for 3.1-3.5.
+- The app cannot send BACK, HAPPY or GO (contract 0.4.0 has stop, beep, face, spin), nor see the 3.4 scene. To agree with the app team.
 - `mission.rule` is not advertised in `device.hello` yet (`RobotApi::missionRules`): an app with contract 0.3.0 refuses a hello with a capability it does not know. Turn it on when the app has contract 0.4.0.
 - Agree the app messages for 3.3-3.5 before either side builds them: mission identity/state for the app, a rule revision bound to the attempt, separate Send and Run, robot-to-app trigger count / action outcome / guard timer / result. `mission.setRule` is to be replaced or confirmed then.
 - 3.3 opening: save the child's winning 2.6 card program per profile (survives reboot), let the app read it as ordered blocks and replay it once with grid semantics. Decide first vs latest win, and what to do for children who won 2.6 before this existed.
@@ -73,11 +77,11 @@ Something first seen closer than 8 cm ("Too close!") came in too late to stop fo
 To test without winning 1.1-2.6 first, flash `tools\factory\FLASH_HOME_FIRMWARE_UNLOCKED.bat` (PlatformIO build `esp32s3_unlocked`, `-DELXIE_DEV_UNLOCK_ALL`): every mission shows as open and can start; no stars are written, the child's real stars are still saved when a mission is won. Development builds only (a release build refuses the flag). Flash `FLASH_HOME_FIRMWARE.bat` again for the normal locks. Item 1 below needs the normal build.
 
 1. A child profile is active; Adventure 3 says "(locked)" until 2.1-2.6 each have a star (with `SimProfiles`, finish Adventure 2 first).
-2. 3.1: ELXIE rolls after ~1 s. Hand in front at ~15 cm -> it stops, surprised face; hand away -> rolls on, "Peekaboo! 1/3". Three times -> `*`, "2 different things?"; pat -> 2 stars saved. A hand pushed in at 5 cm -> "Too close!".
+2. 3.1: ELXIE rolls after ~1 s. Hand in front at ~15 cm -> it stops, surprised face; hand away -> rolls on, "Peekaboo! 1/3". Hold one of the first two for 3 s -> "Long peekaboo!". Three times -> "2 different things?"; pat -> 3 stars saved. A hand pushed in at 5 cm -> "Too close!".
 3. 3.1: nothing in front for 8 s -> "Anybody there?"; A -> rolls again. Hold A+B -> "Stopped". Lift it while rolling -> "Put me down".
-4. 3.2: Echo Discovery screens, then green lights and a forward/back shuffle that stays in place. Hand in front -> "Freeze!", red; away -> green. 6 rounds -> "Game: 6/6"; a second winning game -> 2 stars.
-5. 3.3: the picker shows THEN STOP; A -> "Rule sent!", ELXIE rolls; hand -> stops; trigger again -> "A different thing?" -> pat -> 2 stars.
-6. 3.4: pick BEEP, A: ELXIE beeps at ~20 cm and rolls on, stops at ~8 cm ("Too close!") and stays stopped until a tap or A; B, pick FACE, A; B, pick SPIN, A: it turns around -> 2 stars.
-7. 3.5: toy behind ELXIE; pick a rule, A: "Guard 0:00" counting; walk up to the front 3 times -> "caught 3/3", `*`; keep guarding to 1:00 -> 2 stars.
+4. 3.2: Echo Discovery screens, then green lights and a forward/back shuffle that stays in place. Hand in front -> "Freeze!", red; away -> green. Freeze it once while it rolls back. 6 rounds -> "Game: 6/6", "2 of 3 stars!"; a second winning game -> 3 stars.
+5. 3.3: STOP, A -> "Rule sent!", ELXIE rolls; hand -> stops, first star; B, STOP, A, a book -> "A different thing?" -> pat -> 3 stars. Try BACK: it rolls back for about 1 s.
+6. 3.4: a scene ("A monster!"), pick BACK, A, hand in front -> "Solved!", "Another idea?" -> pat, SPIN -> "Good idea!"; two more scenes right on the first try -> 3 stars. A wrong command -> "Not quite!", the same scene. "Clear road": GO, keep the way empty for 3 s.
+7. 3.5: toy behind ELXIE; STOP, A: "Guard 0:00" counting; walk up 3 times -> "caught 3/3"; B before 1:00, BEEP, 3 more -> "2 of 3 stars!"; keep guarding to 1:00 -> 3 stars.
 8. Insert the other child's profile card during a mission -> "Mission ended". Power off and on: stars are kept per child.
 9. Measure: does 18 % roll reliably on your floor? Does the sensor see a hand at 15-20 cm, and a book? Note the values for tuning (`BAT_*` in `blocks_config.h`, distances in `Adventure3Config.h`).

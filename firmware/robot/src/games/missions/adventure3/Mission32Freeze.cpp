@@ -6,7 +6,7 @@ void Mission32Freeze::begin(Ms now, uint32_t, uint16_t)
 {
     sight_.reset();
     round_ = correct_ = evidence_ = 0;
-    lastWon_ = nudged_ = false;
+    backward_ = lastWon_ = nudged_ = false;
     lastProgress_ = now;
 }
 
@@ -36,6 +36,8 @@ MissionStep Mission32Freeze::step(Ms now, const Observation &obs)
         if (ok)
         {
             correct_++;
+            if (sight_.wasBackward())
+                backward_ = true;
             out.add(FeedbackKind::FREEZE_OK, round_);
         }
         else
@@ -48,14 +50,18 @@ MissionStep Mission32Freeze::step(Ms now, const Observation &obs)
         {
             out.add(FeedbackKind::FREEZE_GAME, correct_);
             const bool won = correct_ >= cfg::FREEZE_WIN;
+            const bool backward = backward_;
             round_ = correct_ = 0;
+            backward_ = false;
             if (won)
             {
                 const bool twice = lastWon_;
                 lastWon_ = true;
-                if (twice || !evidence_)
+                const uint8_t met = (uint8_t)(evidence_ | EVIDENCE_BASE | (backward ? EVIDENCE_BACKWARD : 0) |
+                                              (twice ? EVIDENCE_TWICE : 0));
+                if (met != evidence_)
                 {
-                    evidence_ |= (uint8_t)(EVIDENCE_BASE | (twice ? EVIDENCE_TWICE : 0));
+                    evidence_ = met;
                     out.add(FeedbackKind::SENSE_STARS, objectiveStars(evidence_));
                 }
                 if (twice)

@@ -233,10 +233,18 @@ struct Robot {
             case MissionId::M3_1: for (int i = 0; i < cfg::PEEKABOO_WIN; ++i) hand(); break;
             case MissionId::M3_2: for (int i = 0; i < cfg::FREEZE_ROUNDS * (bonus ? 2 : 1); ++i) hand(); break;
             case MissionId::M3_3: rule(RuleAction::STOP); fire(RuleAction::STOP); if (bonus) fire(RuleAction::STOP); break;
-            case MissionId::M3_4:
-                rule(RuleAction::BEEP); fire(RuleAction::BEEP);
-                if (bonus) { rule(RuleAction::FACE); fire(RuleAction::FACE); rule(RuleAction::SPIN); fire(RuleAction::SPIN); }
+            case MissionId::M3_4: {
+                static const RuleAction kFit[] = {RuleAction::BACK, RuleAction::STOP, RuleAction::HAPPY, RuleAction::STOP, RuleAction::GO};
+                for (int solved = 0; solved < cfg::STORY_SCENES; ++solved) {
+                    int scene = -1;
+                    for (auto& f : log) if (f.kind == FeedbackKind::SCENE_NEXT) scene = f.arg;
+                    CHECK(scene >= 0 && scene < SCENE_COUNT);
+                    if (!bonus && !solved) { rule(RuleAction::FACE); fire(RuleAction::FACE); }  // a wrong first try
+                    rule(kFit[scene]); fire(kFit[scene]);
+                    if (!log.empty() && log.back().kind == FeedbackKind::SENSE_ASK) sense(SenseEvent::Kind::ANSWER);
+                }
                 break;
+            }
             default:
                 rule(RuleAction::BEEP);
                 for (int i = 0; i < cfg::GUARD_WIN; ++i) fire(RuleAction::BEEP);
@@ -417,6 +425,44 @@ static void seeing_missions() {
     CHECK(again.marks(A, MissionId::M3_5) == (DONE | BONUS) && again.marks(B, MissionId::M3_1) == DONE);
 }
 
+// The second stars of Adventures 3 and 4: saved, synced, and kept by a later plain win.
+static void second_stars_persistence() {
+    Banks files;
+    auto state = twoChildren();
+    for (size_t i = 0; i < 21; ++i) { state.children[0].progress.bestStars[i] = 1; state.children[0].evidence[i] = DONE; }
+    { ProfileBanks banks(files); CHECK(banks.initialize(state)); }
+    uint64_t before;
+    {
+        Robot robot(files);
+        before = robot.revision();
+        robot.start(MissionId::M3_1);
+        robot.roll(400, 46); robot.roll(3200, 0, 15); robot.roll(400, 0);
+        robot.hand(); robot.hand();
+        robot.sense(SenseEvent::Kind::LEAVE);
+        robot.saved();
+        robot.start(MissionId::M4_7);
+        const auto run = [&](RoadEnd how) {
+            Observation o;
+            o.roadEvent.kind = RoadEvent::Kind::START; o.roadEvent.speed = 1;
+            robot.observe(o);
+            o.roadEvent.kind = RoadEvent::Kind::END; o.roadEvent.end = how; o.roadEvent.followMs = 3000;
+            robot.observe(o);
+        };
+        run(RoadEnd::BLOCKED); run(RoadEnd::FINISH);
+        Observation leave;
+        leave.roadEvent.kind = RoadEvent::Kind::LEAVE;
+        robot.observe(leave);
+        robot.saved();
+        robot.seeing(MissionId::M3_1, false);
+    }
+    Robot again(files);
+    for (MissionId m : {MissionId::M3_1, MissionId::M4_7}) {
+        const Synced got = again.pull(A, m, before);
+        CHECK(again.marks(A, m) == (DONE | OTHER) && got.found && got.marks == (DONE | OTHER) && got.stars == 2);
+        CHECK(again.marks(B, m) == 0);
+    }
+}
+
 static void road_checkride_persistence() {
     Banks files;
     auto state = twoChildren();
@@ -583,6 +629,7 @@ int main() {
     all_missions();
     seeing_missions();
     road_checkride_persistence();
+    second_stars_persistence();
     legacy_saves();
     if (failures) { printf("%d check(s) failed\n", failures); return 1; }
     printf("Star objective tests passed\n");

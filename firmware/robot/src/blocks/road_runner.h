@@ -12,6 +12,8 @@
 //               B         the child stopped it
 //               safety    something within ROAD_SAFETY_CM in front, A + B held, or tilted while driving
 //             and the next run starts again from Ready. Nothing resumes by itself.
+//             Something in front is also the 4.1 roadblock and the 4.7 toll gate: hand away, then a
+//             pat goes on (a new run; the mission joins the two).
 //   Remote B  in a run: stop it. In Ready: leave the mission (the stars earned so far are saved first).
 #pragma once
 #include <stdint.h>

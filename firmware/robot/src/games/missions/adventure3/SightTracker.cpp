@@ -21,6 +21,7 @@ SightTracker::Update SightTracker::update(Ms now, const Observation &obs)
     if (moving)
     {
         everMoved_ = true;
+        lastBackward_ = (int32_t)obs.leftOut + obs.rightOut < 0;
         lastMovingAt_ = now;
     }
     const bool valid = obs.distanceCm > 0;
@@ -34,6 +35,7 @@ SightTracker::Update SightTracker::update(Ms now, const Observation &obs)
         seenAt_ = now;
         firstCm_ = obs.distanceCm;
         wasMoving_ = everMoved_ && since(now, lastMovingAt_) <= cfg::SEE_MOVING_RECENT_MS;
+        backward_ = lastBackward_;
         stopped_ = !moving;
         stopMs_ = 0;
         moved_ = false;

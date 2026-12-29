@@ -98,6 +98,14 @@ void tracker_basics()
     o.selfDriving = false;
     r.update(1060, o);
     CHECK(!r.inSight());
+    // the way it was rolling
+    CHECK(!t.wasBackward());
+    SightTracker b;
+    o.selfDriving = true; o.distanceCm = -1; o.leftOut = o.rightOut = -CRUISE;
+    b.update(2000, o);
+    o.distanceCm = 15; o.leftOut = o.rightOut = 0;
+    b.update(2020, o);
+    CHECK(b.wasBackward());
 }
 
 void peekaboo_win_then_bonus()
@@ -123,6 +131,36 @@ void peekaboo_win_then_bonus()
     s.wait(200);
     CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M3_1) == 2);
     CHECK(s.store.kids[101].evidence[10] == (OBJECTIVE_COMPLETION | OBJECTIVE_BONUS));
+}
+
+void peekaboo_long_one()
+{
+    SenseSim s;
+    s.open(MissionId::M3_1);
+    s.sighting(15, 2900); // just too short
+    CHECK(s.count(FeedbackKind::SENSE_EXTRA) == 0);
+    s.dist = -1; s.wait(400, CRUISE);
+    s.dist = 15; s.wait(3100, 0);
+    CHECK(s.count(FeedbackKind::SENSE_EXTRA) == 0); // it still has to go away
+    s.dist = -1; s.wait(400, 0);
+    CHECK(s.count(FeedbackKind::SENSE_EXTRA) == 1 && s.count(FeedbackKind::SENSE_STARS) == 0);
+    s.sighting(15); // the win brings both stars
+    CHECK(s.lastArg(FeedbackKind::SENSE_STARS) == 2 && s.count(FeedbackKind::SENSE_ASK) == 1);
+    s.event(SenseEvent::Kind::ANSWER, RuleAction::NONE, true);
+    s.wait(200);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M3_1) == 3);
+    // the long one alone is no win: leaving saves nothing
+    SenseSim u;
+    u.open(MissionId::M3_1);
+    u.sighting(15, 3500);
+    u.event(SenseEvent::Kind::LEAVE);
+    CHECK(u.count(FeedbackKind::SENSE_EXTRA) == 1 && u.run.phase() == Phase::RUNNING && u.store.commits == 0);
+    // too close, or ELXIE did not stop: a long hold does not count
+    SenseSim v;
+    v.open(MissionId::M3_1);
+    v.sighting(5, 3500);
+    v.sighting(15, 3500, false);
+    CHECK(v.count(FeedbackKind::SENSE_EXTRA) == 0);
 }
 
 void peekaboo_rules_out_cheats()
@@ -162,11 +200,11 @@ void peekaboo_leave_with_one_star()
 }
 
 // ELXIE shuffles forward and back; a red light is a hand held in front.
-void freeze_game(SenseSim &s, int correct)
+void freeze_game(SenseSim &s, int correct, bool backward = false)
 {
     for (int r = 0; r < cfg::FREEZE_ROUNDS; r++)
     {
-        if (r < correct) s.sighting(15, 900, true, r % 2 ? -CRUISE : CRUISE);
+        if (r < correct) s.sighting(15, 900, true, backward && r % 2 ? -CRUISE : CRUISE);
         else s.sighting(15, 900, false); // ELXIE kept moving: a miss
     }
 }
@@ -184,6 +222,30 @@ void freeze_two_games_in_a_row()
     freeze_game(s, 6); // won again: the bonus
     s.wait(200);
     CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M3_2) == 2);
+}
+
+void freeze_backward()
+{
+    SenseSim s;
+    s.open(MissionId::M3_2);
+    freeze_game(s, 4, true); // caught going backward, but the game is lost
+    CHECK(s.count(FeedbackKind::SENSE_STARS) == 0);
+    freeze_game(s, 6); // won, forward only: the lost game's backward freeze is gone
+    CHECK(s.lastArg(FeedbackKind::SENSE_STARS) == 1);
+    freeze_game(s, 0);
+    freeze_game(s, 5, true); // won with a backward freeze
+    CHECK(s.lastArg(FeedbackKind::SENSE_STARS) == 2 && s.run.phase() == Phase::RUNNING);
+    s.event(SenseEvent::Kind::LEAVE);
+    s.wait(200);
+    CHECK(s.store.kids[101].evidence[11] == (OBJECTIVE_COMPLETION | OBJECTIVE_ANOTHER));
+    // the guide's way: all three in two games. The last round is a "too close" miss: nothing is dropped
+    SenseSim u;
+    u.open(MissionId::M3_2);
+    freeze_game(u, 6, true);
+    for (int r = 0; r < 5; r++) u.sighting(15, 900);
+    u.sighting(5, 900);
+    u.wait(200);
+    CHECK(u.run.phase() == Phase::COMPLETED && u.best(MissionId::M3_2) == 3 && u.lastArg(FeedbackKind::CELEBRATE) == 3);
 }
 
 void freeze_short_and_late_red_lights()
@@ -215,50 +277,143 @@ void freeze_short_and_late_red_lights()
 
 void teach_stop()
 {
+    const auto STOP = RuleAction::STOP;
     SenseSim s;
     s.open(MissionId::M3_3);
-    s.event(SenseEvent::Kind::RULE_SET, RuleAction::BEEP);
-    CHECK(s.lastArg(FeedbackKind::RULE_REFUSED) == (int)RuleAction::BEEP && s.count(FeedbackKind::RULE_OK) == 0);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::STOP); // no rule yet: ignored
+    s.event(SenseEvent::Kind::RULE_SET, RuleAction::GO); // not a command of 3.3
+    CHECK(s.lastArg(FeedbackKind::RULE_REFUSED) == (int)RuleAction::GO && s.count(FeedbackKind::RULE_OK) == 0);
+    s.event(SenseEvent::Kind::RULE_FIRED, STOP); // no rule yet: ignored
     CHECK(s.count(FeedbackKind::RULE_TRIGGERED) == 0);
-    s.event(SenseEvent::Kind::RULE_SET, RuleAction::STOP);
-    CHECK(s.lastArg(FeedbackKind::RULE_OK) == (int)RuleAction::STOP);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::STOP);
+    for (RuleAction a : {RuleAction::BACK, RuleAction::HAPPY, RuleAction::BEEP, RuleAction::FACE, RuleAction::SPIN})
+    {
+        s.event(SenseEvent::Kind::RULE_SET, a); // just for fun: no star, no question
+        s.event(SenseEvent::Kind::RULE_FIRED, a);
+        s.event(SenseEvent::Kind::RULE_FIRED, a);
+        CHECK(s.lastArg(FeedbackKind::RULE_OK) == (int)a && s.lastArg(FeedbackKind::RULE_TRIGGERED) == 0);
+    }
+    CHECK(s.count(FeedbackKind::SENSE_STARS) + s.count(FeedbackKind::SENSE_ASK) == 0);
+    s.event(SenseEvent::Kind::RULE_SET, STOP);
+    s.event(SenseEvent::Kind::RULE_FIRED, STOP);
     CHECK(s.lastArg(FeedbackKind::RULE_TRIGGERED) == 1 && s.lastArg(FeedbackKind::SENSE_STARS) == 1 &&
           s.count(FeedbackKind::SENSE_ASK) == 0);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::STOP);
-    CHECK(s.count(FeedbackKind::SENSE_ASK) == 1);
+    s.event(SenseEvent::Kind::RULE_FIRED, STOP); // the same run: a question, but no second star
+    CHECK(s.count(FeedbackKind::SENSE_ASK) == 1 && s.count(FeedbackKind::SENSE_STARS) == 1);
     s.event(SenseEvent::Kind::ANSWER, RuleAction::NONE, false);
     CHECK(s.run.phase() == Phase::RUNNING);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::STOP);
+    s.event(SenseEvent::Kind::RULE_SET, STOP); // STOP sent again: a second run
+    CHECK(s.count(FeedbackKind::SENSE_STARS) == 1);
+    s.event(SenseEvent::Kind::RULE_FIRED, STOP);
+    CHECK(s.lastArg(FeedbackKind::SENSE_STARS) == 2 && s.count(FeedbackKind::SENSE_ASK) == 2);
     s.event(SenseEvent::Kind::ANSWER, RuleAction::NONE, true);
     s.wait(200);
-    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M3_3) == 2);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M3_3) == 3);
+    // yes in the first run: the bonus ends it without the second star
+    SenseSim u;
+    u.open(MissionId::M3_3);
+    u.event(SenseEvent::Kind::RULE_SET, STOP);
+    u.event(SenseEvent::Kind::RULE_FIRED, STOP);
+    u.event(SenseEvent::Kind::RULE_FIRED, STOP);
+    u.event(SenseEvent::Kind::ANSWER, RuleAction::NONE, true);
+    u.wait(200);
+    CHECK(u.store.kids[101].evidence[12] == (OBJECTIVE_COMPLETION | OBJECTIVE_BONUS));
 }
 
-void silly_rules()
+// ---- 3.4: the good answers of each scene, as in the Star Guide
+struct Answers { RuleAction a, b; };
+constexpr Answers kAnswers[SCENE_COUNT] = {
+    {RuleAction::BACK, RuleAction::SPIN},  {RuleAction::STOP, RuleAction::BACK}, {RuleAction::HAPPY, RuleAction::BEEP},
+    {RuleAction::STOP, RuleAction::BEEP},  {RuleAction::GO, RuleAction::NONE}};
+
+int sceneNow(SenseSim &s) { return s.lastArg(FeedbackKind::SCENE_NEXT); }
+void act(SenseSim &s, RuleAction a, bool performed = true)
+{
+    s.event(SenseEvent::Kind::RULE_SET, a);
+    s.event(SenseEvent::Kind::RULE_FIRED, a, false, performed);
+}
+bool asked(SenseSim &s) { return !s.last.feedbackCount ? false : s.last.feedback[s.last.feedbackCount - 1].kind == FeedbackKind::SENSE_ASK; }
+void answer(SenseSim &s, bool yes) { s.event(SenseEvent::Kind::ANSWER, RuleAction::NONE, yes); }
+// Solve the scene on the first try; say no to another idea.
+void solve(SenseSim &s) { act(s, kAnswers[sceneNow(s)].a); if (asked(s)) answer(s, false); }
+
+void silly_rules_every_answer()
+{
+    int seen = 0;
+    SenseSim s;
+    s.open(MissionId::M3_4);
+    s.wait(20);
+    for (int round = 0; round < SCENE_COUNT; round++)
+    {
+        const int scene = sceneNow(s);
+        CHECK(scene >= 0 && scene < SCENE_COUNT && !(seen & (1 << scene))); // all five, each once
+        seen |= 1 << scene;
+        for (int a = 1; a <= RULE_ACTION_MAX; a++)
+        {
+            const RuleAction r = (RuleAction)a;
+            if (r == kAnswers[scene].a || r == kAnswers[scene].b) continue;
+            const int wrong = s.count(FeedbackKind::SCENE_WRONG);
+            act(s, r);
+            CHECK(s.count(FeedbackKind::SCENE_WRONG) == wrong + 1 && sceneNow(s) == scene);
+            s.event(SenseEvent::Kind::RULE_FIRED, r); // one answer per rule sent
+            CHECK(s.count(FeedbackKind::SCENE_WRONG) == wrong + 1);
+        }
+        act(s, round % 2 && kAnswers[scene].b != RuleAction::NONE ? kAnswers[scene].b : kAnswers[scene].a);
+        CHECK(s.lastArg(FeedbackKind::SCENE_SOLVED) == round + 1);
+        CHECK(asked(s) == (kAnswers[scene].b != RuleAction::NONE));
+        if (asked(s)) answer(s, false);
+        CHECK(s.count(FeedbackKind::SENSE_STARS) == (round >= 2)); // retries are fine for the first star
+    }
+    CHECK(seen == (1 << SCENE_COUNT) - 1 && s.run.phase() == Phase::RUNNING);
+    // after a wrong try, three in a row on the first try still win the bonus
+    solve(s); solve(s);
+    CHECK(s.run.phase() == Phase::RUNNING);
+    solve(s);
+    s.wait(200);
+    CHECK(s.store.kids[101].evidence[13] == (OBJECTIVE_COMPLETION | OBJECTIVE_BONUS));
+}
+
+void silly_rules_all_three()
 {
     SenseSim s;
     s.open(MissionId::M3_4);
-    s.event(SenseEvent::Kind::RULE_SET, RuleAction::STOP);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::STOP); // STOP does not count here
-    CHECK(s.lastArg(FeedbackKind::RULE_TRIGGERED) == 0 && s.count(FeedbackKind::SENSE_STARS) == 0);
-    s.event(SenseEvent::Kind::RULE_SET, RuleAction::SPIN);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::SPIN, false, false); // the spin was blocked: no count
-    CHECK(s.lastArg(FeedbackKind::RULE_BLOCKED) == (int)RuleAction::SPIN && s.count(FeedbackKind::RULE_TRIGGERED) == 1 &&
-          s.count(FeedbackKind::SENSE_STARS) == 0);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::BEEP); // a stale report of another rule: ignored
-    CHECK(s.lastArg(FeedbackKind::RULE_TRIGGERED) == 0);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::SPIN);
-    CHECK(s.lastArg(FeedbackKind::RULE_TRIGGERED) == 1 && s.lastArg(FeedbackKind::SENSE_STARS) == 1);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::SPIN); // the same action again: still one
-    CHECK(s.lastArg(FeedbackKind::RULE_TRIGGERED) == 1 && s.count(FeedbackKind::SENSE_STARS) == 1);
-    s.event(SenseEvent::Kind::RULE_SET, RuleAction::BEEP);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::BEEP);
-    s.event(SenseEvent::Kind::RULE_SET, RuleAction::FACE);
-    s.event(SenseEvent::Kind::RULE_FIRED, RuleAction::FACE);
+    s.wait(20);
+    int solved = 0;
+    while (kAnswers[sceneNow(s)].b == RuleAction::NONE) { solve(s); solved++; } // a clear road has one answer
+    const int scene = sceneNow(s);
+    act(s, kAnswers[scene].a, false); // blocked: neither right nor wrong
+    CHECK(s.count(FeedbackKind::RULE_BLOCKED) == 1 && s.count(FeedbackKind::SCENE_WRONG) == 0);
+    s.event(SenseEvent::Kind::RULE_FIRED, kAnswers[scene].a);
+    solved++;
+    CHECK(asked(s));
+    answer(s, true);
+    CHECK(sceneNow(s) == scene);
+    s.event(SenseEvent::Kind::RULE_SET, kAnswers[scene].a); // the same idea again
+    CHECK(s.count(FeedbackKind::RULE_REFUSED) == 1);
+    act(s, RuleAction::FACE); // a wrong other idea does not break the row
+    CHECK(s.count(FeedbackKind::SCENE_WRONG) == 1 && sceneNow(s) == scene);
+    act(s, kAnswers[scene].b);
+    CHECK(s.count(FeedbackKind::SENSE_EXTRA) == 1 && s.count(FeedbackKind::SENSE_STARS) == 0 && sceneNow(s) != scene);
+    while (solved < 3)
+    {
+        act(s, kAnswers[sceneNow(s)].a);
+        CHECK(!asked(s)); // the second star's goal is met: no more questions
+        solved++;
+    }
     s.wait(200);
-    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M3_4) == 2);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M3_4) == 3);
+}
+
+void silly_rules_order_varies()
+{
+    int firsts = 0;
+    SenseSim s;
+    for (int i = 0; i < 40; i++)
+    {
+        s.open(MissionId::M3_4);
+        s.wait(20);
+        firsts |= 1 << sceneNow(s);
+        s.run.cancel(s.now);
+    }
+    CHECK(firsts == (1 << SCENE_COUNT) - 1);
 }
 
 void treasure_guard()
@@ -297,6 +452,30 @@ void treasure_guard()
     CHECK(progression::isCheckride(MissionId::M3_5) && progression::unlocked(MissionId::M4_1, v.bestStars));
 }
 
+void guard_two_plans()
+{
+    SenseSim s;
+    s.open(MissionId::M3_5);
+    const auto guard = [&](RuleAction a, int catches) {
+        s.event(SenseEvent::Kind::RULE_SET, a);
+        s.wait(100);
+        for (int i = 0; i < catches; i++) { s.wait(500); s.event(SenseEvent::Kind::RULE_FIRED, a); }
+    };
+    s.event(SenseEvent::Kind::RULE_SET, RuleAction::HAPPY); // not a guard command
+    CHECK(s.count(FeedbackKind::RULE_REFUSED) == 1);
+    guard(RuleAction::STOP, 3);
+    CHECK(s.lastArg(FeedbackKind::SENSE_STARS) == 1);
+    guard(RuleAction::STOP, 3); // the same command: no new plan
+    guard(RuleAction::BEEP, 2); // too few catches
+    CHECK(s.count(FeedbackKind::SENSE_STARS) == 1);
+    guard(RuleAction::BEEP, 3);
+    CHECK(s.lastArg(FeedbackKind::SENSE_STARS) == 2 && s.run.phase() == Phase::RUNNING);
+    s.wait(57000);
+    CHECK(s.run.phase() == Phase::RUNNING); // a minute of this guard, not of the mission
+    s.wait(2000);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M3_5) == 3);
+}
+
 void guard_leave_with_one_star_and_locks()
 {
     SenseSim s;
@@ -324,12 +503,17 @@ void run_adventure3_tests()
 {
     tracker_basics();
     peekaboo_win_then_bonus();
+    peekaboo_long_one();
     peekaboo_rules_out_cheats();
     peekaboo_leave_with_one_star();
     freeze_two_games_in_a_row();
+    freeze_backward();
     freeze_short_and_late_red_lights();
     teach_stop();
-    silly_rules();
+    silly_rules_every_answer();
+    silly_rules_all_three();
+    silly_rules_order_varies();
     treasure_guard();
+    guard_two_plans();
     guard_leave_with_one_star_and_locks();
 }

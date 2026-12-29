@@ -129,6 +129,37 @@ static void follow_the_line() {
   printf("4.1 Follow the Line: ** saved\n");
 }
 
+static void hand(int ms) { S().distanceCm = 5; step(20); assert(!following()); step(ms); S().distanceCm = US_MAX_CM; }
+
+static void roadblock() {
+  store.best[15] = 0;
+  openMission(16);
+  tap();
+  step(15200);
+  see(0); step(400);  // "I'm lost!": the first star
+  afterRun();
+  tap();
+  step(3000);
+  hand(0);
+  assert(lastBig == "Roadblock!");
+  S().distanceCm = 5;
+  tap();
+  assert(!following());  // the hand is still there
+  S().distanceCm = US_MAX_CM;
+  step(1000);
+  assert(!following());  // never by itself
+  tap();
+  assert(following());
+  step(5200);
+  assert(following() && lastBig == "Well done!" && lastSmall == "2 of 3 stars! Go on");
+  press(REMOTE_BTN_B);
+  step(2500);
+  press(REMOTE_BTN_B);
+  step(4500);
+  assert(store.best[15] == 2 && left);
+  printf("4.1 Roadblock: second star saved\n");
+}
+
 static void lifted_reads_black() {  // lifted, the sensors may see "black" instead of nothing
   openMission(16);
   tap();
@@ -148,11 +179,17 @@ static void round_and_round() {
   tap();
   rate = 45;  // 8 s a lap
   step(8200);
-  assert(lastBig == "Lap 1!" || lastBig == "Well done!");
+  assert(lastBig == "Well done!");
+  press(REMOTE_BTN_B);
+  afterRun();
+  tap();
+  rate = -45;  // turned around
+  step(8200);
+  assert(following() && lastSmall == "2 of 3 stars! Go on");
   step(16200);
   step(4500);
-  assert(store.best[16] == 2 && left);
-  printf("4.2 Round and Round: ** saved (3 laps)\n");
+  assert(store.best[16] == 3 && left);
+  printf("4.2 Round and Round: *** saved (both ways, 3 laps)\n");
 }
 
 static void too_fast_with_the_speed_picker() {
@@ -229,6 +266,31 @@ static void my_road_trip_with_three_curves() {
   printf("4.7 My Road Trip: ** saved (3 curves), the Licence\n");
 }
 
+static void toll_gate() {
+  store.best[21] = 0;
+  openMission(22);
+  tap();
+  rate = 0; step(1000);
+  rate = 45; step(2000);
+  rate = 0; step(1000);
+  hand(500);
+  assert(lastBig == "Toll gate!");
+  step(2500);
+  assert(!following() && lastBig == "Pat to pay");
+  tap();
+  assert(following());
+  for (int c = 0; c < 2; c++) {
+    rate = 0; step(1000);
+    rate = -45; step(2000);
+  }
+  rate = 0; step(1000);
+  see(8);
+  step(400);
+  step(6500);
+  assert(store.best[21] == 3 && left);
+  printf("4.7 My Road Trip: *** saved (toll gate, 1 + 2 curves)\n");
+}
+
 static void safety_and_ready() {
   store.best[17] = 0;
   openMission(18);
@@ -297,11 +359,13 @@ int main() {
   S().touch[0] = false;
   roadrun::begin(&store, &store);
   follow_the_line();
+  roadblock();
   lifted_reads_black();
   round_and_round();
   too_fast_with_the_speed_picker();
   road_repair();
   my_road_trip_with_three_curves();
+  toll_gate();
   safety_and_ready();
   printf("road runner tests passed\n");
   return 0;

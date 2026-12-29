@@ -100,9 +100,25 @@ enum class RuleAction : uint8_t
     STOP = 1,
     BEEP = 2,
     FACE = 3, // a surprised face
-    SPIN = 4
+    SPIN = 4,
+    // From here on: robot menu only. The app's mission.setRule (contract 0.4.0) knows 1..4.
+    BACK = 5,  // rolls backward for a second
+    HAPPY = 6, // a happy show
+    GO = 7     // rolls on (3.4 only)
 };
-constexpr uint8_t RULE_ACTION_MAX = 4;
+constexpr uint8_t RULE_ACTION_MAX = 7;
+constexpr uint8_t RULE_ACTION_APP_MAX = 4;
+
+// Mission 3.4 (Silly Rules): the scenes of the story. The child acts them out in front of ELXIE.
+enum class Scene : uint8_t
+{
+    MONSTER = 0,
+    ROCK = 1,
+    FRIEND = 2,
+    CAT = 3,
+    CLEAR_ROAD = 4 // nothing in front: ELXIE rolls a while, then does the action
+};
+constexpr uint8_t SCENE_COUNT = 5;
 
 // Adventure 3: what the child did, or what ELXIE's rule did, since the last step (one per step).
 // Other missions always see NONE.
@@ -113,7 +129,7 @@ struct SenseEvent
         NONE,
         RULE_SET,   // action: the child sent a rule (robot menu or app)
         RULE_FIRED, // action: ELXIE saw something in front and did the rule's action (see performed)
-        ANSWER,     // yes: "did you use a different thing?"
+        ANSWER,     // yes: "did you use a different thing?" (3.4: "another idea?")
         LEAVE       // the child left the mission: finish with the stars earned so far
     };
     Kind kind = Kind::NONE;
@@ -131,7 +147,8 @@ enum class RoadEnd : uint8_t
     LOST = 1,    // the line was gone (ELXIE left the road, or was lifted off it): "I'm lost"
     FINISH = 2,  // ELXIE stopped on the finish pad (most line sensors on black)
     STOPPED = 3, // the child stopped it (remote B)
-    SAFETY = 4   // a safety stop (something in front, A+B, tilt)
+    SAFETY = 4,  // a safety stop (A+B, tilt, edge, remote gone)
+    BLOCKED = 5  // something came in front: ELXIE stopped for it (4.1 roadblock, 4.7 toll gate)
 };
 
 // Adventure 4: one event per step. Other missions always see NONE.
@@ -229,10 +246,14 @@ enum class FeedbackKind : uint8_t
     FREEZE_MISS,      // 3.2: a round missed; arg = round (1..6)
     FREEZE_GAME,      // 3.2: a game of 6 rounds ended; arg = correct rounds
     RULE_OK,          // 3.3-3.5: the rule is accepted and runs; arg = RuleAction
-    RULE_REFUSED,     // 3.3: only STOP for the first rule; arg = RuleAction
+    RULE_REFUSED,     // not a command of this mission, or (3.4, another idea) the answer already given; arg = RuleAction
     RULE_TRIGGERED,   // the rule fired and counted; arg = the mission's count (see Mission3xRules)
     RULE_BLOCKED,     // the rule fired but its action was blocked or cut short; arg = RuleAction
-    SENSE_ASK,        // ask "did you use a different thing?" (pat = yes)
+    SCENE_NEXT,       // 3.4: the scene to play now; arg = Scene
+    SCENE_SOLVED,     // 3.4: the action fits the scene; arg = different scenes solved so far
+    SCENE_WRONG,      // 3.4: it does not fit, the same scene again; arg = Scene
+    SENSE_ASK,        // ask "did you use a different thing?" / 3.4 "another idea?" (pat = yes)
+    SENSE_EXTRA,      // the second star's goal is met, but the first star is still to win
     SENSE_STARS,      // arg: stars earned so far in this attempt (1..3)
     // Adventure 4 (Road Builders)
     ROAD_GOAL,        // the run reached the mission's goal (4.1: followed long enough); arg = seconds
@@ -241,7 +262,9 @@ enum class FeedbackKind : uint8_t
     ROAD_LOST,        // a run ended lost and it counted (4.1 lost check, 4.4 broken road, 4.5/4.6 too fast); arg = speed
     ROAD_TRY,         // a run ended without progress; arg = RoadEnd
     ROAD_ASK,         // ask "a different spot?" (4.1) / "a different fix?" (4.4): pat = yes
-    ROAD_STARS        // arg: stars earned so far in this attempt (1 or 2)
+    ROAD_EXTRA,       // the second star's goal is met, but the first star is still to win
+    ROAD_BLOCK,       // 4.1 / 4.7: stopped for something in front and it counts; go on with a pat
+    ROAD_STARS        // arg: stars earned so far in this attempt (1..3)
 };
 
 // DRIVE_LIGHT args: 0..LIGHT_FLASH_MAX = green flash level (0 slowest, nearer the goal = faster),
@@ -260,7 +283,7 @@ struct Feedback
 // they watch what ELXIE's own behaviour did).
 struct StepResult
 {
-    static constexpr uint8_t MAX_FEEDBACK = 4;
+    static constexpr uint8_t MAX_FEEDBACK = 6; // the last step of a mission plus CELEBRATE must fit
     Phase phase = Phase::IDLE;
     bool manualDriveAllowed = false; // the remote may drive (only while RUNNING)
     bool stopMotion = false;         // stop the wheels now

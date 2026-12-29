@@ -5,7 +5,7 @@ namespace mission
 void Mission31Peekaboo::begin(Ms now, uint32_t, uint16_t)
 {
     sight_.reset();
-    count_ = evidence_ = 0;
+    count_ = met_ = evidence_ = 0;
     asking_ = nudged_ = false;
     lastProgress_ = now;
 }
@@ -14,6 +14,23 @@ void Mission31Peekaboo::finish(MissionStep &out) const
 {
     out.done = true;
     out.evidence = evidence_;
+}
+
+void Mission31Peekaboo::earn(MissionStep &out, uint8_t objectives)
+{
+    const uint8_t met = (uint8_t)(met_ | objectives);
+    if (met == met_)
+        return;
+    met_ = met;
+    if (!(met_ & EVIDENCE_BASE))
+    {
+        out.add(FeedbackKind::SENSE_EXTRA); // kept until the win
+        return;
+    }
+    evidence_ = met_;
+    out.add(FeedbackKind::SENSE_STARS, objectiveStars(evidence_));
+    if (evidence_ & EVIDENCE_DIFFERENT)
+        finish(out);
 }
 
 MissionStep Mission31Peekaboo::step(Ms now, const Observation &obs)
@@ -28,9 +45,7 @@ MissionStep Mission31Peekaboo::step(Ms now, const Observation &obs)
         lastProgress_ = now;
         if (obs.sense.yes)
         {
-            evidence_ |= EVIDENCE_DIFFERENT;
-            out.add(FeedbackKind::SENSE_STARS, objectiveStars(evidence_));
-            finish(out);
+            earn(out, EVIDENCE_DIFFERENT);
             return out;
         }
         break;
@@ -58,15 +73,17 @@ MissionStep Mission31Peekaboo::step(Ms now, const Observation &obs)
             out.add(FeedbackKind::SENSE_SEEN, count_);
             if (count_ >= cfg::PEEKABOO_WIN)
             {
-                if (!evidence_)
-                {
-                    evidence_ = EVIDENCE_BASE;
-                    out.add(FeedbackKind::SENSE_STARS, objectiveStars(evidence_));
-                }
+                earn(out, EVIDENCE_BASE);
                 out.add(FeedbackKind::SENSE_ASK);
                 asking_ = true;
             }
         }
+    }
+    if (u.gone && sight_.wasMoving() && !sight_.late() && sight_.stoppedInTime() && !sight_.moved() &&
+        sight_.heldMs() >= cfg::PEEKABOO_LONG_MS)
+    {
+        lastProgress_ = now;
+        earn(out, EVIDENCE_LONG);
     }
     if (!asking_ && !nudged_ && since(now, lastProgress_) >= cfg::HINT_NUDGE_MS)
     {

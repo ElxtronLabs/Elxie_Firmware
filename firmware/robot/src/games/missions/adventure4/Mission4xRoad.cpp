@@ -16,10 +16,10 @@ static uint8_t countBits(uint8_t v)
 
 void Mission4xRoad::begin(Ms now, uint32_t, uint16_t)
 {
-    stars_ = 0;
-    asking_ = nudged_ = running_ = goal_ = lostSeen_ = broken_ = lapAfterFail_ = false;
-    speed_ = laps_ = curves_ = goalRuns_ = fixes_ = lapSpeeds_ = failSpeeds_ = 0;
-    firstFinishMs_ = 0;
+    met_ = evidence_ = 0;
+    asking_ = nudged_ = running_ = goal_ = lostSeen_ = broken_ = further_ = blocked_ = resumed_ = false;
+    speed_ = laps_ = curves_ = goalRuns_ = lapSpeeds_ = lapDirs_ = failSpeeds_ = tripCurves_ = 0;
+    firstFinishMs_ = brokenMs_ = tripMs_ = 0;
     runStart_ = 0;
     lastProgress_ = now;
 }
@@ -27,35 +27,52 @@ void Mission4xRoad::begin(Ms now, uint32_t, uint16_t)
 void Mission4xRoad::finish(MissionStep &out) const
 {
     out.done = true;
-    out.evidence = (uint8_t)(EVIDENCE_BASE | (stars_ >= 2 ? EVIDENCE_BONUS : 0));
+    out.evidence = evidence_;
 }
 
-void Mission4xRoad::raise(MissionStep &out, uint8_t stars)
+void Mission4xRoad::earn(MissionStep &out, uint8_t objectives)
 {
-    if (stars <= stars_ || out.done)
+    const uint8_t met = (uint8_t)(met_ | objectives);
+    if (met == met_ || out.done)
         return;
-    stars_ = stars;
-    out.add(FeedbackKind::ROAD_STARS, stars_);
-    if (stars_ >= 2)
+    met_ = met;
+    if (!(met_ & EVIDENCE_BASE))
+    {
+        out.add(FeedbackKind::ROAD_EXTRA); // kept until the win
+        return;
+    }
+    evidence_ = met_;
+    out.add(FeedbackKind::ROAD_STARS, objectiveStars(evidence_));
+    if (evidence_ & EVIDENCE_BONUS)
         finish(out);
 }
 
-// 4.5 / 4.6 after any lap or counted lost run.
-void Mission4xRoad::judgeSpeeds(MissionStep &out)
+// 4.2, 4.5, 4.6: the run just completed another lap.
+void Mission4xRoad::lap(int32_t turned, MissionStep &out)
 {
-    if (!lapAfterFail_)
-        return;
-    raise(out, 1);
-    if (id_ == MissionId::M4_5)
+    out.add(FeedbackKind::ROAD_LAP, laps_);
+    lapDirs_ |= turned > 0 ? 1 : 2;
+    lapSpeeds_ |= speedBit(speed_);
+    uint8_t got = 0;
+    if (id_ == MissionId::M4_2)
     {
-        for (uint8_t s = 1; s < cfg::ROAD_SPEEDS; s++) // a lap at s, and s + 1 left the road
-            if ((lapSpeeds_ & speedBit(s)) && (failSpeeds_ & speedBit((uint8_t)(s + 1))))
-                raise(out, 2);
+        got = EVIDENCE_BASE;
+        if (laps_ >= cfg::ROAD_LAPS_BONUS)
+            got |= EVIDENCE_BONUS;
     }
-    else if (countBits(lapSpeeds_) >= 2)
+    else
     {
-        raise(out, 2);
+        for (uint8_t s = (uint8_t)(speed_ + 1); s <= cfg::ROAD_SPEEDS; s++)
+            if (failSpeeds_ & speedBit(s))
+                got |= EVIDENCE_BASE; // a faster speed had left the road
+        if (id_ == MissionId::M4_5 && (failSpeeds_ & speedBit((uint8_t)(speed_ + 1))))
+            got |= EVIDENCE_BONUS;
+        if (id_ == MissionId::M4_6 && ((met_ | got) & EVIDENCE_BASE) && countBits(lapSpeeds_) >= 2)
+            got |= EVIDENCE_BONUS;
     }
+    if (id_ != MissionId::M4_5 && lapDirs_ == 3)
+        got |= EVIDENCE_OTHER;
+    earn(out, got);
 }
 
 void Mission4xRoad::live(Ms now, const RoadState &road, MissionStep &out)
@@ -72,20 +89,13 @@ void Mission4xRoad::live(Ms now, const RoadState &road, MissionStep &out)
         if (id_ == MissionId::M4_2 || id_ == MissionId::M4_5 || id_ == MissionId::M4_6)
         {
             lastProgress_ = now;
-            out.add(FeedbackKind::ROAD_LAP, laps_);
+            lap(road.turnDeg, out);
         }
-        if (id_ == MissionId::M4_2)
-        {
-            raise(out, laps_ >= cfg::ROAD_LAPS_BONUS ? 2 : 1);
-        }
-        else if ((id_ == MissionId::M4_5 || id_ == MissionId::M4_6) && laps_ == 1)
-        {
-            lapSpeeds_ |= speedBit(speed_);
-            for (uint8_t s = (uint8_t)(speed_ + 1); s <= cfg::ROAD_SPEEDS; s++)
-                if (failSpeeds_ & speedBit(s))
-                    lapAfterFail_ = true;
-            judgeSpeeds(out);
-        }
+    }
+    if (id_ == MissionId::M4_1 && resumed_ && since(now, runStart_) >= cfg::ROAD_RESUME_MS)
+    {
+        resumed_ = false;
+        earn(out, EVIDENCE_OTHER);
     }
     if (id_ == MissionId::M4_1 && !goal_ && since(now, runStart_) >= cfg::ROAD_GOAL_MS)
     {
@@ -94,9 +104,9 @@ void Mission4xRoad::live(Ms now, const RoadState &road, MissionStep &out)
         if (goalRuns_ < 255)
             goalRuns_++;
         out.add(FeedbackKind::ROAD_GOAL, (uint8_t)(cfg::ROAD_GOAL_MS / 1000));
-        const bool had = stars_ != 0;
+        const bool had = evidence_ != 0;
         if (lostSeen_)
-            raise(out, 1); // the lost check came first
+            earn(out, EVIDENCE_BASE); // the lost check came first
         if (had && goalRuns_ >= 2)
         {
             out.add(FeedbackKind::ROAD_ASK);
@@ -108,10 +118,21 @@ void Mission4xRoad::live(Ms now, const RoadState &road, MissionStep &out)
 void Mission4xRoad::ended(const RoadEvent &e, MissionStep &out)
 {
     running_ = false;
-    const bool counted = e.followMs >= cfg::ROAD_MIN_MS;
-    const uint8_t secs = (uint8_t)(e.followMs / 1000 > 255 ? 255 : e.followMs / 1000);
-    const uint8_t before = stars_;
+    // 4.7: the runs around a toll gate are one trip
+    const uint32_t followMs = e.followMs + (id_ == MissionId::M4_7 && resumed_ ? tripMs_ : 0);
+    const bool counted = followMs >= cfg::ROAD_MIN_MS;
+    const uint8_t secs = (uint8_t)(followMs / 1000 > 255 ? 255 : followMs / 1000);
+    const uint8_t before = met_;
     bool progress = false;
+    if (id_ == MissionId::M4_1 || id_ == MissionId::M4_7)
+    {
+        blocked_ = e.end == RoadEnd::BLOCKED && (counted || resumed_);
+        if (blocked_)
+        {
+            progress = true;
+            out.add(FeedbackKind::ROAD_BLOCK);
+        }
+    }
     switch (id_)
     {
     case MissionId::M4_1:
@@ -121,7 +142,7 @@ void Mission4xRoad::ended(const RoadEvent &e, MissionStep &out)
             lostSeen_ = true;
             out.add(FeedbackKind::ROAD_LOST, speed_);
             if (goalRuns_)
-                raise(out, 1);
+                earn(out, EVIDENCE_BASE);
         }
         break;
     case MissionId::M4_3:
@@ -129,21 +150,24 @@ void Mission4xRoad::ended(const RoadEvent &e, MissionStep &out)
         {
             progress = true;
             out.add(FeedbackKind::ROAD_FINISH, secs);
-            if (!stars_)
-            {
+            uint8_t got = EVIDENCE_BASE;
+            if (curves_ >= cfg::ROAD_CURVES_BEND)
+                got |= EVIDENCE_OTHER;
+            if (!firstFinishMs_)
                 firstFinishMs_ = e.followMs;
-                raise(out, 1);
-            }
             else if ((uint64_t)e.followMs * 100u >= (uint64_t)firstFinishMs_ * cfg::ROAD_LONGER_PCT)
-            {
-                raise(out, 2);
-            }
+                got |= EVIDENCE_BONUS;
+            earn(out, got);
         }
         break;
     case MissionId::M4_4:
         if (e.end == RoadEnd::LOST && counted)
         {
             progress = !broken_;
+            if (broken_ && e.followMs >= brokenMs_ + cfg::ROAD_FURTHER_MS)
+                progress = further_ = true; // past the first break, lost at the second one
+            if (!broken_ || e.followMs > brokenMs_)
+                brokenMs_ = e.followMs;
             broken_ = true;
             out.add(FeedbackKind::ROAD_LOST, speed_);
         }
@@ -153,14 +177,10 @@ void Mission4xRoad::ended(const RoadEvent &e, MissionStep &out)
             out.add(FeedbackKind::ROAD_FINISH, secs);
             if (broken_)
             {
-                broken_ = false;
-                if (fixes_ < 255)
-                    fixes_++;
-                if (!stars_)
-                {
-                    raise(out, 1);
-                }
-                else
+                const bool had = evidence_ != 0;
+                earn(out, (uint8_t)(EVIDENCE_BASE | (further_ ? EVIDENCE_OTHER : 0)));
+                broken_ = further_ = false;
+                if (had)
                 {
                     out.add(FeedbackKind::ROAD_ASK);
                     asking_ = true;
@@ -173,23 +193,33 @@ void Mission4xRoad::ended(const RoadEvent &e, MissionStep &out)
         if (e.end == RoadEnd::LOST && counted && laps_ == 0)
         {
             progress = !(failSpeeds_ & speedBit(speed_));
+            // the first speed to fail, after a lap at a lower one
+            const bool climbed = !failSpeeds_ && (lapSpeeds_ & (uint8_t)(speedBit(speed_) - 1));
             failSpeeds_ |= speedBit(speed_);
             out.add(FeedbackKind::ROAD_LOST, speed_);
-            judgeSpeeds(out);
+            if (id_ == MissionId::M4_5 && climbed)
+                earn(out, EVIDENCE_OTHER);
         }
         break;
     case MissionId::M4_7:
+    {
+        const uint8_t earlier = resumed_ ? tripCurves_ : 0;
+        const uint8_t curves = (uint8_t)(earlier + curves_ > 255 ? 255 : earlier + curves_);
         if (e.end == RoadEnd::FINISH && counted)
         {
             progress = true;
             out.add(FeedbackKind::ROAD_FINISH, secs);
-            raise(out, curves_ >= cfg::ROAD_CURVES_BONUS ? 2 : 1);
+            earn(out, (uint8_t)(EVIDENCE_BASE | (resumed_ ? EVIDENCE_OTHER : 0) |
+                                (curves >= cfg::ROAD_CURVES_BONUS ? EVIDENCE_BONUS : 0)));
         }
+        tripMs_ = blocked_ ? followMs : 0;
+        tripCurves_ = blocked_ ? curves : 0;
         break;
+    }
     default: // M4_2: laps are judged while following
         break;
     }
-    if (!progress && stars_ == before && !out.done && !(id_ == MissionId::M4_2 && laps_))
+    if (!progress && met_ == before && !out.done && !(id_ == MissionId::M4_2 && laps_))
         out.add(FeedbackKind::ROAD_TRY, (uint8_t)e.end);
 }
 
@@ -208,6 +238,8 @@ MissionStep Mission4xRoad::step(Ms now, const Observation &obs)
         laps_ = curves_ = 0;
         goal_ = false;
         asking_ = false;
+        resumed_ = blocked_;
+        blocked_ = false;
         lastProgress_ = now;
         nudged_ = false;
         break;
@@ -224,11 +256,11 @@ MissionStep Mission4xRoad::step(Ms now, const Observation &obs)
             asking_ = false;
             lastProgress_ = now;
             if (e.yes)
-                raise(out, 2);
+                earn(out, EVIDENCE_BONUS);
         }
         break;
     case RoadEvent::Kind::LEAVE:
-        if (stars_)
+        if (evidence_)
             finish(out);
         return out;
     case RoadEvent::Kind::NONE:

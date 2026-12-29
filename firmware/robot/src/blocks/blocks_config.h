@@ -132,6 +132,9 @@
 #define BAT_ROLL_MAX_MS    8000    // rolled this long without seeing anything: stop and wait
 #define BAT_RESUME_MS      600     // after the thing has gone, wait this long before rolling on
 #define BAT_SHUFFLE_MS     1200    // Freeze!: each forward / back leg of the green light
+#define BAT_BACK_MS        1000    // the BACK command: roll backward this long
+#define BAT_SHOW_MS        1200    // 3.4: ELXIE stands still this long to show STOP, HAPPY, BEEP or FACE
+#define BAT_RESULT_MS      2000    // 3.4: "Solved!" / "Try again" stays this long
 #define BAT_ASK_MS         8000    // "a different thing?": no pat in this time = no
 
 // ------------------------------------------------------------ Adventure 4 (Road Runner, src/blocks/road_runner)
