@@ -237,18 +237,22 @@ static void endRun(uint32_t now, RoadEnd how) {
   g_until = now + 2200;
 }
 
+static void safetyStop(uint32_t now, const char* big, const char* small) {  // the reason on the screen and serial
+  endRun(now, RoadEnd::SAFETY);
+  face.message(big, small);
+  Serial.printf("[RoadRunner] safety stop: %s%s%s\n", big, small[0] ? ", " : "", small);
+}
+
 static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   const SensorState& s = sensors.state();
   // safety first (nothing resumes by itself: the next run starts from Ready)
   if (g_runHadRemote && !remote.connected()) {
-    endRun(now, RoadEnd::SAFETY);
-    face.message("Stopped", "Remote disconnected");
+    safetyStop(now, "Stopped", "Remote disconnected");
     return;
   }
   g_runHadRemote = remote.connected();
   if (motion.guardActive()) {
-    endRun(now, RoadEnd::SAFETY);
-    face.message("Stopped", "Edge detected");
+    safetyStop(now, "Stopped", "Edge detected");
     return;
   }
   g_abMs = (a && b) ? g_abMs + dtMs : 0;
@@ -256,20 +260,17 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   const bool tilted = s.imuOk && (fabsf(s.pitch) > LIFT_STOP_DEG || fabsf(s.roll) > LIFT_STOP_DEG || s.accelZ < -0.3f);
   g_liftMs = (driving && tilted) ? g_liftMs + dtMs : 0;
   if (g_abMs >= REMOTE_STOP_HOLD_MS) {
-    endRun(now, RoadEnd::SAFETY);
-    face.message("Stopped", "A+B");
+    safetyStop(now, "Stopped", "A+B");
     sound.playEffect(sfx::ERROR);
     return;
   }
   if (g_liftMs >= LIFT_STOP_MS) {
-    endRun(now, RoadEnd::SAFETY);
-    face.message("Put me down", "");
+    safetyStop(now, "Put me down", "");
     sound.playEffect(sfx::ERROR);
     return;
   }
   if (s.distanceCm <= ROAD_SAFETY_CM) {
-    endRun(now, RoadEnd::SAFETY);
-    face.message("Too close!", "something in front");
+    safetyStop(now, "Too close!", "something in front");
     sound.playEffect(sfx::ERROR);
     return;
   }
