@@ -100,6 +100,9 @@ static uint32_t g_lastSecond = 0;
 static RuleAction g_pick = RuleAction::STOP;  // the rule picker's action
 static RuleAction g_rule = RuleAction::NONE;  // the rule that runs (accepted by the mission)
 static bool g_ruleSent = false;               // waiting for RULE_OK / RULE_REFUSED
+static uint8_t g_silly = 0;                   // 3.4: the mission's count (different actions, of 3)
+static uint8_t g_tried = 0;                   // 3.4: bit per action (1 << action) that triggered
+static bool sillyTried(RuleAction a) { return g_index == 3 && (g_tried & (1u << (uint8_t)a)); }
 
 static void drawBase() {
   char small[32];
@@ -113,7 +116,9 @@ static void drawBase() {
       if (g_index == 2) {
         face.message("THEN STOP", "IF thing - A: send");
       } else {
-        snprintf(small, sizeof small, "IF thing - A: send");
+        if (g_index == 3 && g_tried)
+          snprintf(small, sizeof small, "%s%u/3 - A: send", sillyTried(g_pick) ? "tried, " : "", (unsigned)g_silly);
+        else snprintf(small, sizeof small, "IF thing - A: send");
         char big[24];
         snprintf(big, sizeof big, "< %s >", kActionName[(uint8_t)g_pick]);
         face.message(big, small);
@@ -127,7 +132,9 @@ static void drawBase() {
         snprintf(small, sizeof small, "%s THEN %s", g_status[0] ? g_status : "on guard", kActionName[(uint8_t)g_rule]);
         face.message(big, small);
       } else {
-        snprintf(small, sizeof small, "IF thing THEN %s", kActionName[(uint8_t)g_rule]);
+        // 3.4 counts different actions: the same one again changes nothing, so say what does
+        if (sillyTried(g_rule)) snprintf(small, sizeof small, "B: try another action");
+        else snprintf(small, sizeof small, "IF thing THEN %s", kActionName[(uint8_t)g_rule]);
         face.message(g_status[0] ? g_status : "Rolling...", small);
       }
       break;
@@ -185,6 +192,11 @@ static void toWait(const char* big, const char* small, uint8_t fx) {
   motion.stop();
   if (g_inAction) queue(SenseEvent::Kind::RULE_FIRED, g_rule, false, false);  // a spin cut short: no count
   g_inAction = false;
+  char count[32];
+  if (g_index == 3 && g_tried) {  // 3.4: BEEP and FACE roll on into this stop, so the count shows here too
+    snprintf(count, sizeof count, "%u/3 tap or A: go on", (unsigned)g_silly);
+    small = count;
+  }
   face.message(big, small);
   if (fx) sound.playEffect(fx);
   g_overlay = false;
@@ -198,6 +210,7 @@ static void enterPlayOrRun(uint32_t now) {  // start (or go on with) the behavio
     g_state = RUN;
     if (isGuard()) {
       motion.stop();
+      g_status[0] = 0;  // a new guard counts from 0; 3.3 and 3.4 keep their count
       g_guardSince = now;
       lights.effect(en::effect::PULSE, 0x0040FF);
     } else {
@@ -422,7 +435,6 @@ static void stepRunner(uint32_t now) {
       case FeedbackKind::RULE_OK:
         g_rule = (RuleAction)f.arg;
         g_ruleSent = false;
-        g_status[0] = 0;
         Serial.printf("[BatEars] rule: IF thing in front THEN %s\n", kActionName[f.arg <= 4 ? f.arg : 0]);
         enterPlayOrRun(now);
         snprintf(small, sizeof small, "IF thing THEN %s", kActionName[f.arg <= 4 ? f.arg : 0]);
@@ -437,7 +449,11 @@ static void stepRunner(uint32_t now) {
         break;
       case FeedbackKind::RULE_TRIGGERED:
         if (g_index == 2) snprintf(g_status, sizeof g_status, "It worked! %u", (unsigned)f.arg);
-        else if (g_index == 3) snprintf(g_status, sizeof g_status, "Silly %u/3", (unsigned)f.arg);
+        else if (g_index == 3) {
+          g_silly = f.arg;
+          g_tried |= (uint8_t)(1u << (uint8_t)g_rule);
+          snprintf(g_status, sizeof g_status, "Silly %u/3", (unsigned)f.arg);
+        }
         else snprintf(g_status, sizeof g_status, "caught %u/%u", (unsigned)f.arg, (unsigned)mcfg::GUARD_WIN);
         Serial.printf("[BatEars] %s\n", g_status);
         redraw = true;
@@ -556,6 +572,7 @@ bool takeLeave() {
 void start(uint8_t missionId) {
   g_leave = g_leaving = g_hasPending = g_ruleSent = false;
   g_status[0] = 0;
+  g_silly = g_tried = 0;
   g_overlay = false;
   g_rule = RuleAction::NONE;
   g_pick = RuleAction::STOP;

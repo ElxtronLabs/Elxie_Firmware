@@ -232,6 +232,40 @@ static void blocked_spin_does_not_count() {
   store.best[13] = 2;
 }
 
+// The count on the screen follows the engine's through safety stops, the picker and new rules.
+static void silly_count_stays_on_screen() {
+  store.best[13] = 0;
+  openMission(14);
+  step(3000);
+  joy(100); step(50); joy(0); step(50);  // BEEP
+  press(REMOTE_BTN_A);
+  step(2600);
+  dist(15); step(100); dist(6); step(20);
+  assert(lastBig == "Too close!" && lastSmall == "1/3 tap or A: go on");
+  dist(US_MAX_CM); step(500);
+  tap(); step(1500);
+  assert(rolling() && lastBig == "Silly 1/3" && lastSmall == "B: try another action");
+  show(15);  // BEEP again: still one action, and the screen says what to do
+  assert(lastBig == "Silly 1/3" && lastSmall == "B: try another action");
+  press(REMOTE_BTN_B); step(50);
+  assert(lastBig == "< BEEP >" && lastSmall == "tried, 1/3 - A: send");
+  joy(100); step(50); joy(0); step(50);  // FACE
+  assert(lastBig == "< FACE >" && lastSmall == "1/3 - A: send");
+  press(REMOTE_BTN_A);
+  step(2600);
+  assert(rolling() && lastBig == "Silly 1/3" && lastSmall == "IF thing THEN FACE");  // not lost with the new rule
+  show(15, 800, 1000);
+  assert(lastBig == "Silly 2/3");
+  press(REMOTE_BTN_B); step(50);
+  press(REMOTE_BTN_B); step(5000);  // leave: the win is saved
+  assert(left && store.best[13] == 1);
+  openMission(14);  // a new attempt starts from nothing
+  step(3000);
+  assert(lastBig == "< STOP >" && lastSmall == "IF thing - A: send");
+  batears::end();
+  store.best[13] = 2;
+}
+
 static void treasure_guard_and_app_rule() {
   openMission(15);
   step(3000);
@@ -239,6 +273,13 @@ static void treasure_guard_and_app_rule() {
   assert(batears::appRule(3));
   step(1600);
   assert(still() && lastBig.rfind("Guard", 0) == 0);
+  show(15, 400, 2000);
+  assert(lastSmall == "caught 1/3 THEN FACE");
+  btn(REMOTE_BTN_A, true); btn(REMOTE_BTN_B, true); step(REMOTE_STOP_HOLD_MS + 50);
+  btn(REMOTE_BTN_A, false); btn(REMOTE_BTN_B, false); step(30);
+  assert(lastBig == "Stopped");
+  tap(); step(1500);  // a new guard: the engine counts from 0 again, and so does the screen
+  assert(lastSmall == "on guard THEN FACE");
   for (int i = 0; i < 3; i++) { show(15, 400, 1000); assert(still()); }
   assert(store.best[14] == 0);
   step(60000);
@@ -279,6 +320,7 @@ int main() {
   teach_stop();
   silly_rules();
   blocked_spin_does_not_count();
+  silly_count_stays_on_screen();
   treasure_guard_and_app_rule();
   locks_and_app_refusals();
   printf("bat ears tests passed\n");
