@@ -151,7 +151,15 @@
 #define ROAD_STRAIGHT_DPS  12      // curves: turning slower than this ...
 #define ROAD_STRAIGHT_MS   600     // ... for this long is a straight; a turn of ROAD_CURVE_MIN_DEG between straights = a curve
 #define ROAD_ASK_MS        8000    // "a different spot / fix?": no pat in this time = no
-// Corners and junctions (src/blocks/road_follow.h has the rules; not in 4.5 / 4.6). Not robot-tested.
+// 4.2, the circle (often taped by hand, with sharp bends): slowly, each wheel's speed corrected to keep the tape under
+// the middle sensors, no corners looked for. Readings on a wooden table (29 Dec 2026): wood up to 21, tape 75-93 under
+// a sensor and 28-39 beside it.
+#define ROAD_CIRCLE_SPEED  0.5f    // of the speed of 4.1
+#define ROAD_CIRCLE_STEER  30.0f   // % added to one wheel and taken from the other (never below 0) with the tape at the end of the bar
+#define ROAD_CIRCLE_FLOOR  25      // the tape's faint edges count for its position from here (ROAD_LINE_FLOOR still says if it is there)
+#define ROAD_CIRCLE_SIDE   40.0f   // tape last seen this far out (0..100) and gone: turn on the spot to that side ...
+#define ROAD_CIRCLE_SEARCH_MS 1000 // ... for this long at most, then lost
+// Corners and junctions (src/blocks/road_follow.h has the rules; not in 4.2, 4.5, 4.6). Not robot-tested.
 #define ROAD_T_LEFT        0       // end of a T: 0 = turn right, 1 = turn left
 #define ROAD_BRANCH_SENSORS 4      // this many sensors on black, out to an end of the bar = a branch
 #define ROAD_LINE_FLOOR    45      // a sensor darker than this (0..100) sees road. White floor and lines covered with white

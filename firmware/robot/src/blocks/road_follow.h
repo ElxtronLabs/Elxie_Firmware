@@ -29,12 +29,14 @@ struct View {
   float position = 0;  // -100 (left) .. +100 (right), valid when seen
   bool seen = false;
 };
-View look(const uint8_t line[8]);
+// circle: the faint edges of the tape count for the position too.
+View look(const uint8_t line[8], bool circle = false);
 
 struct Input {
   uint8_t black = 0;       // bit i = line sensor i on black (0 = left end of the bar)
   float position = 0;      // -100 (left) .. +100 (right)
   float yaw = 0;           // degrees, positive = left
+  bool seen = true;        // the road is under the bar
   bool yawOk = false;      // gyro there; without it a turn is limited by time only
   float outLeft = 0, outRight = 0;  // what the wheels got last tick, %
   uint32_t dtMs = 0;
@@ -45,9 +47,13 @@ struct Output {
 
 class Follower {
  public:
-  void start(float speedPct, float mmPerS);  // mmPerS: how fast ELXIE goes at speedPct
+  // mmPerS: how fast ELXIE goes at speedPct. circle (4.2): no corners or junctions, keep
+  // the tape under the middle sensors; it slipped off one end: turn on the spot to that side
+  void start(float speedPct, float mmPerS, bool circle = false);
   Output update(const Input& in);
   Phase phase() const { return phase_; }
+  bool circle() const { return circle_; }
+  bool searching() const { return searching_; }  // circle: turning to where the tape went
   bool lost() const { return phase_ == Phase::LOST; }
   // Between the branch and the new road: seeing no line (or a wide one) is expected here.
   bool turning() const { return phase_ >= Phase::ROLL && phase_ <= Phase::BACK; }
@@ -61,10 +67,13 @@ class Follower {
   void enter(Phase p) { phase_ = p; phaseMs_ = 0; }
   void decide(Choice c) { choice_ = c; ++choices_; }
   void beginTurn(const Input& in);
+  Output circleStep(const Input& in);
   Output spin(const Input& in, int8_t dir, float base);
   Phase phase_ = Phase::TRACK;
   Choice choice_ = Choice::NONE;
   uint8_t choices_ = 0;
+  bool circle_ = false, searching_ = false;
+  float lastPos_ = 0;   // circle: where the tape was last seen
   float speed_ = 0, mmPerS_ = 0;
   float mm_ = 0;        // driven since the branch's leading edge
   float lookMm_ = 0;    // driven since the branch was behind the bar

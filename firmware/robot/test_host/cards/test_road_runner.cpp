@@ -41,7 +41,8 @@ RemoteLink remote;
 Motion motion;
 static float followPct = 0;
 uint32_t Motion::followLine(float speed, float) { followPct = speed; outL_ = outR_ = speed; mode_ = FOLLOW; return ++token_; }
-uint32_t Motion::followRoad(float speed, float, float mmPerS) { assert(mmPerS > 0); road_.start(speed, mmPerS); return followLine(speed, 0); }
+static bool followCircle = false;
+uint32_t Motion::followRoad(float speed, float, float mmPerS, bool circle) { assert(mmPerS > 0); followCircle = circle; road_.start(speed, mmPerS, circle); return followLine(speed, 0); }
 namespace gridcmd { bool stepParams(float*, float*, uint8_t* pct) { *pct = GRID_SPEED_DEFAULT; return false; } }  // speed not calibrated
 void Motion::stop() { outL_ = outR_ = 0; mode_ = IDLE; ++token_; }
 
@@ -163,6 +164,7 @@ static void roadblock() {
 static void lifted_reads_black() {  // lifted, the sensors may see "black" instead of nothing
   openMission(16);
   tap();
+  assert(!followCircle);
   step(3000);
   see(8);
   step(1100);
@@ -177,6 +179,7 @@ static void lifted_reads_black() {  // lifted, the sensors may see "black" inste
 static void round_and_round() {
   openMission(17);
   tap();
+  assert(following() && followCircle && followPct == GRID_SPEED_DEFAULT / 2);  // half the speed of 4.1, no corners
   rate = 45;  // 8 s a lap
   step(8200);
   assert(lastBig == "Well done!");

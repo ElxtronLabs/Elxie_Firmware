@@ -1,5 +1,7 @@
 #include "road_follow.h"
 
+#include <math.h>
+
 #include "blocks_config.h"
 
 namespace road {
@@ -23,23 +25,25 @@ static uint8_t count(uint8_t v) {
 }
 static float clampPct(float v, float lo, float hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
-View look(const uint8_t line[8]) {
+View look(const uint8_t line[8], bool circle) {
   View v;
+  const uint8_t floor = circle ? ROAD_CIRCLE_FLOOR : ROAD_LINE_FLOOR;
   float sum = 0, weighted = 0;
   for (uint8_t i = 0; i < 8; ++i) {
     if (line[i] >= LINE_THRESHOLD) v.black |= (uint8_t)(1u << i);
-    if (line[i] <= ROAD_LINE_FLOOR) continue;
-    const float w = line[i] - ROAD_LINE_FLOOR;
+    if (line[i] > ROAD_LINE_FLOOR) v.seen = true;
+    if (line[i] <= floor) continue;
+    const float w = line[i] - floor;
     sum += w;
     weighted += w * (-100.0f + i * (200.0f / 7.0f));
   }
-  v.seen = sum > 0;
   if (v.seen) v.position = weighted / sum;
   return v;
 }
 
-void Follower::start(float speedPct, float mmPerS) {
+void Follower::start(float speedPct, float mmPerS, bool circle) {
   *this = Follower();
+  circle_ = circle;
   speed_ = speedPct;
   mmPerS_ = guess_ = mmPerS;
 }
@@ -69,6 +73,24 @@ Output Follower::spin(const Input& in, int8_t dir, float base) {
   return {-pct * dir, pct * dir};
 }
 
+// 4.2: the wheel on the outside of the bend faster, the inside one slower, by how far the tape is off the middle.
+Output Follower::circleStep(const Input& in) {
+  if (in.seen) {
+    lastPos_ = in.position;
+    searching_ = false;
+  } else if (fabsf(lastPos_) >= ROAD_CIRCLE_SIDE) {  // a sharp bend: the tape slipped off this end
+    if (!searching_) {
+      searching_ = true;
+      checkYaw_ = in.yaw;
+      checkMs_ = 0;
+      boost_ = 0;
+    }
+    return spin(in, lastPos_ < 0 ? 1 : -1, ROAD_TURN_MIN_PCT);
+  }
+  const float corr = ROAD_CIRCLE_STEER * lastPos_ / 100.0f;
+  return {clampPct(speed_ + corr, 0, MOTOR_MAX_SPEED), clampPct(speed_ - corr, 0, MOTOR_MAX_SPEED)};
+}
+
 Output Follower::update(const Input& in) {
   const uint8_t n = count(in.black);
   const bool wide = n >= ROAD_BRANCH_SENSORS;
@@ -79,6 +101,8 @@ Output Follower::update(const Input& in) {
   mm_ += moved;
   trackMm_ += moved;
   const Output straight{speed_, speed_};
+
+  if (circle_) return circleStep(in);
 
   switch (phase_) {
     case Phase::TRACK: {

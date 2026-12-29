@@ -82,10 +82,10 @@ uint32_t Motion::followLine(float speed, float secs) {
   return newJob(FOLLOW);
 }
 
-uint32_t Motion::followRoad(float speed, float secs, float mmPerS) {
+uint32_t Motion::followRoad(float speed, float secs, float mmPerS, bool circle) {
   speed_ = clampSpeed(fabsf(speed));
   endMs_ = millis() + (uint32_t)(constrain(secs, 0.0f, 600.0f) * 1000.0f);
-  road_.start(speed_, mmPerS);
+  road_.start(speed_, mmPerS, circle);
   roadPos_ = 0;
   return newJob(ROAD);
 }
@@ -198,8 +198,9 @@ void Motion::update(uint32_t dtMs) {
     case ROAD: {
       if ((int32_t)(now - endMs_) >= 0) { stop(); break; }
       road::Input in;
-      const road::View view = road::look(s.line);
+      const road::View view = road::look(s.line, road_.circle());
       in.black = view.black;
+      in.seen = view.seen;
       if (view.seen) roadPos_ = view.position;
       in.position = view.seen ? roadPos_ : (roadPos_ < 0 ? -100.0f : (roadPos_ > 0 ? 100.0f : 0.0f));
       in.yaw = s.yaw;

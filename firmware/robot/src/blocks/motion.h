@@ -20,7 +20,7 @@ class Motion {
   uint32_t moveUntil(bool forward, float speed, uint8_t until);  // 1 obstacle, 2 line, 3 edge
   uint32_t followLine(float speed, float secs);                    // secs 0 = until a junction
   // Follow a road round corners and over junctions (Adventure 4): see road_follow.h
-  uint32_t followRoad(float speed, float secs, float mmPerS);
+  uint32_t followRoad(float speed, float secs, float mmPerS, bool circle = false);
   const road::Follower& roadState() const { return road_; }
   uint32_t joystickDrive(float secs);                              // secs 0 = until stopped
   // One grid square forward (or the speed calibration run), lines + calibrated speed: see grid_step.h
