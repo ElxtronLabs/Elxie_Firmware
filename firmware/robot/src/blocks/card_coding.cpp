@@ -25,7 +25,7 @@ static uint32_t g_until = 0;      // redraw the step screen at
 static bool g_redraw = false;
 static bool g_leave = false;
 static bool g_ran = false;        // we started a program and it hasn't ended yet
-static bool g_userStop = false;
+static bool g_stopCard = false;   // gives STOP priority over a run press in the same tick
 static bool g_prevTouch = true;   // a press that began before the mode doesn't count
 static bool g_ignorePress = true;
 static bool g_prevA = true, g_prevB = true;  // remote buttons (held when opening = not counted)
@@ -64,6 +64,7 @@ void start() {
   g_leave = false;
   g_redraw = false;
   g_ran = false;
+  g_stopCard = false;
   lights.off();
   drawSteps();
   sound.playEffect(sfx::LEVELUP);
@@ -78,14 +79,38 @@ void end() {
 
 static void run();
 
+static void stop() {
+  Serial.println("[Cards] program stopped");
+  app::stopProgram();
+  g_ran = false;
+  lights.off();
+  face.message("Stopped", "touch to run again");
+  sound.playEffect(sfx::BEEP);
+  later(2000);
+}
+
 void onCard(int8_t ev) {
-  if (g_mode != CODING || app::running()) return;  // cards are ignored while the program runs
+  if (g_mode != CODING) return;
+  if (ev == cards::CARD_STOP) {
+    g_stopCard = true;
+    stop();
+    return;
+  }
+  if (app::running() || g_stopCard) return;
   if (ev == cards::CARD_GO) {                       // GO (code 1, printed START before): run the steps
     run();
     return;
   }
-  if (ev == cards::CARD_STOP) {
-    Serial.println("[Cards] STOP card: steps cleared");
+  if (ev == cards::CARD_OOPS) {
+    if (g_count > 0) {
+      --g_count;
+      Serial.printf("[Cards] Oops card: %u steps left\n", (unsigned)g_count);
+      sound.playEffect(sfx::BEEP);
+    }
+    g_redraw = false;
+    drawSteps();
+  } else if (ev == cards::CARD_CLEAR) {
+    Serial.println("[Cards] Clear card: steps cleared");
     g_count = 0;
     face.message("Cleared", "insert action cards");
     sound.playEffect(sfx::SAD);
@@ -127,7 +152,6 @@ static void run() {
   }
   Serial.printf("[Cards] running %u steps (%u bytes)\n", (unsigned)g_count, (unsigned)n);
   g_ran = true;
-  g_userStop = false;
   g_redraw = false;
 }
 
@@ -141,8 +165,9 @@ void tick(uint32_t dtMs) {
   if (!touch) g_ignorePress = false;
   const bool a = remote.button(REMOTE_BTN_A) || remote.button(REMOTE_BTN_STICK);
   const bool b = remote.button(REMOTE_BTN_B);
-  const bool runPress = (touch && !g_prevTouch && !g_ignorePress) || (a && !g_prevA && !b);
+  const bool runPress = !g_stopCard && ((touch && !g_prevTouch && !g_ignorePress) || (a && !g_prevA && !b));
   const bool backPress = b && !g_prevB && !a;
+  g_stopCard = false;
   g_prevTouch = touch;
   g_prevA = a;
   g_prevB = b;
@@ -157,12 +182,7 @@ void tick(uint32_t dtMs) {
   }
   if (runPress) {
     if (app::running()) {
-      Serial.println("[Cards] program stopped");
-      g_userStop = true;
-      app::stopProgram();
-      lights.off();
-      face.message("Stopped", "touch to run again");
-      sound.playEffect(sfx::BEEP);
+      stop();
     } else {
       run();
     }
@@ -173,7 +193,7 @@ void tick(uint32_t dtMs) {
     g_ran = false;
     motion.stop();
     lights.off();
-    if (!g_userStop && !app::stoppedBySafety()) {  // a safety stop keeps its own message
+    if (!app::stoppedBySafety()) {  // a safety stop keeps its own message
       face.message("Done!", "touch to run again");
       sound.playEffect(sfx::HAPPY);
     }

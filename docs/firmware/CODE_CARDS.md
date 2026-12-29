@@ -41,7 +41,7 @@ Why these sizes (22 Dec 2026): with the old 43 × 11 mm strip, `CHECK_ALL_CARDS`
 | Code | Card | Strip b0..P | Current firmware behavior |
 |---|---|---|---|
 | 1 | GO (printed START before 2026-12-22) | WBBBBB | Runs the cards: Card Coding and Card Magic (Adventure 2) |
-| 2 | STOP card coding | BWBBBB | Card Coding: clears the steps (legacy). Card Magic: does nothing |
+| 2 | STOP | BWBBBB | Stops the program and both motors in Card Coding, keeping the steps. |
 | 3 | Forward | WWBBBW | Drive forward at 50 % for 1 s |
 | 4 | Back | BBWBBB | Drive backward at 50 % for 1 s |
 | 5 | Turn left | WBWBBW | Turn left 90° (gyro) |
@@ -53,39 +53,33 @@ Why these sizes (22 Dec 2026): with the old 43 × 11 mm strip, `CHECK_ALL_CARDS`
 | 11 | Happy | WWBWBB | Happy reaction (face, sound) |
 | 12 | Profile A · Owl | BBWWBW | Reader decodes 12; normal profile linking/selection requires configured mask and provisioned storage. Simulator does not use real profile selection. |
 | 13 | Profile B · Turtle | WBWWBB | Reader decodes 13; same profile readiness requirements as Owl. |
-| 14 | Oops | BWWWBB | Card Magic: removes the last card. Not in Card Coding yet |
-| 15 | Clear | WWWWBW | Card Magic: removes all cards. Not in Card Coding yet |
+| 14 | Oops | BWWWBB | Removes the last step in Card Coding and Card Magic. |
+| 15 | Clear | WWWWBW | Removes all steps in Card Coding and Card Magic. |
 
 The revised calibration card has `WWWWWW` (white) on its left edge and `BBBBBB` (black) on its right edge. Insert the white end for the WHITE step, then rotate the same card in its plane and insert the black end for the BLACK step, keeping the printed side facing the sensors. They are raw reflectance references, not game commands or profile cards. Both fail odd parity; the black reference is indistinguishable from an empty slot at the decoded-pattern level. Outside calibration the white reference may produce "Try again", while black reads as empty.
 
-The selected design assigns codes 1–15; code 2 remains reserved/excluded rather than available for reassignment. Codes 0 and 16–31 remain unassigned by this pack. Profile patterns are specifically 12 and 13: the corresponding mask is `(1u << 12) | (1u << 13)` = `0x00003000`. This is the intended physical-card mask, not an enabled build setting; the source default remains zero. Do not include Oops 14 or Clear 15 in the profile mask even though the older generic registration code permits unused codes in this range. The PDF's statement that all new codes are unknown is a historical simplification: the current normal runtime has profile routing when ready, while Oops/Clear still lack editing handlers.
+The selected design assigns codes 1–15. Codes 0 and 16–31 remain unassigned by this pack. Profile patterns are specifically 12 and 13: the corresponding mask is `(1u << 12) | (1u << 13)` = `0x00003000`. This is the intended physical-card mask, not an enabled build setting; the source default remains zero. Do not include Oops 14 or Clear 15 in the profile mask even though the older generic registration code permits unused codes in this range.
 
-## Confirmed gameplay decisions (2026-12-21)
+## Confirmed gameplay decisions
 
 The user's clarification takes precedence over older guide wording and printed labels:
 
 - **START / Go:** feed action or movement cards to build the sequence, then insert START to execute that sequence in the selected game. START is a control command, not a program step or a mission selector. A challenge card (or, during development, the menu) selects the mission; execution still waits for START. Reject an empty sequence without movement. An already running sequence must not restart on repeated START input.
-- **STOP:** no gameplay meaning is defined. Exclude this design from the play pack and planned game controls. The current firmware's clear-all behavior is legacy behavior to remove in a later code task; it is not the agreed meaning. Keep numeric code 2 reserved until an explicit allocation decision; do not silently turn it into Clear or Oops.
-- **Oops / Clear:** Oops removes the most recently entered step; Clear empties the whole sequence. Both designs are now present: Oops = 14, Clear = 15. Their editing handlers still need implementation. Existing touch/button safety stops remain separate from editing and START.
+- **STOP:** Code 2 stops program execution and both motors in Card Coding. The sequence stays available for a fresh run. Card Magic ignores STOP.
+- **Oops / Clear:** Oops (14) removes the most recently entered step. Clear (15) empties the whole sequence. In Card Coding, these commands apply while the program is idle.
 - **Shared temporary sequence:** separate per-child draft buffers are not required for card gameplay. The unsaved sequence may be reused by the next player. Pin each scored attempt and run to its child, robot generation, mission, attempt ID and immutable executed sequence. A profile change stops/cancels unfinished play; discard that attempt's edit/run evidence, and attribute any already-submitted save to its original child. Reusing the sequence must not reuse another child's Oops count, completed runs or earned evidence. Persistent saved child programs remain isolated as before.
-
-These are confirmed product semantics and implementation requirements. The current-firmware table and walkthrough describe the older runtime until the control changes are implemented.
-
-Codes 12-15 are printed; Owl/Turtle (12/13) are the profile cards, Oops/Clear (14/15) still need editing handlers in Card Coding.
 
 ## Card Coding
 
 The robot's main menu (remote: stick left / right, stick press = select) is: Games, Free Ride, Block Coding, Card Coding. Block Coding and Card Coding open only from this menu. Double-tapping the touch pad does nothing any more (holding it still pets Elxie), and action cards do nothing outside Card Coding. In the normal profile-enabled build, profile/link routing runs first, so a linked profile card can select its child outside Card Coding or interrupt it safely.
 
-Current implementation (before the pending START/STOP update):
-
 1. Choose **Card Coding** in the menu: the face shows "Card Coding".
 2. Put in action cards one by one (take each one out before the next). The face shows each new step, for example "3 Turn left". Max 20 steps.
-3. Touch the head pad, or press remote A (or the stick): the robot runs the steps, showing each one as it goes, then "Done!". Touch or press again to stop.
-4. The STOP card clears the steps.
+3. Insert GO, touch the head pad, or press remote A (or the stick) to run the steps. Insert STOP, touch again, or press again to stop the program and both motors. The steps stay available for another run.
+4. While idle, insert Oops to remove the last action or Clear to remove all actions.
 5. Remote B goes back to the menu. The steps are kept in RAM until cleared or the robot is switched off, so a child can come back and continue.
 
-- Action cards (including START/STOP) are ignored while the steps run. Profile routing still runs first; a different linked profile can stop the activity and switch the child.
+- STOP is accepted during a run. GO, action cards, Oops and Clear are ignored during a run. Profile routing runs first, so a different linked profile can stop the activity and switch the child.
 - Petting and the 2-second touch stop are off in Card Coding (one touch stops). Remote A + B held together and the lift / tilt stop still work.
 - If the app opens its Blocks page, Card Coding ends.
 - The steps become a normal Blocks program in RAM (not saved in a slot) and run on the Blocks VM.
@@ -119,7 +113,7 @@ Every card that goes in is also logged: `[Cards] slot reads b0..P WWBWBB -> code
 6. Menu → Card Coding; Forward, Turn right, Beep, Happy: the face shows each step.
 7. Touch: the robot runs all four steps, then "Done!". Remote A runs them again; pressing again stops.
 8. Lift the robot during a Forward step: "Put me down", program stops.
-9. Remote B without clearing: return to the menu and reopen Card Coding; the steps remain. Then insert STOP: "Cleared"; leaving and reopening must not restore those cleared steps.
+9. Insert STOP during a drive step and confirm both motors stop. Confirm the sequence is still there after reopening Card Coding. Insert Oops and check that only the last action disappears. Insert Clear and confirm the sequence stays empty when reopened.
 10. Free Ride and each game still work; Blocks programs from the app still run.
 
 ## Calibration and physical acceptance
@@ -151,7 +145,6 @@ Until the reader is calibrated, `esp32s3_dev` sets `ELXIE_DEV_BUILD=1` and `ELXI
 
 ## Current game-mode limits and Adventure 2
 
-- Pending control update: wire START to the existing execution path after sequence entry; ignore retired STOP as a gameplay command; add Oops 14 and Clear 15 editing controls, and restrict physical profile allocation to 12/13. Currently START does nothing, STOP clears idle steps, and touch/remote buttons run or stop. The current behavior is not the clarified gameplay design. The "Oops" load-error message is not an undo command.
 - These action cards already compile into a normal Blocks VM image, with a 20-step limit. They run in RAM and are not currently saved as a named child program or exposed as an editable card sequence in the app.
 - Adventure 2 IDs and progress slots exist, but its scored missions are not implemented. Start 2.1 with a small interface reporting accepted steps, program revisions, run/completion and cancellation/safety-stop outcomes from the existing card/VM runtime to the mission engine. Specify these as future events, not an existing API. Keep one execution owner and use the existing VM and motion safety gate.
 - For 2.1, test the three-card dance and five-card bonus with successful execution and durable profile progress. For 2.2, agree how to recognise changed order and distinct dances and how Oops editing should work before implementing it. Calibration cards and profile cards must never count as program steps or mission evidence.

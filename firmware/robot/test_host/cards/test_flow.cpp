@@ -21,11 +21,12 @@ static std::string lastBig;
 Face face; void Face::message(const char* b,const char*){lastBig=b;}
 Sound sound; uint32_t Sound::playEffect(uint8_t){return 0;}
 Lights lights; void Lights::off(){}
-Motion motion; void Motion::stop(){}
+static int motorStops = 0;
+Motion motion; void Motion::stop(){ ++motorStops; }
 SensorHub sensors;
 RemoteLink remote;
 static bool running=false; static int runs=0; static size_t lastLen=0;
-namespace app { bool running(){return ::running;} void stopProgram(){::running=false;} bool stoppedBySafety(){return false;}
+namespace app { bool running(){return ::running;} void stopProgram(){::running=false; motion.stop();} bool stoppedBySafety(){return false;}
  bool runImage(const uint8_t*, size_t n, bool, elx::LoadError*){ ::running=true; runs++; lastLen=n; return true;} }
 namespace cards { const char* name(uint8_t){return "";} }
 void touch(bool on){ const_cast<SensorState&>(sensors.state()).touch[0]=on; }
@@ -57,7 +58,33 @@ int main(){
   cardcode::start(); assert(lastBig=="2 Happy"); assert(runs==before);
   for(int i=0;i<25;i++) cardcode::onCard(cards::CARD_BACK); assert(lastBig=="Full!");
   tap(); assert(runs==before+1); printf("20-step image %zu bytes\n", lastLen); running=false; step(3000);
-  cardcode::onCard(cards::CARD_STOP); assert(lastBig=="Cleared"); step(2000); assert(lastBig=="Card Coding");
-  assert(cardcode::active());                                // STOP clears but stays in Card Coding
+  cardcode::onCard(cards::CARD_OOPS); assert(lastBig == "19 Back");
+  cardcode::onCard(cards::CARD_HAPPY); assert(lastBig == "20 Happy");
+
+  const int stopsBeforeIdle = motorStops;
+  cardcode::onCard(cards::CARD_STOP);
+  assert(!running && motorStops == stopsBeforeIdle + 1 && lastBig == "Stopped");
+  step(2100); assert(lastBig == "20 Happy");
+
+  cardcode::onCard(cards::CARD_GO); assert(running);
+  cardcode::onCard(cards::CARD_OOPS);
+  cardcode::onCard(cards::CARD_CLEAR);
+  assert(running);
+  const int stopsBeforeRun = motorStops;
+  const int runsBeforeStop = runs;
+  cardcode::onCard(cards::CARD_STOP);
+  assert(!running && motorStops == stopsBeforeRun + 1 && lastBig == "Stopped");
+  tap();  // A head press in the same tick as STOP must not restart the program.
+  assert(!running && runs == runsBeforeStop && lastBig == "Stopped");
+  step(2100); assert(lastBig == "20 Happy");
+  tap(); assert(running && runs == runsBeforeStop + 1);
+  running = false;
+  step(2100);
+
+  cardcode::onCard(cards::CARD_CLEAR); assert(lastBig == "Cleared");
+  step(2000); assert(lastBig == "Card Coding");
+  cardcode::onCard(cards::CARD_OOPS); assert(lastBig == "Card Coding");
+  cardcode::onCard(cards::CARD_GO); assert(!running && lastBig == "No steps yet");
+  assert(cardcode::active());
   puts("flow OK");
 }
