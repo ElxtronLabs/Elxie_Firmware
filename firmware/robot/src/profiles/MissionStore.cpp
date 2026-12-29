@@ -15,6 +15,9 @@ constexpr uint32_t kReservationSize = 100;
 // Provisional persistence interval, separate from pet reaction and decay rules.
 constexpr uint32_t kPetCheckpointMs = 60000;
 
+bool earnedPetAward(uint8_t before, uint8_t after) { return before < 2 && after >= 2; }
+uint8_t addPetAward(uint8_t score) { return score > 95 ? 100 : score + 5; }
+
 // The missions the robot can score (Adventures 1 to 3). Stars always follow from the objectives.
 bool validOutcome(const mission::Candidate& candidate) {
     const auto adventure = mission::progression::adventureOf(candidate.key.missionId);
@@ -461,6 +464,15 @@ void MissionStore::collect() {
         return;
     }
     if (stage != Mailbox::Saved && stage != Mailbox::Unapplied) return;
+    if (stage == Mailbox::Saved && job_ == Job::Result) {
+        const auto* child = activeChild();
+        if (child && petOwner_ == child->id) {
+            const auto index = static_cast<uint8_t>(pending_.key.missionId) - 1;
+            const auto& updated = writeState_.children[child - state_.children];
+            if (earnedPetAward(child->progress.bestStars[index], updated.progress.bestStars[index]))
+                desiredPetScore_ = addPetAward(desiredPetScore_);
+        }
+    }
     state_ = writeState_;
     if (stage == Mailbox::Saved && job_ == Job::Reserve) nextAttempt_ = reservationFirst_;
     if (stage == Mailbox::Saved && job_ == Job::Result)
@@ -661,6 +673,8 @@ mission::CommitReply MissionStore::commit(const mission::Candidate& candidate) {
     updated.evidence[index] |= candidate.evidence;
     // The number of objectives earned. Only an old record under review can hold more stars than that.
     const auto earned = mission::objectiveStars(updated.evidence[index]);
+    if (earnedPetAward(best, earned))
+        updated.petScore = addPetAward(petOwner_ == child->id ? desiredPetScore_ : child->petScore);
     if (earned > best) best = earned;
     if (!updated.progress.memory[index]) updated.progress.memory[index] = candidate.memory;
     ++updated.progress.revision;

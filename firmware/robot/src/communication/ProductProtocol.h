@@ -62,6 +62,7 @@ struct Companion
     uint32_t generation = 0;
     uint64_t selectionRevision = 0;
     uint32_t activeProfileId = 0;
+    int16_t petScore = -1; // no score when no child is selected
 };
 
 // Child profile linking (profile.beginLink / profile.link). Implemented by the profile layer.

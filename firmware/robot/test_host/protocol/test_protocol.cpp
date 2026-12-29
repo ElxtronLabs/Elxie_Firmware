@@ -739,9 +739,10 @@ static void companion_capability_state_and_change_event()
     JsonObject c = r["data"]["companion"];
     CHECK(!strcmp(c["robotId"] | "", "4242") && !strcmp(c["name"] | "", "ELXIE") && !strcmp(c["generation"] | "", "3"));
     CHECK(!strcmp(c["selectionRevision"] | "", "7") && c["activeProfileId"].isNull());
+    CHECK(c["petScore"].isNull());
 
     // A committed switch: the state a client reads afterwards matches the event it was sent.
-    t.api.comp = Companion{true, 4242, 3, 8, 91};
+    t.api.comp = Companion{true, 4242, 3, 8, 91, 63};
     t.rec.control.clear();
     t.event([&] { t.p.notifyProfileChanged(t.api.comp); });
     CHECK(t.rec.control.size() == 1);
@@ -751,6 +752,7 @@ static void companion_capability_state_and_change_event()
     r = t.send(cmd("device.getState", "{}", "q2", "query"));
     CHECK(!strcmp(r["data"]["companion"]["activeProfileId"] | "", "91") &&
           !strcmp(r["data"]["companion"]["selectionRevision"] | "", "8"));
+    CHECK(r["data"]["companion"]["petScore"] == 63);
     // Disconnect forgets the handshake: no events until the next hello.
     t.p.onDisconnect();
     t.rec.control.clear();

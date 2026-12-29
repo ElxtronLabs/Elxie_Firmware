@@ -109,6 +109,7 @@ static void testMissionStore(const profiles::ProfileState& initial) {
     assert(reopened.load(recovered) == LoadResult::Ready);
     assert(recovered.missionJournalSize == profiles::kMissionJournalCapacity);
     assert(recovered.syncRevision == 1 + profiles::kMissionJournalCapacity);
+    assert(recovered.children[0].petScore == 5 && recovered.children[1].petScore == 0);
 }
 
 static void testPetCheckpoint(const profiles::ProfileState& initial) {
@@ -799,7 +800,7 @@ static void testOfflineSync(const profiles::ProfileState& initial) {
     store.service();
     assert(store.syncChanges(start, changes) == SyncRead::SnapshotRequired);
     assert(!changes.count && !changes.through.robotId); // Never return a partial batch over a gap.
-    assert(snapshot.cursor.revision == 1 && snapshot.children[0].petScore == 0);
+    assert(snapshot.cursor.revision == 1 && snapshot.children[0].petScore == 5);
     assert(store.syncSnapshot(owner.robotId, owner.generation, snapshot) == SyncRead::Ok);
     assert(snapshot.cursor.revision == 2 && snapshot.children[0].petScore == 31);
 

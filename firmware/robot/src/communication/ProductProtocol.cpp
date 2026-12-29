@@ -504,6 +504,10 @@ void Protocol::onFrame(const char *text, uint32_t now)
                 x["activeProfileId"] = idString(c.activeProfileId);
             else
                 x["activeProfileId"] = nullptr;
+            if (c.petScore >= 0)
+                x["petScore"] = c.petScore;
+            else
+                x["petScore"] = nullptr;
         }
         reply(true, out);
         return;

@@ -1,4 +1,4 @@
-# Companion product BLE contract — 0.3.0
+# Companion product BLE contract — 0.5.0
 
 **Status:** P3 specification for firmware, UI and gameplay review. Product behavior confirmed 2026-12-20. The running firmware still implements the P2 Free Ride contract. Device claim and session authorization must be agreed before any protected P3 operation is enabled on hardware.
 
@@ -17,6 +17,8 @@ Only a parent-authorized device session can begin or commit a link. The printed 
 Connect in this order: GATT notifications → `device.hello` → device authorization → `device.getState`. The app shows loading until it has protected state and can reconcile the active profile with its backend records. After hello, a robot advertising `profile.active` includes the `companion` object in the authorized state reply. It contains `robotId`, display `name`, `generation`, `selectionRevision` and nullable `activeProfileId`. Firmware version comes from hello. `robotId` is a stable device identity, independent of the BLE address. An unauthorized client receives `UNAUTHORIZED` for protected state.
 
 The robot restores its last valid physical selection on boot. When a card changes that selection, the robot commits the switch, then promptly emits `profile.changed` on an authorized connection. A repeat insertion for the same child leaves the selection unchanged. The app opens the matching child on connect and shows a switch popup and opens that child when a new selection arrives. A null or unmapped ID shows a selection or link prompt. It never selects the first child by default. Compare `selectionRevision` within the current generation to avoid applying an older state or event after a newer selection. Read state again after reconnect, a detected generation change, or an uncertain event sequence. A generation change invalidates old profile and sync state. The wire event reports the committed selection. The app never commands a physical profile switch.
+
+The protected `companion.petScore` field is an integer from 0 to 100 for the selected child and null when the score is unavailable. Older robots can omit it. A score update can emit `device.stateChanged` while the activity remains the same. The app re-reads protected state and waits for the new child's value on a card switch. The robot owns and persists the value per child. An idle petting gesture adds one point, each 30 seconds of powered-on idle inactivity subtracts three, and the first time a child earns two objectives in a mission adds five. A mission award is committed with the mission result. Petting and inactivity changes use the profile store's periodic checkpoint and are saved when switching cards.
 
 ## 3. Pull both children's mission progress
 

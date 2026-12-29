@@ -385,8 +385,40 @@ static void serviceDevelopmentTouch(bool idleHome)
 
 static bool readCompanion(void *context, product::Companion &out)
 {
-    return static_cast<profiles::MissionStore*>(context)->companionSelection(
-        out.robotId, out.generation, out.selectionRevision, out.activeProfileId);
+    auto &store = *static_cast<profiles::MissionStore*>(context);
+    if (!store.companionSelection(out.robotId, out.generation, out.selectionRevision, out.activeProfileId))
+        return false;
+    uint8_t score;
+    if (out.activeProfileId && store.readPetScore({true, out.robotId, out.generation, out.activeProfileId}, score))
+        out.petScore = score;
+    return true;
+}
+
+static void servicePetScore(bool atHome, bool touching, bool startedPetting, uint32_t now)
+{
+    constexpr uint32_t idleDecayMs = 30000;
+    static uint32_t profileId = 0;
+    static uint32_t generation = 0;
+    static uint32_t lastInteraction = 0;
+    const auto owner = missionStore.active();
+    if (owner.profileId != profileId || owner.generation != generation)
+    {
+        profileId = owner.profileId;
+        generation = owner.generation;
+        lastInteraction = now;
+        startedPetting = false;
+    }
+    if (!atHome || touching) lastInteraction = now;
+    const bool decay = atHome && !touching && now - lastInteraction >= idleDecayMs;
+    if (decay) lastInteraction = now;
+    uint8_t score;
+    if (owner.valid && (startedPetting || decay) && missionStore.readPetScore(owner, score))
+    {
+        const uint8_t next = startedPetting ? (score < 100 ? score + 1 : score) : (score > 3 ? score - 3 : 0);
+        if (next != score && missionStore.setPetScore(owner, next))
+            productProtocol.notifyActivityChanged(product::Activity::IDLE);
+    }
+    missionStore.checkpointPet(now);
 }
 
 static void serviceProfileSwitch()
@@ -617,8 +649,13 @@ void loop()
     bool touchForPet = sensorManager.getSnapshot().touchActive;
 #ifndef ELXIE_SIM_PROFILES
     if (profiles::kDevTouchCardsEnabled && touchCards.enrolling(millis())) touchForPet = false;  // enrollment owns touch
+    const bool wasPetting = petMode.petting();
 #endif
     petMode.update(atHome, atHome && touchForPet);
+#ifndef ELXIE_SIM_PROFILES
+    if (profileWorkerReady && !robotController.profileSwitching())
+        servicePetScore(atHome, touchForPet, atHome && !wasPetting && petMode.petting(), millis());
+#endif
     if (!blocksMode)
     {
         localMenu.update(batteryManager.isLow(), espNowConnected, pairingMode, petMode.blushing());
