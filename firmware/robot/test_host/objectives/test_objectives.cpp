@@ -1,5 +1,4 @@
-// Every mission of Adventures 1 to 3 played through MissionRunner::startAttempt (the entry point of the
-// Games menu, Card Magic and Bat Ears) into the durable store, then read back through the companion sync.
+// Missions played through MissionRunner into the durable profile store and read back through companion sync.
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -260,7 +259,8 @@ struct Robot {
     }
     Synced pull(uint32_t child, MissionId m, uint64_t since = 0) {
         static const char* const names[] = {"1.1", "1.2", "1.3", "1.4", "2.1", "2.2", "2.3", "2.4", "2.5", "2.6",
-                                            "3.1", "3.2", "3.3", "3.4", "3.5"};
+                                            "3.1", "3.2", "3.3", "3.4", "3.5",
+                                            "4.1", "4.2", "4.3", "4.4", "4.5", "4.6", "4.7"};
         product::SyncManifest manifest;
         const product::SyncCursorIn cursor{child, since};
         CHECK(sync.begin(since != 0, since ? 1 : 0, &cursor, since ? 1 : 0, manifest) == product::SyncStatus::OK);
@@ -417,6 +417,66 @@ static void seeing_missions() {
     CHECK(again.marks(A, MissionId::M3_5) == (DONE | BONUS) && again.marks(B, MissionId::M3_1) == DONE);
 }
 
+static void road_checkride_persistence() {
+    Banks files;
+    auto state = twoChildren();
+    constexpr auto checkride = MissionId::M4_7;
+    constexpr size_t checkrideIndex = static_cast<uint8_t>(checkride) - 1;
+    for (size_t i = 0; i < checkrideIndex; ++i) {
+        state.children[0].progress.bestStars[i] = 1;
+        state.children[0].evidence[i] = DONE;
+    }
+    state.children[0].petScore = 42;
+    { ProfileBanks banks(files); CHECK(banks.initialize(state)); }
+
+    const auto play = [&](Robot& robot, uint8_t curves) {
+        robot.start(checkride);
+        Observation start;
+        start.roadEvent.kind = RoadEvent::Kind::START;
+        start.roadEvent.speed = 1;
+        robot.observe(start);
+        robot.hold(3000, 0, 0);
+        Observation finish;
+        finish.roadEvent.kind = RoadEvent::Kind::END;
+        finish.roadEvent.end = RoadEnd::FINISH;
+        finish.roadEvent.followMs = 3000;
+        finish.road.curves = curves;
+        robot.observe(finish);
+        if (curves == 0) {
+            CHECK(robot.run.phase() == Phase::RUNNING);
+            Observation leave;
+            leave.roadEvent.kind = RoadEvent::Kind::LEAVE;
+            robot.observe(leave);
+        }
+        robot.saved();
+    };
+
+    uint64_t beforeBonus;
+    {
+        Robot robot(files);
+        play(robot, 0);
+        CHECK(robot.marks(A, checkride) == DONE && robot.marks(B, checkride) == 0);
+        beforeBonus = robot.revision();
+    }
+    {
+        Robot robot(files);
+        CHECK(robot.marks(A, checkride) == DONE);
+        play(robot, 3);
+        const Synced update = robot.pull(A, checkride, beforeBonus);
+        CHECK(update.found && !update.snapshot && update.stars == 2 && update.marks == (DONE | BONUS));
+        play(robot, 0);
+        CHECK(robot.marks(A, checkride) == (DONE | BONUS));
+        robot.select(B);
+        CHECK(robot.run.startAttempt(MissionId::M4_1, robot.now) == MissionRunner::BeginResult::LOCKED);
+    }
+    Robot reopened(files);
+    CHECK(reopened.store.active().profileId == B);
+    CHECK(reopened.marks(A, checkride) == (DONE | BONUS) && reopened.marks(B, checkride) == 0);
+    CHECK(!reopened.pull(B, checkride).found);
+    CHECK(reopened.store.stateView()->children[0].petScore == 47);
+    CHECK(reopened.marks(A, MissionId::M3_5) == DONE);
+}
+
 // ---- saves of the earlier firmware
 static uint32_t crc32(const uint8_t* p, size_t n) {
     uint32_t crc = UINT32_MAX;
@@ -522,6 +582,7 @@ static void legacy_saves() {
 int main() {
     all_missions();
     seeing_missions();
+    road_checkride_persistence();
     legacy_saves();
     if (failures) { printf("%d check(s) failed\n", failures); return 1; }
     printf("Star objective tests passed\n");

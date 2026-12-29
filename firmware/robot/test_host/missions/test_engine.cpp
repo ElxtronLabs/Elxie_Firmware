@@ -113,9 +113,11 @@ static void begin_rules()
     Sim t2;
     for (uint8_t i = 0; i < 10; ++i) t2.store.kids[101].best[i] = 1;
     CHECK(t2.run.startAttempt(MissionId::M3_1, t2.now) == MissionRunner::BeginResult::OK);     // Adventure 2 done: 3.1 opens
-    Sim t3;
-    for (uint8_t i = 0; i < 15; ++i) t3.store.kids[101].best[i] = 1;
-    CHECK(t3.run.startAttempt(MissionId::M4_1, t3.now) == MissionRunner::BeginResult::UNKNOWN_MISSION); // not written yet
+    Sim t4; // Adventure 4 is written: open once 1.1-3.5 each have a star, locked before
+    for (uint8_t i = 0; i < 14; ++i) t4.store.kids[101].best[i] = 1;
+    CHECK(t4.run.startAttempt(MissionId::M4_1, t4.now) == MissionRunner::BeginResult::LOCKED);
+    t4.store.kids[101].best[14] = 1;
+    CHECK(t4.run.startAttempt(MissionId::M4_1, t4.now) == MissionRunner::BeginResult::OK);
     // the other child's progress does not unlock anything for this one
     Sim u;
     for (uint8_t i = 0; i < 4; ++i) u.store.kids[102].best[i] = 3;
@@ -230,6 +232,7 @@ int main()
     run_adventure1_tests();
     run_adventure2_tests();
     run_adventure3_tests();
+    run_adventure4_tests();
     if (fails) { printf("%d check(s) failed\n", fails); return 1; }
     printf("mission engine tests passed\n");
     return 0;

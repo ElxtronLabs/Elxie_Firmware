@@ -18,10 +18,10 @@ constexpr uint32_t kPetCheckpointMs = 60000;
 bool earnedPetAward(uint8_t before, uint8_t after) { return before < 2 && after >= 2; }
 uint8_t addPetAward(uint8_t score) { return score > 95 ? 100 : score + 5; }
 
-// The missions the robot can score (Adventures 1 to 3). Stars always follow from the objectives.
+// The missions the robot can score (Adventures 1 to 4). Stars always follow from the objectives.
 bool validOutcome(const mission::Candidate& candidate) {
     const auto adventure = mission::progression::adventureOf(candidate.key.missionId);
-    return adventure >= 1 && adventure <= 3 && mission::validObjectives(candidate.evidence) &&
+    return adventure >= 1 && adventure <= 4 && mission::validObjectives(candidate.evidence) &&
            candidate.stars == mission::objectiveStars(candidate.evidence);
 }
 

@@ -10,6 +10,7 @@
 #include "card_coding.h"
 #include "bat_ears.h"
 #include "card_magic.h"
+#include "road_runner.h"
 #include "sensor_hub.h"
 #include "protocol.h"
 #include "robot_host.h"
@@ -277,7 +278,7 @@ bool runImage(const uint8_t* img, size_t len, bool launchHold, elx::LoadError* e
 }
 
 static bool startImage(const uint8_t* img, size_t len, bool launchHold, uint8_t slot, elx::LoadError* err) {
-  if (g_magCalEnd) return false;
+  if (g_magCalEnd || roadrun::active()) return false;
   g_appRun = false;
   elx::LoadError le = g_vm.load(img, len, RobotHost::syscallSupported, RobotHost::eventSupported);
   if (err) *err = le;
@@ -447,6 +448,13 @@ void tick(uint32_t dtMs) {
   // ---- Bat Ears (Adventure 3 missions: src/blocks/bat_ears) likewise
   if (batears::active()) {
     batears::tick(dtMs);
+    g_prevTouch = s.touch[0];
+    g_ignorePress = true;
+    return;
+  }
+  // ---- Road Runner (Adventure 4 missions: src/blocks/road_runner) likewise
+  if (roadrun::active()) {
+    roadrun::tick(dtMs);
     g_prevTouch = s.touch[0];
     g_ignorePress = true;
     return;

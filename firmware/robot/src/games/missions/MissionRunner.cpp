@@ -30,6 +30,7 @@ Mission *MissionRunner::find(MissionId id)
     case 1: live_ = adventure1::create(id, &storage_); break;
     case 2: live_ = adventure2::create(id, &storage_); break;
     case 3: live_ = adventure3::create(id, &storage_); break;
+    case 4: live_ = adventure4::create(id, &storage_); break;
     default: break; // more adventures are added here
     }
     return live_;

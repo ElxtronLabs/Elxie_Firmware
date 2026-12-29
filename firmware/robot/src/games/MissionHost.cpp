@@ -73,7 +73,7 @@ bool MissionHost::start(MissionId id)
     if (!available() || active_)
         return false;
     if (progression::adventureOf(id) != 1)
-        return false; // Adventures 2 and 3 run in Blocks mode (Card Magic, Bat Ears), not in GAME mode
+        return false; // Adventures 2–4 run in Blocks mode
     const MissionRunner::BeginResult r = runner_.startAttempt(id, millis());
     if (r != MissionRunner::BeginResult::OK)
     {

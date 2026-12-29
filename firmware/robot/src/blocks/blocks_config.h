@@ -133,6 +133,20 @@
 #define BAT_RESUME_MS      600     // after the thing has gone, wait this long before rolling on
 #define BAT_SHUFFLE_MS     1200    // Freeze!: each forward / back leg of the green light
 #define BAT_ASK_MS         8000    // "a different thing?": no pat in this time = no
+
+// ------------------------------------------------------------ Adventure 4 (Road Runner, src/blocks/road_runner)
+// ELXIE follows a road by itself (Motion FOLLOW, FOLLOW_KP). Starting values, not robot-tested.
+#define ROAD_SPEED_SLOW    22      // % speed card Slow (and the speed of every mission but 4.5 / 4.6)
+#define ROAD_SPEED_MEDIUM  35      // % Medium
+#define ROAD_SPEED_FAST    55      // % Fast
+#define ROAD_LOST_MS       300     // no line seen this long while following = lost ("I'm lost")
+#define ROAD_PAD_SENSORS   6       // this many of the 8 line sensors on black = the finish pad ...
+#define ROAD_PAD_MS        150     // ... for this long
+#define ROAD_START_MS      1000    // after a start, ignore the pad this long (ELXIE may start on a start pad)
+#define ROAD_SAFETY_CM     8       // something this close in front: stop (a safety stop, never resumes by itself)
+#define ROAD_STRAIGHT_DPS  12      // curves: turning slower than this ...
+#define ROAD_STRAIGHT_MS   600     // ... for this long is a straight; a turn of ROAD_CURVE_MIN_DEG between straights = a curve
+#define ROAD_ASK_MS        8000    // "a different spot / fix?": no pat in this time = no
 // Speed calibration run: from the START pad below square 14, up the column. The bottom border
 // is run-up only (the motors are still speeding up); then 3 timed lines (14/10, 10/6, 6/2:
 // 2 gaps of GRID_PITCH_MM). Ends centred on square 2.

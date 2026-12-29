@@ -1,0 +1,281 @@
+// Road Runner (Adventure 4, src/blocks/road_runner) on the host: the real module and the real
+// mission engine, with fake wheels, line sensors, gyro, screen and remote. A tiny "road world"
+// sets what the line sensors see and how fast ELXIE turns while it follows.
+#include <Arduino.h>
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+#include <string>
+#define private public  // test access to the remote's buttons and the motion job
+#include "motion.h"
+#include "remote_link.h"
+#undef private
+#include "blocks_config.h"
+#include "face.h"
+#include "lights.h"
+#include "road_runner.h"
+#include "sensor_hub.h"
+#include "sound.h"
+#include "vm/opcodes_gen.h"
+#include "../../src/games/missions/Ports.h"
+
+static unsigned long t = 0;
+unsigned long millis() { return t; }
+HardwareSerial Serial;
+static std::string lastBig, lastSmall;
+static int lastFace = -1;
+Face face;
+void Face::message(const char* b, const char* s) { lastBig = b; lastSmall = s; }
+void Face::show(uint8_t e) { lastFace = e; }
+Sound sound;
+uint32_t Sound::playEffect(uint8_t) { return 0; }
+uint32_t Sound::playMelody(uint8_t) { return 0; }
+Lights lights;
+void Lights::off() {}
+void Lights::setAll(uint32_t) {}
+void Lights::effect(uint8_t, uint32_t) {}
+SensorHub sensors;
+RemoteLink remote;
+
+Motion motion;
+static float followPct = 0;
+uint32_t Motion::followLine(float speed, float) { followPct = speed; outL_ = outR_ = speed; mode_ = FOLLOW; return ++token_; }
+void Motion::stop() { outL_ = outR_ = 0; mode_ = IDLE; ++token_; }
+
+struct Store : mission::ProfilePort, mission::ProgressPort {
+  uint8_t best[mission::MISSION_COUNT] = {};
+  uint32_t rev = 0, next = 0;
+  int commits = 0;
+  mission::ProfileInfo active() override { mission::ProfileInfo p; p.valid = true; p.robotId = 1; p.generation = 1; p.profileId = 5; return p; }
+  uint32_t allocateAttemptId() override { return ++next; }
+  bool read(uint32_t, uint32_t, mission::ProgressView& v) override { v.revision = rev; for (int i = 0; i < mission::MISSION_COUNT; i++) v.bestStars[i] = best[i]; return true; }
+  mission::CommitReply commit(const mission::Candidate& c) override {
+    commits++;
+    const int i = (int)c.key.missionId - 1;
+    if (c.stars > best[i]) best[i] = c.stars;
+    mission::CommitReply r; r.status = mission::CommitStatus::COMMITTED; r.revision = ++rev; r.bestStars = best[i];
+    return r;
+  }
+};
+static Store store;
+
+// ---- the road world
+static SensorState& S() { return const_cast<SensorState&>(sensors.state()); }
+static float rate = 0;  // deg/s while following
+static void see(int n) {  // n sensors on black in the middle (0 = no line, 8 = pad)
+  for (int i = 0; i < 8; ++i) S().line[i] = 0;
+  for (int i = 0; i < n; ++i) S().line[(8 - n) / 2 + i] = 100;
+  S().lineSeen = n > 0;
+  S().linePosition = 0;
+}
+static void online() { see(2); }
+static bool following() { return motion.mode_ == Motion::FOLLOW && motion.outL_ > 0; }
+static bool left = false;
+static void step(int ms) {
+  for (int i = 0; i < ms; i += 10) {
+    t += 10;
+    const bool f = following();
+    S().gyroZ = f ? rate : 0;
+    if (f) S().yaw += rate * 0.01f;
+    roadrun::tick(10);
+    if (roadrun::takeLeave()) { left = true; roadrun::end(); }
+  }
+}
+static void btn(int bit, bool on) { remote.connected_ = true; if (on) remote.buttons_ |= 1u << bit; else remote.buttons_ &= ~(1u << bit); }
+static void press(int bit) { btn(bit, true); step(30); btn(bit, false); step(30); }
+static void joy(int8_t x) { remote.connected_ = true; remote.x_ = x; step(50); remote.x_ = 0; step(50); }
+static void tap() { S().touch[0] = true; step(30); S().touch[0] = false; step(30); }
+static void openMission(uint8_t id) {
+  for (int i = 0; i < id - 1; i++) if (!store.best[i]) store.best[i] = 1;
+  left = false;
+  remote.buttons_ = 0;
+  S().distanceCm = US_MAX_CM;
+  rate = 0;
+  online();
+  roadrun::start(id);
+  assert(roadrun::active());
+  step(3000);  // the invitation, then Ready
+}
+static void afterRun() { online(); rate = 0; step(2500); }  // put back on the road, the run's screen ends
+
+static void follow_the_line() {
+  openMission(16);
+  assert(lastBig == "Pat to go");
+  tap();
+  assert(following() && followPct == ROAD_SPEED_SLOW);
+  step(15200);
+  assert(lastBig == "15 s! Now lift me");
+  see(0);  // lifted off the line
+  step(350);
+  assert(!following() && lastFace == elx::enums::face::DIZZY);
+  step(50);
+  assert(lastBig == "Well done!");  // followed the set time, and "I'm lost" when lifted: *
+  afterRun();
+  assert(lastBig == "Pat to go");
+  tap();
+  step(15200);  // a second good run: "a different spot?"
+  assert(lastBig == "A different spot?" && !following());
+  tap();
+  step(4500);
+  assert(store.best[15] == 2 && left);
+  printf("4.1 Follow the Line: ** saved\n");
+}
+
+static void round_and_round() {
+  openMission(17);
+  tap();
+  rate = 45;  // 8 s a lap
+  step(8200);
+  assert(lastBig == "Lap 1!" || lastBig == "Well done!");
+  step(16200);
+  step(4500);
+  assert(store.best[16] == 2 && left);
+  printf("4.2 Round and Round: ** saved (3 laps)\n");
+}
+
+static void too_fast_with_the_speed_picker() {
+  openMission(20);
+  assert(lastBig == "< Slow >");
+  joy(-100);  // Slow -> Fast
+  assert(lastBig == "< Fast >");
+  tap();
+  assert(followPct == ROAD_SPEED_FAST);
+  rate = 60;
+  step(3000);
+  see(0);
+  step(400);
+  step(50);
+  assert(lastBig == "Too fast!");
+  afterRun();
+  joy(100);  // Fast -> Slow
+  assert(lastBig == "< Slow >");
+  tap();
+  rate = 40;
+  step(9300);  // a lap at Slow after Fast failed: *
+  see(0); step(400); afterRun();
+  joy(100);  // Medium
+  assert(lastBig == "< Medium >");
+  tap();
+  assert(followPct == ROAD_SPEED_MEDIUM);
+  rate = 50;
+  step(7400);  // Medium laps, Fast failed: the fastest that works **
+  step(4500);
+  assert(store.best[19] == 2 && left);
+  printf("4.5 Too Fast!: ** saved (Fast failed, Medium laps)\n");
+}
+
+static void road_repair() {
+  store.best[18] = 0;  // 4.5 above needed 4.4 open: start this one fresh
+  openMission(19);
+  tap();
+  step(3000);
+  see(0);  // the gap in the road
+  step(400);
+  step(50);
+  assert(lastBig == "I'm lost!" && lastSmall == "now fix the road");
+  afterRun();
+  tap();
+  step(4000);
+  see(8);  // the finish pad
+  step(200);
+  assert(!following());
+  step(4000);
+  assert(store.best[18] == 0 && !left);  // * earned, the attempt goes on for the bonus
+  press(REMOTE_BTN_B);  // leave with *: saved
+  step(4500);
+  assert(store.best[18] == 1 && left);
+  printf("4.4 Road Repair: * saved on leaving\n");
+}
+
+static void my_road_trip_with_three_curves() {
+  openMission(22);
+  tap();
+  for (int c = 0; c < 3; c++) {
+    rate = 0; step(1000);   // straight
+    rate = 45; step(2000);  // a 90 degree curve
+  }
+  rate = 0; step(1000);
+  see(8);  // the finish pad
+  step(300);
+  step(6500);
+  assert(store.best[21] == 2 && left);
+  printf("4.7 My Road Trip: ** saved (3 curves), the Licence\n");
+}
+
+static void safety_and_ready() {
+  store.best[17] = 0;
+  openMission(18);
+  see(0);
+  step(100);
+  assert(lastBig == "Put me on");
+  tap();
+  assert(!following() && lastBig == "I can't see");  // no run without a road
+  online();
+  step(1600);
+  tap();
+  assert(following());
+  S().distanceCm = 5;  // something in front
+  step(20);
+  assert(!following() && lastBig == "Too close!");
+  S().distanceCm = US_MAX_CM;
+  step(5000);
+  assert(!following());  // never resumes by itself
+  tap();
+  assert(following());
+  btn(REMOTE_BTN_A, true); btn(REMOTE_BTN_B, true); step(REMOTE_STOP_HOLD_MS + 50);
+  btn(REMOTE_BTN_A, false); btn(REMOTE_BTN_B, false); step(30);
+  assert(!following());
+  step(2500);
+  tap();
+  assert(following());
+  remote.connected_ = false;
+  step(20);
+  assert(!following() && lastSmall == "Remote disconnected");
+  step(2500);
+  btn(REMOTE_BTN_A, true); step(50);
+  assert(!following());  // reconnecting with a held button is not a new start
+  btn(REMOTE_BTN_A, false); step(50);
+  tap();
+  assert(following());
+  motion.guardActive_ = true;
+  step(20);
+  assert(!following() && lastSmall == "Edge detected");
+  motion.guardActive_ = false;
+  step(2500);
+  assert(!following());
+  tap();
+  assert(following());
+  press(REMOTE_BTN_B);  // B in a run: stop
+  assert(!following() && lastBig == "Stopped");
+  step(2500);
+  const int before = store.commits;
+  press(REMOTE_BTN_B);  // B in Ready, nothing won: leave, nothing saved
+  step(100);
+  assert(left && store.commits == before && store.best[17] == 0);
+  store.best[17] = 2;
+  // locked without Adventure 3
+  Store saved = store;
+  store.best[14] = 0;
+  left = false;
+  roadrun::start(16);
+  assert(lastBig == "Locked");
+  step(3000);
+  assert(left);
+  store = saved;
+}
+
+int main() {
+  remote.connected_ = true;
+  S().imuOk = false;
+  S().touch[0] = false;
+  roadrun::begin(&store, &store);
+  follow_the_line();
+  round_and_round();
+  too_fast_with_the_speed_picker();
+  road_repair();
+  my_road_trip_with_three_curves();
+  safety_and_ready();
+  printf("road runner tests passed\n");
+  return 0;
+}

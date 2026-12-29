@@ -7,6 +7,7 @@
 #include "robot_host.h"
 #include "motion.h"
 #include "remote_link.h"
+#include "road_runner.h"
 #include "storage.h"
 #include "ble_transport.h"
 #include "blocks_config.h"
@@ -317,6 +318,14 @@ static void feedHandler(void* ctx, uint8_t type, const uint8_t* p, uint16_t n) {
     if (type == HELLO || type == PING || type == CLOSE) handle(ctx, type, p, n);
     else if (type == STOP) { app::stopProgram(); ack(ch, type); }  // a stop is always honoured
     else nak(ch, type, E_NOT_AUTHORIZED);
+    return;
+  }
+  if (roadrun::active()) {
+    // The robot menu owns this mission. The editor can observe it or stop motion.
+    if (type == HELLO || type == PING || type == STOP || type == CLOSE || type == TELEMETRY || type == TRACE)
+      handle(ctx, type, p, n);
+    else
+      nak(*static_cast<Channel*>(ctx), type, E_BUSY);
     return;
   }
   if (g_onCommand && type != CLOSE) g_onCommand(type);  // lets the glue switch the robot to Blocks mode

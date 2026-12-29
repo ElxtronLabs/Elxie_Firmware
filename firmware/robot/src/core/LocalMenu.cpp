@@ -33,7 +33,14 @@ static constexpr GameEntry GAME_ENTRIES[] = {
     {"3.2 Freeze!", mission::MissionId::M3_2},
     {"3.3 Teach to Stop", mission::MissionId::M3_3},
     {"3.4 Silly Rules", mission::MissionId::M3_4},
-    {"3.5 Treasure Guard", mission::MissionId::M3_5}
+    {"3.5 Treasure Guard", mission::MissionId::M3_5},
+    {"4.1 Follow the Line", mission::MissionId::M4_1}, // Adventure 4 (Road Runner) runs in Blocks mode too
+    {"4.2 Round and Round", mission::MissionId::M4_2},
+    {"4.3 Build a Road", mission::MissionId::M4_3},
+    {"4.4 Road Repair", mission::MissionId::M4_4},
+    {"4.5 Too Fast!", mission::MissionId::M4_5},
+    {"4.6 Twisty Turn", mission::MissionId::M4_6},
+    {"4.7 My Road Trip", mission::MissionId::M4_7}
 };
 static constexpr uint8_t GAME_ENTRY_COUNT = sizeof GAME_ENTRIES / sizeof GAME_ENTRIES[0];
 
@@ -44,7 +51,7 @@ static uint8_t entryIndexOf(mission::MissionId id)
     return 0;
 }
 
-static constexpr uint8_t ADVENTURE_COUNT = 3; // Games: Adventure 1, 2, 3
+static constexpr uint8_t ADVENTURE_COUNT = 4;
 
 // The first mission of an adventure (its lock is the adventure's lock).
 static mission::MissionId firstMissionOf(uint8_t adventure)
@@ -53,6 +60,7 @@ static mission::MissionId firstMissionOf(uint8_t adventure)
     {
     case 2: return mission::MissionId::M2_1;
     case 3: return mission::MissionId::M3_1;
+    case 4: return mission::MissionId::M4_1;
     default: return mission::MissionId::M1_1;
     }
 }
@@ -475,7 +483,9 @@ void LocalMenu::selectCurrentItem()
             const uint8_t adventure = (uint8_t)(selectedIndex % ADVENTURE_COUNT + 1);
             if (adventure > 1 && !missionUnlocked(entryIndexOf(firstMissionOf(adventure))))
             {
-                showMissionNotice("Locked", adventure == 2 ? "finish Adventure 1" : "finish Adventure 2");
+                char prev[24];
+                snprintf(prev, sizeof prev, "finish Adventure %u", (unsigned)(adventure - 1));
+                showMissionNotice("Locked", prev);
                 break;
             }
             currentAdventure = adventure;
@@ -503,6 +513,12 @@ void LocalMenu::selectCurrentItem()
             { // Bat Ears: ELXIE drives by itself, in Blocks mode (remote B comes back here)
                 currentScreen = MenuScreen::GAME_ACTIVE;
                 blocks::openBatEars(static_cast<uint8_t>(GAME_ENTRIES[e].id));
+                break;
+            }
+            if (mission::progression::adventureOf(GAME_ENTRIES[e].id) == 4)
+            { // Road Runner: ELXIE follows the road by itself, in Blocks mode (remote B comes back here)
+                currentScreen = MenuScreen::GAME_ACTIVE;
+                blocks::openRoadRunner(static_cast<uint8_t>(GAME_ENTRIES[e].id));
                 break;
             }
             RobotCommand cmd;

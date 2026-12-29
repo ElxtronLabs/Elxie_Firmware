@@ -116,3 +116,4 @@ struct Sim
 void run_adventure1_tests();
 void run_adventure2_tests();
 void run_adventure3_tests();
+void run_adventure4_tests();

@@ -157,6 +157,12 @@ Not yet: the robot's own mission invitation (Games menu for now), the app-side m
 - Robot side: `blocks/bat_ears` (Blocks mode: slow roll, Freeze! shuffle, rule picker, guard; 8 cm safety stop, lift/tilt and A+B stops) runs its own `MissionRunner` with the same ports; host test `test_host/cards/test_bat_ears.cpp` runs it against the real engine. App rule: `mission.setRule` (contract 0.4.0). `MissionHost` (GAME mode) plays only Adventure 1.
 - Games menu: Games -> Adventure 1 / 2 / 3 (Adventure 3 opens after all of Adventure 2). Details and the robot checklist: [ADVENTURE_3.md](ADVENTURE_3.md).
 
+## Adventure 4 (Road Builders): implemented 2026-12-28 on `feat/adventure-4`, not yet tried on the robot
+
+- `games/missions/adventure4/`: `Mission4xRoad` (one `Mission` for 4.1-4.7), `Adventure4Config.h`, `Adventure4` (factory/storage). Registered in `MissionRunner`; tests in `test_host/missions/test_adventure4.cpp`.
+- ELXIE follows the road by itself; missions judge the runs: `Observation::roadEvent` (`RoadEvent`: START with the speed, END with `RoadEnd` LOST / FINISH / STOPPED / SAFETY and the following time, ANSWER, LEAVE) and, while following, `Observation::road` (`RoadState`: heading change and curves). Replies are the `ROAD_*` feedback kinds. Other missions see `NONE` and `following = false`.
+- Robot side: `blocks/road_runner` (Blocks mode) with its own `MissionRunner`; end-to-end host test `test_host/cards/test_road_runner.cpp`. Details: [ADVENTURE_4.md](ADVENTURE_4.md).
+
 ## Adventure 2 card design and integration status
 
 The user-supplied [Elxie_Code_Cards.pdf](../product/Elxie_Code_Cards.pdf) provides action and calibration artwork. [Code cards](CODE_CARDS.md) records the format and missing pack items. User clarification on 2026-12-21: START executes the previously entered sequence; STOP has no defined role and is excluded. The selected revised three-sheet PDF now assigns Owl 12, Turtle 13, Oops 14 and Clear 15. Oops/Clear handlers remain pending. START does not select a mission; printed STOP remains excluded.
