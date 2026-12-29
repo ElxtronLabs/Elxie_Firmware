@@ -22,6 +22,13 @@ enum class Phase : uint8_t { TRACK, BRANCH, LOOK, ROLL, PAUSE, TURN, SETTLE, BAC
 enum class Choice : uint8_t { NONE, STRAIGHT, LEFT, RIGHT, T_LEFT, T_RIGHT };
 const char* choiceName(Choice c);
 
+// How a road is followed:
+//   CORNERS  gentle steering, corners of about 90 degrees and junctions as above
+//   CIRCLE   4.2: strong steering to keep the tape under the middle sensors, no corners or junctions; the tape
+//            slipped off one end: turn on the spot to that side
+//   ANY      4.1: any track. The steering of CIRCLE, and at a branch the choices above, with bends of any angle
+enum class Mode : uint8_t { CORNERS, CIRCLE, ANY };
+
 // What the line sensors (0 = white .. 100 = black) say about the road. The floor is never road,
 // even where it reads a little dark.
 struct View {
@@ -29,8 +36,8 @@ struct View {
   float position = 0;  // -100 (left) .. +100 (right), valid when seen
   bool seen = false;
 };
-// circle: the faint edges of the tape count for the position too.
-View look(const uint8_t line[8], bool circle = false);
+// edges: the faint edges of the tape count for the position too (CIRCLE, ANY).
+View look(const uint8_t line[8], bool edges = false);
 
 struct Input {
   uint8_t black = 0;       // bit i = line sensor i on black (0 = left end of the bar)
@@ -47,13 +54,12 @@ struct Output {
 
 class Follower {
  public:
-  // mmPerS: how fast ELXIE goes at speedPct. circle (4.2): no corners or junctions, keep
-  // the tape under the middle sensors; it slipped off one end: turn on the spot to that side
-  void start(float speedPct, float mmPerS, bool circle = false);
+  // mmPerS: how fast ELXIE goes at speedPct.
+  void start(float speedPct, float mmPerS, Mode mode = Mode::CORNERS);
   Output update(const Input& in);
   Phase phase() const { return phase_; }
-  bool circle() const { return circle_; }
-  bool searching() const { return searching_; }  // circle: turning to where the tape went
+  bool centring() const { return mode_ != Mode::CORNERS; }
+  bool searching() const { return searching_; }  // turning to where the tape went
   bool lost() const { return phase_ == Phase::LOST; }
   // Between the branch and the new road: seeing no line (or a wide one) is expected here.
   bool turning() const { return phase_ >= Phase::ROLL && phase_ <= Phase::BACK; }
@@ -67,13 +73,15 @@ class Follower {
   void enter(Phase p) { phase_ = p; phaseMs_ = 0; }
   void decide(Choice c) { choice_ = c; ++choices_; }
   void beginTurn(const Input& in);
-  Output circleStep(const Input& in);
+  Output centre(const Input& in);
   Output spin(const Input& in, int8_t dir, float base);
   Phase phase_ = Phase::TRACK;
   Choice choice_ = Choice::NONE;
   uint8_t choices_ = 0;
-  bool circle_ = false, searching_ = false;
-  float lastPos_ = 0;   // circle: where the tape was last seen
+  Mode mode_ = Mode::CORNERS;
+  bool searching_ = false;
+  float branchSide_ = 0;  // ANY: the last branch passed was on this side (-100 left, 100 right, 0 none or both)
+  float lastPos_ = 0;   // where the tape was last seen
   float speed_ = 0, mmPerS_ = 0;
   float mm_ = 0;        // driven since the branch's leading edge
   float lookMm_ = 0;    // driven since the branch was behind the bar

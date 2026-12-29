@@ -159,7 +159,8 @@ static uint8_t g_bandMax = 0;     // its most sensors, 0 = none
 
 // 4.5 / 4.6 test which speed stays on the circle: there ELXIE only steers, as "too fast" must show.
 static bool corners() { return !pickSpeed(); }
-static bool circle() { return g_index == 1; }  // 4.2: no corners looked for, the tape kept in the middle
+// 4.1: any track. 4.2: a circle has no corners to look for.
+static road::Mode roadMode() { return g_index == 0 ? road::Mode::ANY : g_index == 1 ? road::Mode::CIRCLE : road::Mode::CORNERS; }
 static bool hasPad() { return g_index == 2 || g_index == 3 || g_index == 6; }  // 4.3, 4.4, 4.7 end on a finish pad
 
 static uint8_t speedPct() {  // the picked speed, or Adventure 2's (gridcal speed, else GRID_SPEED_DEFAULT) x ROAD_BASE_SPEED
@@ -203,7 +204,7 @@ static void startRun(uint32_t now) {
   const uint8_t pct = speedPct();
   const float mmps = roadMmPerS(pct);
   g_padMs = hasPad() ? (uint32_t)(ROAD_PAD_MM * 1000.0f / mmps) : ROAD_NO_ROAD_MS;
-  g_followToken = corners() ? motion.followRoad(pct, 600, mmps, circle()) : motion.followLine(pct, 600);
+  g_followToken = corners() ? motion.followRoad(pct, 600, mmps, roadMode()) : motion.followLine(pct, 600);
   lights.effect(en::effect::CHASE, 0x00C0FF);
   g_overlay = false;
   g_state = RUN;
@@ -292,9 +293,8 @@ static bool danger(bool a, bool b, uint32_t dtMs, Danger* d) {
 }
 
 // ---- the surface check: a pat starts it, then the run follows
-static uint32_t g_checkToken = 0;
+static uint32_t g_checkToken = 0, g_checkStart = 0;
 static void startCheck(uint32_t now) {
-  (void)now;
   if (handInFront()) {
     flash("Too close!", "clear the road first", sfx::ERROR, 1500);
     return;
@@ -303,6 +303,7 @@ static void startCheck(uint32_t now) {
   g_abMs = g_liftMs = 0;
   g_overlay = false;
   g_state = CHECK;
+  g_checkStart = now;
   g_checkToken = motion.surfaceCheck();
   face.message("Sniff sniff...", "looking at the road");
   lights.effect(en::effect::PULSE, 0x00C0FF);
@@ -335,7 +336,7 @@ static void checkTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) 
   }
   road::Surface f;
   const road::SurfaceResult r = motion.surfaceState().result(white, black, &f);
-  Serial.printf("[RoadRunner] surface check: %s\n", r == road::SurfaceResult::OK ? "ok" : r == road::SurfaceResult::NO_ROAD ? "no road seen"
+  Serial.printf("[RoadRunner] surface check took %lu ms: %s\n", (unsigned long)(now - g_checkStart), r == road::SurfaceResult::OK ? "ok" : r == road::SurfaceResult::NO_ROAD ? "no road seen"
                 : r == road::SurfaceResult::UNCLEAR ? "table too patterned" : "could not turn");
   switch (r) {
     case road::SurfaceResult::NO_ROAD: checkFailed("I can't see", "put me on the road"); return;
@@ -362,10 +363,10 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
     endRun(now, RoadEnd::STOPPED);
     return;
   }
-  if (circle() && now - g_traceAt >= 100) {  // serial, for tuning: the 8 sensors, the tape's position, the wheels
+  if (g_index <= 1 && now - g_traceAt >= 100) {  // serial, for tuning: the 8 sensors, the tape's position, the wheels
     g_traceAt = now;
     const road::View v = road::look(s.line, true);
-    Serial.printf("[Circle] %lu | %u %u %u %u %u %u %u %u | pos %ld%s | L %ld R %ld | yaw %ld\n", (unsigned long)(now - g_runStart),
+    Serial.printf("[Road] %lu | %u %u %u %u %u %u %u %u | pos %ld%s | L %ld R %ld | yaw %ld\n", (unsigned long)(now - g_runStart),
                   s.line[0], s.line[1], s.line[2], s.line[3], s.line[4], s.line[5], s.line[6], s.line[7],
                   (long)lroundf(v.position), v.seen ? "" : " (no tape)", (long)lroundf(motion.outLeft()),
                   (long)lroundf(motion.outRight()), (long)lroundf(s.yaw - g_yaw0));

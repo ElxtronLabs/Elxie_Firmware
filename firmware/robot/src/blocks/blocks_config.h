@@ -161,8 +161,8 @@
 #define ROAD_SURFACE_MIN_RAW 500   // tape must be this much darker than the table
 #define ROAD_SURFACE_ROUGH 0.30f   // the table's own pattern, as a share of table to tape: more is too patterned
 #define ROAD_SURFACE_MARGIN 0.10f  // white is set this much above the table's middle reading
-// 4.2, the circle (often taped by hand, with sharp bends): each wheel's speed corrected to keep the tape under
-// the middle sensors, no corners looked for. Readings on a wooden table (29 Dec 2026): wood up to 21, tape 75-93 under
+// 4.1 and 4.2 (tracks taped by hand, with sharp bends): each wheel's speed corrected to keep the tape under
+// the middle sensors. 4.2 looks for no corners. Readings on a wooden table (29 Dec 2026): wood up to 21, tape 75-93 under
 // a sensor and 28-39 beside it.
 #define ROAD_CIRCLE_STEER  30.0f   // % added to one wheel and taken from the other (never below 0) with the tape at the end of the bar
 #define ROAD_CIRCLE_FLOOR  25      // the tape's faint edges count for its position from here (ROAD_LINE_FLOOR still says if it is there)
@@ -192,6 +192,7 @@
 #define ROAD_TURN_STUCK_DEG 8.0f
 #define ROAD_TURN_MIN_DEG  72.0f   // from here a road under the middle sensors ends the turn. Sooner, the bar only
                                    // cuts across the road at a slant (half turns, robot test 29 Dec 2026)
+#define ROAD_ANY_MIN_DEG   25.0f   // 4.1 (any track): sooner, as a bend can have any angle; its steering straightens ELXIE up
 #define ROAD_TURN_ANY_DEG  86.0f   // from here a road under any sensor does: ELXIE is parallel to it, a bit beside
 #define ROAD_BACK_DEG      45.0f   // the road slipped away while stopping: turn back at most this far for it
 #define ROAD_BACK_MAX_MS   900
