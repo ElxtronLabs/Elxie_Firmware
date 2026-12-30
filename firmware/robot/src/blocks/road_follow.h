@@ -17,6 +17,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "blocks_config.h"
+
 namespace road {
 
 enum class Phase : uint8_t { TRACK, BRANCH, LOOK, ROLL, PAUSE, TURN, SETTLE, BACK, LOST };
@@ -30,6 +32,7 @@ enum class Mode : uint8_t { ANY, CIRCLE };
 // even where it reads a little dark.
 struct View {
   uint8_t black = 0;   // bit i = sensor i on black
+  uint8_t clear = 0;   // bit i = sensor i on clearly black (ROAD_CLEAR_BLACK)
   float position = 0;  // -100 (left) .. +100 (right), valid when seen
   bool seen = false;
 };
@@ -37,6 +40,7 @@ struct View {
 View look(const uint8_t line[8]);
 
 struct Input {
+  uint8_t clear = 0;       // View::clear
   uint8_t black = 0;       // bit i = line sensor i on black (0 = left end of the bar)
   float position = 0;      // -100 (left) .. +100 (right)
   float yaw = 0;           // degrees, positive = left
@@ -54,8 +58,8 @@ class Follower {
   // mmPerS: how fast ELXIE goes at speedPct.
   void start(float speedPct, float mmPerS, Mode mode = Mode::ANY);
   Output update(const Input& in);
+  void setSmooth(float level) { smooth_ = level; }  // after start(): 0 = none .. 5
   Phase phase() const { return phase_; }
-  bool driving() const { return phase_ <= Phase::ROLL && !searching_; }  // along the road, not a pause or a turn
   bool searching() const { return searching_; }  // turning to where the tape went
   bool lost() const { return phase_ == Phase::LOST; }
   // Between the branch and the new road: seeing no line (or a wide one) is expected here.
@@ -78,12 +82,16 @@ class Follower {
   Mode mode_ = Mode::ANY;
   bool searching_ = false;
   float branchSide_ = 0;  // the last branch passed was on this side (-100 left, 100 right, 0 none or both)
+  float yaws_[6] = {}, bend_ = 0;  // recent headings; how fast the road itself turns (deg/s, slow average)
+  bool yawsSet_ = false;
+  float smooth_ = ROAD_SMOOTH;
   float lastPos_ = 0;   // where the tape was last seen
   float speed_ = 0, mmPerS_ = 0;
   float mm_ = 0;        // driven since the branch's leading edge
   float lookMm_ = 0;    // driven since the branch was behind the bar
   uint32_t phaseMs_ = 0;
   bool left_ = false, right_ = false;  // branches seen
+  uint8_t ends_ = 0;    // the ends of the bar that were on clearly black there (bits 0 and 7)
   uint8_t ahead_ = 0;   // readings in a row with road ahead
   uint8_t clear_ = 0;   // readings in a row without a branch
   int8_t sign_ = 1;     // turn direction, +1 = left

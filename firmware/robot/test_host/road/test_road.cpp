@@ -10,7 +10,7 @@
 #include "road_follow.h"
 
 using road::Choice;
-static const float kSpeed = GRID_SPEED_DEFAULT * ROAD_BASE_SPEED;  // % of all missions but 4.5 / 4.6
+static const float kSpeed = ROAD_TABLE_SPEED;  // % of all missions but 4.5 / 4.6
 struct Seg { float x0, y0, x1, y1; };
 typedef std::vector<Seg> Road;
 
@@ -25,12 +25,15 @@ static float tapeDistance(const Road& r, float x, float y) {
   return best;
 }
 
+static Road g_faint;
 struct Sim {
   float pitch = 10, speedErr = 1;  // sensor spacing (mm); real speed / the guess
   bool gyro = true;
   road::Mode mode = road::Mode::ANY;
   float rightGain = 1;             // the right wheel against the left
   float stall = 35;                // % below which the wheels cannot turn ELXIE on the spot (30 did not)
+  bool heldCorner = false;         // held on the spot until the wheels have pushed both ways
+  int pushed = 0;
   float x = 0, y = 0, h = 90;      // axle; degrees, 90 = up
   float yaw = 0, outL = 0, outR = 0, lastPos = 0;
   float v = 0, w = 0;              // real speed and turn rate: they lag behind the wheels
@@ -53,12 +56,17 @@ struct Sim {
         // 85 over the tape, about 35 a sensor beside it, the table 15
         const float d = tapeDistance(r, x + c * GRID_SENSOR_OFFSET_MM - s * side, y + s * GRID_SENSOR_OFFSET_MM + c * side);
         line[i] = (uint8_t)fminf(85, fmaxf(15, 85 - (d - 4) * 8));
+        if (!g_faint.empty()) {  // a covered line of the mat: 62 at most
+          const float q = tapeDistance(g_faint, x + c * GRID_SENSOR_OFFSET_MM - s * side, y + s * GRID_SENSOR_OFFSET_MM + c * side);
+          line[i] = (uint8_t)fmaxf(line[i], fminf(62, 62 - (q - 4) * 8));
+        }
         n += line[i] >= LINE_THRESHOLD;
       }
       const road::View view = road::look(line);
       in.seen = view.seen;
       const bool seen = view.seen;
       in.black = view.black;
+      in.clear = view.clear;
       if (seen) lastPos = view.position;
       in.position = seen ? lastPos : (lastPos < 0 ? -100 : lastPos > 0 ? 100 : 0);
       in.yaw = yaw; in.yawOk = gyro; in.outLeft = outL; in.outRight = outR; in.dtMs = 10;
@@ -81,8 +89,10 @@ struct Sim {
       const float k = ROAD_MMPS_PER_PCT * speedErr;
       const float wr = outR * rightGain;
       const bool spot = outL * outR < 0;
+      if (spot && fabsf(outR) > 60) pushed |= outR > 0 ? 1 : 2;
+      const bool held = heldCorner && pushed != 3;
       // 95 mm track; on the spot the tyres scrub: far slower (about 180 deg/s at 50 %)
-      const float wTo = spot ? (fabsf(outR) < stall ? 0 : (wr - outL) * k * 0.3f / 95) : (wr - outL) * k / 95;
+      const float wTo = spot ? (held || fabsf(outR) < stall ? 0 : (wr - outL) * k * 0.3f / 95) : (wr - outL) * k / 95;
       v += ((outL + wr) / 2 * k - v) * 0.2f;  // about 50 ms behind
       w += (wTo - w) * 0.2f;
       h += w * 0.01f * 180 / (float)M_PI;
@@ -228,6 +238,12 @@ int main() {
     }
     sweep("4.1 zigzag, 1.4 m", zig, 1500, [&](const Sim& s) { return !s.lost && !s.pad && tapeDistance(zig, s.x, s.y) < 30 && s.y > 700; });
   }
+  // the mat with covered lines: a left corner with a faint line going right is a left corner, and the other way round
+  g_faint = {{0, 500, 3000, 500}};
+  sweep("corner left, faint line right", {stem, {0, 500, -3000, 500}}, 1500, [](const Sim& s) { return !s.lost && !s.pad && s.x < -200 && fabsf(s.y - 500) < 25; });
+  g_faint = {{0, 500, -3000, 500}};
+  sweep("corner right, faint line left", {stem, {0, 500, 3000, 500}}, 1500, [](const Sim& s) { return !s.lost && !s.pad && s.x > 200 && fabsf(s.y - 500) < 25; });
+  g_faint.clear();
   // the grid mat (5 x 5 lines, 295 mm apart): straight over the crossings, right at the edge, round and
   // round. The left lower corner of the mat is at -295, -100.
   Road mat;

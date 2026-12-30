@@ -152,7 +152,6 @@ static uint32_t g_followToken = 0;
 static uint8_t g_choices = 0;  // branches reported so far (serial)
 static bool g_wasTurning = false;
 static uint32_t g_traceAt = 0;
-static float g_extra = 0;  // more power so far (serial)
 static uint8_t g_faint = 0;    // darkest reading that was not black (floor, covered lines), serial, for tuning
 static uint32_t g_padMs = 0;   // black this long under most sensors = the pad (or no road at all)
 static uint32_t g_bandSince = 0;  // the black band being crossed (serial, for tuning)
@@ -164,13 +163,34 @@ static bool corners() { return !pickSpeed(); }
 static road::Mode roadMode() { return g_index == 1 ? road::Mode::CIRCLE : road::Mode::ANY; }
 static bool hasPad() { return g_index == 2 || g_index == 3 || g_index == 6; }  // 4.3, 4.4, 4.7 end on a finish pad
 
-static uint8_t speedPct() {  // the picked speed, or Adventure 2's (gridcal speed, else GRID_SPEED_DEFAULT) x ROAD_BASE_SPEED
-  if (pickSpeed()) return kSpeedPct[g_speed];
-  float mmps, trim;
-  uint8_t pct = GRID_SPEED_DEFAULT;
-  gridcmd::stepParams(&mmps, &trim, &pct);
-  return (uint8_t)lroundf(pct * ROAD_BASE_SPEED);
+// Fixed speeds, no adjustment to the surface, the battery or the robot. Test builds only: before a run the joystick
+// changes the speed by 1 % (left / right) and the smoothing of the steering (up / down, 0 to 5) until ELXIE is
+// switched off, to find the right ROAD_TABLE_SPEED and ROAD_SMOOTH without flashing.
+#ifdef ELXIE_SIM_PROFILES
+static uint8_t g_tableSpeed = ROAD_TABLE_SPEED;
+static void tuneSpeed(int8_t step) {
+  g_tableSpeed = (uint8_t)constrain(g_tableSpeed + step, 5, 30);
+  char big[24];
+  snprintf(big, sizeof big, "Speed %u%%", (unsigned)g_tableSpeed);
+  flash(big, "test: stick, then pat", sfx::BEEP, 1500);
+  Serial.printf("[RoadRunner] test speed %u%%\n", (unsigned)g_tableSpeed);
 }
+static uint8_t g_smooth = ROAD_SMOOTH;
+static void tuneSmooth(int8_t step) {
+  g_smooth = (uint8_t)constrain(g_smooth + step, 0, 5);
+  char big[24];
+  snprintf(big, sizeof big, "Smooth %u", (unsigned)g_smooth);
+  flash(big, "test: stick, then pat", sfx::BEEP, 1500);
+  Serial.printf("[RoadRunner] test smooth %u\n", (unsigned)g_smooth);
+}
+#else
+static const uint8_t g_tableSpeed = ROAD_TABLE_SPEED;
+static const uint8_t g_smooth = ROAD_SMOOTH;
+static void tuneSpeed(int8_t) {}
+static void tuneSmooth(int8_t) {}
+#endif
+
+static uint8_t speedPct() { return pickSpeed() ? kSpeedPct[g_speed] : g_tableSpeed; }
 
 static float roadMmPerS(uint8_t pct) {
   float mmps, trim;
@@ -200,13 +220,14 @@ static void startRun(uint32_t now) {
   g_abMs = g_liftMs = 0;
   g_choices = 0;
   g_wasTurning = false;
-  g_extra = 0;
   g_faint = 0;
   g_bandMax = 0;
   const uint8_t pct = speedPct();
   const float mmps = roadMmPerS(pct);
   g_padMs = hasPad() ? (uint32_t)(ROAD_PAD_MM * 1000.0f / mmps) : ROAD_NO_ROAD_MS;
   g_followToken = corners() ? motion.followRoad(pct, 600, mmps, roadMode()) : motion.followLine(pct, 600);
+  motion.setRoadSmooth(g_smooth);
+  Serial.printf("[RoadRunner] speed %u%%, smooth %u\n", (unsigned)pct, (unsigned)g_smooth);
   lights.effect(en::effect::CHASE, 0x00C0FF);
   g_overlay = false;
   g_state = RUN;
@@ -372,10 +393,6 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
                   s.line[0], s.line[1], s.line[2], s.line[3], s.line[4], s.line[5], s.line[6], s.line[7],
                   (long)lroundf(v.position), v.seen ? "" : " (no tape)", (long)lroundf(motion.outLeft()),
                   (long)lroundf(motion.outRight()), (long)lroundf(s.yaw - g_yaw0));
-  }
-  if (corners() && motion.roadExtra() != g_extra) {
-    g_extra = motion.roadExtra();
-    Serial.printf("[RoadRunner] stuck: %ld%% more power\n", (long)lroundf(g_extra));
   }
   // corners and junctions: no line, or a wide one, is expected while ELXIE turns
   bool turning = false;
@@ -675,11 +692,15 @@ void tick(uint32_t dtMs) {
   g_prevA = a;
   g_prevB = b;
   const int8_t jx = remote.joyX();
-  int8_t joyStep = 0;
+  const int8_t jy = remote.joyY();
+  int8_t joyStep = 0, joyStepY = 0;  // one step each time the stick is pushed
   if (!g_joyLatch && (jx > 60 || jx < -60)) {
     g_joyLatch = true;
     joyStep = jx > 0 ? 1 : -1;
-  } else if (jx > -30 && jx < 30) {
+  } else if (!g_joyLatch && (jy > 60 || jy < -60)) {
+    g_joyLatch = true;
+    joyStepY = jy > 0 ? 1 : -1;
+  } else if (jx > -30 && jx < 30 && jy > -30 && jy < 30) {
     g_joyLatch = false;
   }
 
@@ -703,7 +724,11 @@ void tick(uint32_t dtMs) {
     case READY:
       if (bPress) {
         if (queueKind(RoadEvent::Kind::LEAVE)) g_leaving = true;
-      } else if (joyStep && pickSpeed()) {
+      } else if (joyStep && !pickSpeed()) {
+        tuneSpeed(joyStep);
+      } else if (joyStepY && !pickSpeed()) {
+        tuneSmooth(joyStepY);
+      } else if (joyStep) {
         g_speed = (uint8_t)((g_speed - 1 + 3 + joyStep) % 3 + 1);
         sound.playEffect(sfx::BEEP);
         g_overlay = false;

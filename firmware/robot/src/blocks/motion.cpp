@@ -86,7 +86,6 @@ uint32_t Motion::followRoad(float speed, float secs, float mmPerS, road::Mode mo
   speed_ = clampSpeed(fabsf(speed));
   endMs_ = millis() + (uint32_t)(constrain(secs, 0.0f, 600.0f) * 1000.0f);
   road_.start(speed_, mmPerS, mode);
-  push_.start();
   roadPos_ = 0;
   return newJob(ROAD);
 }
@@ -206,21 +205,18 @@ void Motion::update(uint32_t dtMs) {
       road::Input in;
       const road::View view = road::look(s.line);
       in.black = view.black;
+      in.clear = view.clear;
       in.seen = view.seen;
       if (view.seen) roadPos_ = view.position;
       in.position = view.seen ? roadPos_ : (roadPos_ < 0 ? -100.0f : (roadPos_ > 0 ? 100.0f : 0.0f));
       in.yaw = s.yaw;
       in.yawOk = s.imuOk;
-      in.outLeft = push_.without(outL_);
-      in.outRight = push_.without(outR_);
+      in.outLeft = outL_;
+      in.outRight = outR_;
       in.dtMs = dtMs;
       const road::Output o = road_.update(in);
-      static const uint8_t kLineCh[8] = IR_LINE_CHANNELS;
-      uint16_t raw[8];
-      for (uint8_t i = 0; i < 8; ++i) raw[i] = s.irRaw[kLineCh[i]];
-      push_.update(raw, road_.driving(), dtMs);
-      tl = road_.driving() ? min(push_.add(o.left), (float)MOTOR_MAX_SPEED) : o.left;
-      tr = road_.driving() ? min(push_.add(o.right), (float)MOTOR_MAX_SPEED) : o.right;
+      tl = o.left;
+      tr = o.right;
       if (tl == 0 && tr == 0 && brakeOnStop_) brakeUntil_ = now + 80;  // stop on the new road, not past it
       break;
     }

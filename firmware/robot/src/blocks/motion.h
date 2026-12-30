@@ -7,7 +7,6 @@
 
 #include "grid_step.h"
 #include "road_follow.h"
-#include "road_push.h"
 #include "road_surface.h"
 
 class Motion {
@@ -24,7 +23,7 @@ class Motion {
   // Follow a road round corners and over junctions (Adventure 4): see road_follow.h
   uint32_t followRoad(float speed, float secs, float mmPerS, road::Mode mode);
   const road::Follower& roadState() const { return road_; }
-  float roadExtra() const { return push_.extra(); }  // % more power, as ELXIE was stuck
+  void setRoadSmooth(float level) { road_.setSmooth(level); }  // after followRoad()
   // Turn a little left and right over the road, to learn the table and the tape (Adventure 4). Needs the gyro.
   uint32_t surfaceCheck();
   road::SurfaceCheck& surfaceState() { return surface_; }
@@ -60,7 +59,6 @@ class Motion {
   bool arcLeft_ = false;
   grid::Step grid_;
   road::Follower road_;
-  road::Push push_;
   road::SurfaceCheck surface_;
   float roadPos_ = 0;  // where the road was last seen
 };

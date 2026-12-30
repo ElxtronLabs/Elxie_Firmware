@@ -139,8 +139,7 @@
 
 // ------------------------------------------------------------ Adventure 4 (Road Runner, src/blocks/road_runner)
 // ELXIE follows a road by itself (Motion FOLLOW, FOLLOW_KP). Starting values, not robot-tested.
-#define ROAD_BASE_SPEED    0.5f    // of Adventure 2's grid speed (20 %): the speed of every mission but 4.5 / 4.6. Half of it
-                                   // followed a hand-made track, all of it did not (robot test 29 Dec 2026)
+#define ROAD_TABLE_SPEED   10      // %, the speed of every mission but 4.5 / 4.6: fixed, on every robot and surface (30 Dec 2026)
 #define ROAD_SPEED_SLOW    10      // % speed card Slow (4.5 / 4.6): the same base speed
 #define ROAD_SPEED_MEDIUM  20      // % Medium
 #define ROAD_SPEED_FAST    55      // % Fast: must be able to leave the circle, "Too Fast!"
@@ -153,11 +152,6 @@
 #define ROAD_STRAIGHT_DPS  8       // curves: turning slower than this ...
 #define ROAD_STRAIGHT_MS   600     // ... for this long is a straight; a turn of ROAD_CURVE_MIN_DEG between straights = a curve
 #define ROAD_ASK_MS        8000    // "a different spot / fix?": no pat in this time = no
-// Stuck while driving (src/blocks/road_push.h): more power step by step until ELXIE moves. Not in 4.5 / 4.6.
-#define ROAD_PUSH_RAW      75      // raw line sensor readings that change less than this in 1 s: ELXIE does not move
-#define ROAD_PUSH_STEP     4.0f    // % more each time ...
-#define ROAD_PUSH_WAIT_MS  300     // ... this long apart
-#define ROAD_PUSH_MAX      15.0f   // at most (10 % becomes 25 %: 30 % more motor power)
 // The surface check before a run (src/blocks/road_surface.h): turn a little left and right, learn the table and the tape.
 // Raw readings, 29 Dec 2026: tape about 700 to 1500 above a light wooden table, the wood itself varies by up to 300.
 #define ROAD_SURFACE_DEG   30.0f   // this far to each side: the bar moves about 2.5 cm each way
@@ -170,10 +164,18 @@
 // the middle sensors. 4.2 looks for no corners. Readings on a wooden table (29 Dec 2026): wood up to 21, tape 75-93 under
 // a sensor and 28-39 beside it.
 #define ROAD_CIRCLE_STEER  30.0f   // % added to one wheel and taken from the other (never below 0) with the tape at the end of the bar
+#define ROAD_SMOOTH        2       // 0..5: how much the steering is smoothed (the two values below, times this). 0 = as on 29 Dec 2026
+#define ROAD_STEER_DAMP    0.05f   // % per deg/s that ELXIE swings faster than the road turns
+#define ROAD_STEER_ROLL    0.1f    // the inside wheel keeps at least this share of the speed ...
+#define ROAD_STEER_ROLL_POS 45.0f  // ... with the tape up to this far off (0..100), less and less beyond
+#define ROAD_STEER_BEND_S  0.5f    // how fast the road turns: averaged over about this long
 #define ROAD_CIRCLE_FLOOR  25      // the tape's faint edges count for its position from here (ROAD_LINE_FLOOR still says if it is there)
 #define ROAD_CIRCLE_SIDE   40.0f   // tape last seen this far out (0..100) and gone: turn on the spot to that side ...
 #define ROAD_CIRCLE_SEARCH_MS 1000 // ... for this long at most, then lost
 // Corners and junctions (src/blocks/road_follow.h has the rules; not in 4.2, 4.5, 4.6). Not robot-tested.
+#define ROAD_CLEAR_BLACK   75      // branches on both sides, but only one reached this at its end: the other is a covered or worn line
+                                   // (it read 52 to 63, a real one 100, 30 Dec 2026), so a corner and no T
+#define ROAD_T_MAX_DEG     100.0f  // end of a T, the first way: no road by now, so try the other. Farther round ELXIE finds the road it came on
 #define ROAD_T_LEFT        0       // end of a T: 0 = turn right, 1 = turn left
 #define ROAD_BRANCH_SENSORS 4      // this many sensors on black, out to an end of the bar = a branch
 #define ROAD_LINE_FLOOR    45      // a sensor darker than this (0..100) sees road. White floor and lines covered with white

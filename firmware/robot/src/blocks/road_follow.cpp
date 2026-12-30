@@ -30,6 +30,7 @@ View look(const uint8_t line[8]) {
   float sum = 0, weighted = 0;
   for (uint8_t i = 0; i < 8; ++i) {
     if (line[i] >= LINE_THRESHOLD) v.black |= (uint8_t)(1u << i);
+    if (line[i] >= ROAD_CLEAR_BLACK) v.clear |= (uint8_t)(1u << i);
     if (line[i] > ROAD_LINE_FLOOR) v.seen = true;
     if (line[i] <= ROAD_CIRCLE_FLOOR) continue;
     const float w = line[i] - ROAD_CIRCLE_FLOOR;
@@ -90,8 +91,21 @@ Output Follower::centre(const Input& in) {
     trackMm_ = 0;  // coming back onto the tape at a slant is no branch
     return spin(in, lastPos_ < 0 ? 1 : -1, ROAD_TURN_MIN_PCT);
   }
-  const float corr = ROAD_CIRCLE_STEER * lastPos_ / 100.0f;
-  return {clampPct(speed_ + corr, 0, MOTOR_MAX_SPEED), clampPct(speed_ - corr, 0, MOTOR_MAX_SPEED)};
+  float corr = ROAD_CIRCLE_STEER * lastPos_ / 100.0f;
+  // The gyro damps the swing: turning faster than the road itself does is taken back before ELXIE overshoots.
+  if (in.yawOk && in.dtMs > 0) {
+    if (!yawsSet_) for (float& y : yaws_) y = in.yaw;
+    yawsSet_ = true;
+    for (int i = 5; i > 0; --i) yaws_[i] = yaws_[i - 1];
+    yaws_[0] = in.yaw;
+    const float dt = in.dtMs / 1000.0f, dps = (yaws_[0] - yaws_[5]) / (5 * dt);
+    bend_ += (dps - bend_) * dt / ROAD_STEER_BEND_S;
+    corr += clampPct((dps - bend_) * ROAD_STEER_DAMP * smooth_, -speed_, speed_);  // + = turning left: steer right
+  }
+  // The inside wheel keeps rolling while the tape is not far off: a stopped wheel lets ELXIE pivot past the road.
+  const float far = clampPct((fabsf(lastPos_) - ROAD_STEER_ROLL_POS) / (100 - ROAD_STEER_ROLL_POS), 0, 1);
+  const float least = speed_ * ROAD_STEER_ROLL * smooth_ * (1 - far);
+  return {clampPct(speed_ + corr, least, MOTOR_MAX_SPEED), clampPct(speed_ - corr, least, MOTOR_MAX_SPEED)};
 }
 
 Output Follower::update(const Input& in) {
@@ -112,6 +126,7 @@ Output Follower::update(const Input& in) {
       if ((l || r) && trackMm_ >= ROAD_AFTER_TURN_MM) {
         left_ = l;
         right_ = r;
+        ends_ = in.clear & 0x81;
         mm_ = 0;
         clear_ = 0;
         bandEffMs_ = 0;
@@ -124,6 +139,7 @@ Output Follower::update(const Input& in) {
     }
 
     case Phase::BRANCH:  // over the branch: no steering, its black would pull ELXIE to one side
+      ends_ |= in.clear & 0x81;
       left_ |= l;
       right_ |= r;
       clear_ = wide ? 0 : (uint8_t)(clear_ + 1);
@@ -162,6 +178,10 @@ Output Follower::update(const Input& in) {
         enter(Phase::TRACK);
         return straight;
       }
+      if (left_ && right_ && (ends_ == 0x01 || ends_ == 0x80)) {  // one of them is only a faint line
+        left_ = ends_ == 0x01;
+        right_ = !left_;
+      }
       const bool t = left_ && right_;
       sign_ = t ? (ROAD_T_LEFT ? 1 : -1) : (left_ ? 1 : -1);
       decide(t ? (sign_ > 0 ? Choice::T_LEFT : Choice::T_RIGHT) : (sign_ > 0 ? Choice::LEFT : Choice::RIGHT));
@@ -190,7 +210,7 @@ Output Follower::update(const Input& in) {
         enter(Phase::SETTLE);
         return {};
       }
-      if (turned >= ROAD_TURN_MAX_DEG || phaseMs_ >= ROAD_TURN_MAX_MS * (second_ ? 2u : 1u)) {
+      if (turned >= (left_ && right_ && !second_ ? ROAD_T_MAX_DEG : ROAD_TURN_MAX_DEG) || phaseMs_ >= ROAD_TURN_MAX_MS * (second_ ? 2u : 1u)) {
         if (left_ && right_ && !second_) {  // a T: the other way
           second_ = true;
           sign_ = (int8_t)-sign_;

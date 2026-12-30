@@ -118,7 +118,7 @@ static void follow_the_line() {
   openMission(16);
   assert(lastBig == "Pat to go");
   tap();
-  assert(following() && followPct == GRID_SPEED_DEFAULT / 2);  // half of Adventure 2's speed
+  assert(following() && followPct == ROAD_TABLE_SPEED);  // half of Adventure 2's speed
   step(1500);
   see(8);  // a corner or a T is no finish pad, however slowly ELXIE crosses it
   step(500);
@@ -191,7 +191,7 @@ static void lifted_reads_black() {  // lifted, the sensors may see "black" inste
 static void round_and_round() {
   openMission(17);
   tap();
-  assert(following() && followMode == road::Mode::CIRCLE && followPct == GRID_SPEED_DEFAULT / 2);  // the same base speed, no corners
+  assert(following() && followMode == road::Mode::CIRCLE && followPct == ROAD_TABLE_SPEED);  // the same base speed, no corners
   rate = 45;  // 8 s a lap
   step(8200);
   assert(lastBig == "Well done!");
