@@ -70,6 +70,8 @@ static void dist(float cm) { S().distanceCm = cm; }
 static void btn(int bit, bool on) { remote.connected_ = true; if (on) remote.buttons_ |= 1u << bit; else remote.buttons_ &= ~(1u << bit); }
 static void joy(int8_t x) { remote.connected_ = true; remote.x_ = x; }
 static bool left = false;
+static bool appUp = false;
+static void link(bool up) { appUp = up; batears::setAppLink(up); }
 static void step(int ms) {
   for (int i = 0; i < ms; i += 10) {
     t += 10;
@@ -91,6 +93,7 @@ static void openMission(uint8_t id) {
   dist(US_MAX_CM);
   batears::start(id);
   assert(batears::active());
+  if (id >= 13 && !appUp) step(BAT_NO_APP_MS);  // 3.3-3.5 first say that no app is there
 }
 // Something in front at `cm` for `ms`, then gone for `gone` ms.
 static void show(float cm, int ms = 800, int gone = 1200) { dist(cm); step(ms); dist(US_MAX_CM); step(gone); }
@@ -329,11 +332,11 @@ static void blocked_move_does_not_count() {
   store.best[13] = 3;
 }
 
-static void treasure_guard_and_app_rule() {
+static void treasure_guard() {
   openMission(15);
   step(3000);
-  // the app's rule goes in like a picked one (3.5: any action)
-  assert(batears::appRule(3));
+  pick("FACE");
+  press(REMOTE_BTN_A);
   step(1600);
   assert(still() && lastBig.rfind("Guard", 0) == 0);
   show(15, 400, 2000);
@@ -353,20 +356,246 @@ static void treasure_guard_and_app_rule() {
   step(60000);
   step(4800);
   assert(store.best[14] == 3 && left);
-  assert(!batears::appRule(1));  // no rule mission open any more
-  printf("3.5 Treasure Guard: all three stars saved (rule from the app)\n");
+  printf("3.5 Treasure Guard: all three stars saved\n");
 }
 
-static void locks_and_app_refusals() {
-  // 3.3 takes only STOP from the app; 3.1 takes no rule
-  openMission(13);
-  step(3000);
-  assert(!batears::appRule(2) && !batears::appRule(5) && batears::appRule(1));
+// ---- 3.3-3.5 in the app: what RobotApi does, a state taken after every step
+using mission::RuleInput; using mission::RuleMissionView; using mission::RuleNote; using mission::RulePhase; using mission::RulePlayer; using mission::RuleWait; using mission::RuleAction;
+static RuleMissionView app;           // the last state told
+static int told = 0;
+static uint32_t notes = 0;            // bit per RuleNote heard
+static void poll() {
+  RuleMissionView v;
+  if (!batears::takeAppState(v)) return;
+  assert(v.attemptId != app.attemptId || v.seq == (uint16_t)(app.seq + 1));  // none lost, none twice
+  app = v; told++;
+  notes |= 1u << (int)v.note;
+}
+static void run(int ms) { for (int i = 0; i < ms; i += 10) { step(10); poll(); } }
+static bool heard(RuleNote n) { const bool h = notes >> (int)n & 1; notes = 0; return h; }
+static bool rule(RuleAction a) { const bool ok = batears::appRule(app.attemptId, (uint8_t)a); poll(); return ok; }
+static bool input(RuleInput i) { const bool ok = batears::appInput(app.attemptId, i); poll(); return ok; }
+static void openForApp(uint8_t id) {
+  link(true);
+  openMission(id);
+  poll();
+  assert(app.phase == RulePhase::INVITING && app.player == RulePlayer::NONE && app.seq == 1);
+  assert(!rule(RuleAction::STOP) && !input(RuleInput::LEAVE));  // not joined
+  assert(!batears::appJoin(app.attemptId + 1));
+  run(3000);
+  assert(lastBig == "Look at the app" && app.phase == RulePhase::INVITING);
+  assert(batears::appJoin(app.attemptId) && batears::appJoin(app.attemptId));
+  run(2600);
+  assert(app.phase == RulePhase::PICKING && app.player == RulePlayer::APP && still());
+}
+
+static void app_plays_teach_stop() {
+  store.best[12] = 0;
+  openForApp(13);
+  run(30000);  // the child reads the instructions: ELXIE stands still
+  assert(app.phase == RulePhase::PICKING && still());
+  joy(100); run(50); joy(0); press(REMOTE_BTN_A); tap(); run(200);  // the remote makes no rules
+  assert(app.phase == RulePhase::PICKING && app.rule == RuleAction::NONE && still());
+  assert(!batears::appRule(app.attemptId + 1, 1) && !batears::appRule(app.attemptId, 0) && !batears::appRule(app.attemptId, 8));
+  assert(rule(RuleAction::HAPPY) && !rule(RuleAction::STOP));  // one at a time
+  run(2600);
+  assert(heard(RuleNote::RULE_ACCEPTED) && app.phase == RulePhase::RUNNING && app.rule == RuleAction::HAPPY && rolling());
+  assert(!rule(RuleAction::STOP));  // change the rule first
+  dist(15); run(100);
+  assert(heard(RuleNote::JUST_FOR_FUN) && app.count == 0 && app.stars == 0);
+  dist(US_MAX_CM); run(100);
+  assert(input(RuleInput::CHANGE_RULE) && app.phase == RulePhase::PICKING && still());
+  assert(rule(RuleAction::STOP));
+  run(2600);
+  dist(15); run(500);
+  assert(heard(RuleNote::STAR_EARNED) && app.count == 1 && app.stars == 1 && still());
+  dist(US_MAX_CM); run(1500);
+  assert(input(RuleInput::CHANGE_RULE) && rule(RuleAction::STOP));
+  run(2600);
+  dist(15); run(300);
+  assert(app.phase == RulePhase::ASKING && app.stars == 2 && lastBig == "A different thing?");
+  assert(!input(RuleInput::GO_ON) && input(RuleInput::YES));
+  dist(US_MAX_CM); run(100);
+  assert(app.phase == RulePhase::DONE && app.stars == 3 && store.best[12] == 3);
+  assert(!input(RuleInput::LEAVE));
+  const int n = told;
+  run(5000);
+  RuleMissionView v;
+  assert(left && told == n && !batears::appState(v));  // done was the last word
+  printf("app: 3.3 played from the app, all three stars saved\n");
+}
+
+static void app_plays_silly_rules() {
+  store.best[13] = 0;
+  openForApp(14);
+  static const RuleAction kGood[5][2] = {{RuleAction::BACK, RuleAction::SPIN}, {RuleAction::STOP, RuleAction::BACK}, {RuleAction::HAPPY, RuleAction::BEEP},
+                                         {RuleAction::STOP, RuleAction::BEEP}, {RuleAction::GO, RuleAction::GO}};
+  auto act = [&](RuleAction a) {
+    assert(app.scene >= 0 && !strcmp(kScenes[app.scene][0], lastBig.c_str()));
+    assert(rule(a));
+    run(1500);
+    if (app.scene != 4) dist(15);
+    for (int i = 0; i < 700 && app.phase == RulePhase::RUNNING; i++) run(10);
+    dist(US_MAX_CM);
+  };
+  bool idea = false, wrong = false;
+  while (app.phase != RulePhase::DONE) {
+    const int sc = app.scene;
+    if (!wrong) {
+      act(RuleAction::FACE);
+      assert(heard(RuleNote::SCENE_WRONG) && app.phase == RulePhase::RESULT && !rule(RuleAction::STOP));
+      wrong = true;
+      run(2100);
+      assert(app.phase == RulePhase::PICKING && app.scene == sc);
+    }
+    act(kGood[sc][0]);
+    if (app.phase == RulePhase::DONE) break;
+    assert(app.phase == RulePhase::RESULT);
+    notes = 0;
+    run(2100);
+    if (app.phase == RulePhase::ASKING) {
+      assert(input(RuleInput::YES));
+      run(50);
+      assert(app.phase == RulePhase::PICKING && app.anotherIdea && app.scene == sc);
+      assert(rule(kGood[sc][0]));  // taken, and then refused by the mission
+      run(50);
+      assert(heard(RuleNote::RULE_REFUSED) && app.phase == RulePhase::PICKING && lastBig == "Same idea!");
+      run(1600);
+      act(kGood[sc][1]);
+      idea = true;
+      run(2100);
+      assert(!app.anotherIdea);
+    }
+  }
+  run(5000);
+  assert(idea && left && store.best[13] == 3);
+  printf("app: 3.4 played from the app, all three stars saved\n");
+}
+
+static void app_plays_treasure_guard() {
+  store.best[14] = 0;
+  openForApp(15);
+  assert(rule(RuleAction::BACK));  // not a command of the guard
+  run(50);
+  assert(heard(RuleNote::RULE_REFUSED) && app.phase == RulePhase::PICKING);
+  assert(rule(RuleAction::BEEP));
+  run(1600);
+  for (int i = 0; i < 3; i++) { dist(15); run(400); dist(US_MAX_CM); run(1000); assert(app.count == i + 1 && still()); }
+  RuleMissionView v;
+  assert(batears::appState(v) && v.guarding && v.guardMs > 4000 && v.guardMs < 7000 && v.seq == app.seq && v.note == RuleNote::NONE);
+  const int n = told;
+  run(3000);
+  assert(told == n);  // the clock alone is not news
+  assert(input(RuleInput::LEAVE));  // the star is saved first
+  run(50);
+  assert(app.phase == RulePhase::DONE && app.stars == 1 && store.best[14] == 1);
+  run(5000);
+  assert(left);
+  printf("app: 3.5 played from the app, left with one star\n");
+}
+
+static void app_safety_and_leaving() {
+  openForApp(13);
+  assert(rule(RuleAction::BEEP));
+  run(2600);
+  dist(5); run(50);
+  assert(app.phase == RulePhase::WAITING && app.wait == RuleWait::TOO_CLOSE && still());
+  assert(!rule(RuleAction::STOP));  // a rule does not skip the safety stop
+  dist(US_MAX_CM); run(3000);
+  assert(still());
+  assert(input(RuleInput::GO_ON));
+  run(1500);
+  assert(app.phase == RulePhase::RUNNING && app.wait == RuleWait::NONE && rolling());
+  btn(REMOTE_BTN_A, true); btn(REMOTE_BTN_B, true); run(REMOTE_STOP_HOLD_MS + 50);  // the remote still stops it
+  btn(REMOTE_BTN_A, false); btn(REMOTE_BTN_B, false); run(30);
+  assert(app.wait == RuleWait::STOPPED && still());
+  press(REMOTE_BTN_A); run(1500);
+  assert(rolling() && app.player == RulePlayer::APP);
+  const int before = store.commits;
+  assert(input(RuleInput::LEAVE) && still());  // while rolling, no star: nothing to save
+  run(10);
+  assert(still() && left && app.phase == RulePhase::ENDED && store.commits == before);
+  assert(!input(RuleInput::LEAVE) && !batears::appJoin(app.attemptId));
+  // leaving before the game starts
+  openMission(13); poll();
+  assert(batears::appJoin(app.attemptId) && input(RuleInput::LEAVE));
+  run(20);
+  assert(left && app.phase == RulePhase::ENDED);
+  printf("app: safety stops hold, leaving ends the mission\n");
+}
+
+static void app_lost_and_back() {
+  store.best[12] = 0;
+  openForApp(13);
+  assert(rule(RuleAction::STOP));
+  run(2600);
+  dist(15); run(300); dist(US_MAX_CM); run(1500);
+  assert(app.stars == 1 && rolling());
+  link(false);
+  assert(still());  // at once, not at the next tick
+  run(3000);
+  assert(still() && lastBig == "App lost" && app.phase == RulePhase::WAITING && app.wait == RuleWait::APP_LOST && app.player == RulePlayer::REMOTE);
+  tap(); run(1500);
+  assert(rolling());  // the remote plays on
+  link(true); run(50);
+  assert(rolling() && !batears::appJoin(app.attemptId) && !input(RuleInput::CHANGE_RULE));  // not while it moves
+  press(REMOTE_BTN_B); run(50);
+  assert(batears::appJoin(app.attemptId));
+  run(50);
+  assert(app.player == RulePlayer::APP && lastBig == "Look at the app" && app.stars == 1);
+  // the phone sleeps: A held takes the mission over, a short A does not
+  press(REMOTE_BTN_A); run(200);
+  assert(app.player == RulePlayer::APP);
+  btn(REMOTE_BTN_A, true); run(BAT_TAKE_MS + 100); btn(REMOTE_BTN_A, false); run(1600);
+  assert(app.player == RulePlayer::REMOTE && app.phase == RulePhase::PICKING && lastBig == "< STOP >");
+  press(REMOTE_BTN_A); run(2600);
+  assert(rolling() && app.phase == RulePhase::RUNNING);
+  press(REMOTE_BTN_B); run(50); press(REMOTE_BTN_B); run(50);
+  assert(app.phase == RulePhase::DONE && store.best[12] == 1);  // the star from before the loss
+  run(5000);
+  assert(left);
+  printf("app: lost while rolling: stopped, stars kept, the remote plays on\n");
+}
+
+static void who_plays() {
+  // no answer from the app
+  link(true);
+  openMission(13); run(2600);
+  assert(lastBig == "Look at the app");
+  run(BAT_APP_WAIT_MS - 1000);
+  assert(lastBig == "Look at the app");
+  run(1100);
+  assert(lastBig == "< STOP >" && app.player == RulePlayer::REMOTE);
+  batears::end(); poll();
+  assert(app.phase == RulePhase::ENDED);
+  // A: the remote, now
+  openMission(13); run(2600);
+  press(REMOTE_BTN_A); run(50);
+  assert(lastBig == "< STOP >" && app.player == RulePlayer::REMOTE && app.rule == RuleAction::NONE);
   batears::end();
-  openMission(11);
-  step(3000);
-  assert(!batears::appRule(1));
+  // the app goes while ELXIE waits for it
+  openMission(13); run(2600);
+  link(false); run(50);
+  assert(lastBig == "< STOP >" && app.player == RulePlayer::REMOTE);
   batears::end();
+  // no app
+  batears::start(13); step(2600);
+  assert(lastBig == "App not connected" && lastSmall == "use the remote");
+  step(BAT_NO_APP_MS);
+  assert(lastBig == "< STOP >");
+  batears::end();
+  // 3.1 is not the app's
+  RuleMissionView v;
+  link(true);
+  while (batears::takeAppState(v)) {}
+  openMission(11); step(4000);
+  assert(!batears::appState(v) && !batears::takeAppState(v) && rolling());
+  batears::end();
+  link(false);
+  printf("app: who plays\n");
+}
+
+static void locks() {
   // locked: Adventure 2 not finished
   Store saved = store;
   store.best[9] = 0;
@@ -389,8 +618,14 @@ int main() {
   silly_rules();
   silly_rules_wrong_answers();
   blocked_move_does_not_count();
-  treasure_guard_and_app_rule();
-  locks_and_app_refusals();
+  treasure_guard();
+  locks();
+  app_plays_teach_stop();
+  app_plays_silly_rules();
+  app_plays_treasure_guard();
+  app_safety_and_leaving();
+  app_lost_and_back();
+  who_plays();
   printf("bat ears tests passed\n");
   return 0;
 }

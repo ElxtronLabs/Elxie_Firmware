@@ -54,7 +54,7 @@ static const RuleAction kGuard[] = {RuleAction::STOP, RuleAction::BEEP, RuleActi
 
 static const char* const kScene[mission::SCENE_COUNT] = {"A monster!", "Rock ahead", "A friend!", "Sleepy cat", "Clear road"};
 
-enum State : uint8_t { OFF, NOTICE, PREP, PLAY, WAIT, PICK, RUN, SHOW, ASK, DONE };  // SHOW: 3.4, the scene's result
+enum State : uint8_t { OFF, NOTICE, PREP, INVITE, PLAY, WAIT, PICK, RUN, SHOW, ASK, DONE };  // INVITE: 3.3-3.5, waiting for the app; SHOW: 3.4, the scene's result
 static State g_state = OFF;
 static bool g_leave = false;
 static bool g_ready = false;  // ports given: missions can run
@@ -65,6 +65,27 @@ static bool g_leaving = false;
 static bool isRules() { return g_index >= 2; }
 static bool isStory() { return g_index == 3; }
 static bool isGuard() { return g_index == 4; }
+
+// ---- 3.3-3.5 in the app (contracts/product/MISSION_RULES.md): the app is a second set of buttons and a
+// second screen. The game below is the same whoever plays.
+using mission::RuleInput;
+using mission::RuleMissionView;
+using mission::RuleNote;
+using mission::RulePhase;
+using mission::RulePlayer;
+using mission::RuleWait;
+static bool g_appUp = false;          // an app that plays these missions has said hello
+static RulePlayer g_player = RulePlayer::NONE;
+static uint32_t g_attempt = 0;        // the attempt the app hears about; 0 = none
+static RuleMissionView g_told;        // the state it was told last
+static RuleNote g_note = RuleNote::NONE;
+static RuleWait g_wait = RuleWait::NONE;
+static uint8_t g_count = 0, g_stars = 0;
+static bool g_saved = false;          // the result is stored (CELEBRATE)
+static bool appPlays() { return g_player == RulePlayer::APP; }
+static void note(RuleNote n) {  // a star is not hidden by the result it came with
+  if (g_note != RuleNote::STAR_EARNED && g_note != RuleNote::STAR_LATER) g_note = n;
+}
 
 // One event per control tick goes into the next observation.
 static SenseEvent g_pending;
@@ -83,6 +104,7 @@ static bool queue(SenseEvent::Kind k, RuleAction a = RuleAction::NONE, bool yes 
 // ---- input (fresh presses only)
 static bool g_prevTouch = true, g_ignoreTouch = true, g_prevA = true, g_prevB = true, g_joyLatch = true;
 static uint32_t g_abMs = 0, g_liftMs = 0;
+static uint32_t g_takeMs = 0;  // the app plays: A held this long in the picker
 static void resetInput() {
   g_prevTouch = g_ignoreTouch = sensors.state().touch[0];
   g_prevA = remote.button(REMOTE_BTN_A) || remote.button(REMOTE_BTN_STICK);
@@ -109,6 +131,7 @@ static char g_status[24] = "";  // the base screen's big line in PLAY / RUN
 static uint32_t g_until = 0;    // a message's end (then the base screen again); NOTICE / ASK / DONE end
 static bool g_overlay = false;
 static uint8_t g_intro = 0;     // PREP: intro screen shown
+static bool g_inviteApp = false;  // INVITE: an app was there to answer
 static uint32_t g_guardSince = 0;
 static uint32_t g_lastSecond = 0;
 
@@ -137,6 +160,10 @@ static void drawBase() {
       else face.message("Green light", g_status[0] ? g_status : "hand in front = freeze");
       break;
     case PICK:
+      if (appPlays()) {
+        face.message(isStory() ? kScene[g_scene] : "Look at the app", "make a rule there");
+        break;
+      }
       snprintf(small, sizeof small, "%s - A: send", isStory() ? kScene[g_scene] : "IF thing");
       snprintf(big, sizeof big, "< %s >", actionName(g_pick));
       face.message(big, small);
@@ -205,8 +232,9 @@ static void roll(uint32_t now) {  // drive forward slowly (or start the Freeze! 
   if (!isGuard()) motion.drive(forward, BAT_ROLL_PCT);
 }
 
-static void toWait(const char* big, const char* small, uint8_t fx) {
+static void toWait(const char* big, const char* small, uint8_t fx, RuleWait why) {
   motion.stop();
+  g_wait = why;
   if (g_inAction) queue(SenseEvent::Kind::RULE_FIRED, g_rule, false, false);  // a move cut short: no count
   g_inAction = false;
   face.message(big, small);
@@ -222,6 +250,7 @@ static void enterPlayOrRun(uint32_t now) {  // start (or go on with) the behavio
     g_state = RUN;
     if (isGuard()) {
       motion.stop();
+      g_count = 0;
       g_status[0] = 0;  // a new guard counts from 0; 3.3 and 3.4 keep their count
       g_guardSince = now;
       lights.effect(en::effect::PULSE, 0x0040FF);
@@ -350,7 +379,7 @@ static void behave(uint32_t now) {
   if (!isGuard() && !g_inAction && !g_holding && forward && d <= BAT_SAFETY_CM) {
     // Interrupted motion never resumes by itself: the child goes on with a tap or A.
     Serial.println("[BatEars] safety stop");
-    toWait("Too close!", "tap or A: go on", sfx::ERROR);
+    toWait("Too close!", "tap or A: go on", sfx::ERROR, RuleWait::TOO_CLOSE);
     return;
   }
 
@@ -382,6 +411,7 @@ static void behave(uint32_t now) {
       motion.stop();
       g_holding = true;
       g_resumeAt = 0;
+      note(RuleNote::KEEP_CLEAR);
       flash("Clear road!", "keep the way empty", sfx::BEEP, 1500);
     } else if (!g_holding && now - g_rollSince >= mcfg::CLEAR_ROAD_MS) {
       g_rollSince = now;
@@ -427,10 +457,14 @@ static void behave(uint32_t now) {
     if ((int32_t)(now - g_legEnd) >= 0) roll(now);
     return;
   }
-  if (now - g_rollSince >= BAT_ROLL_MAX_MS) toWait("Anybody there?", "tap or A: roll again", sfx::SLEEPY);
+  if (now - g_rollSince >= BAT_ROLL_MAX_MS) toWait("Anybody there?", "tap or A: roll again", sfx::SLEEPY, RuleWait::NOBODY_THERE);
 }
 
 static void showHint() {
+  if (appPlays() && g_state == PICK) {
+    flash("Look at the app", "make a rule there", sfx::BEEP, 2500);
+    return;
+  }
   switch (g_index) {
     case 0: flash("Peekaboo?", "hand in front of me", sfx::BEEP, 2500); break;
     case 1: flash("Red light?", "hand in front = freeze", sfx::BEEP, 2500); break;
@@ -503,20 +537,25 @@ static void stepRunner(uint32_t now) {
       case FeedbackKind::RULE_OK:
         g_rule = (RuleAction)f.arg;
         g_ruleSent = false;
+        note(RuleNote::RULE_ACCEPTED);
         Serial.printf("[BatEars] rule: IF thing in front THEN %s\n", actionName(f.arg));
         enterPlayOrRun(now);
         snprintf(small, sizeof small, "IF thing THEN %s", actionName(f.arg));
         flash("Rule sent!", small, sfx::LEVELUP, 1500);
         break;
       case FeedbackKind::RULE_BLOCKED:
+        note(RuleNote::BLOCKED);
         Serial.printf("[BatEars] %s blocked: not counted\n", actionName(f.arg));
         break;
       case FeedbackKind::RULE_REFUSED:
+        note(RuleNote::RULE_REFUSED);
         g_ruleSent = false;
         if (isStory()) flash("Same idea!", "try a different one", sfx::ERROR, 1500);
         else flash("Not here", "pick another THEN", sfx::ERROR, 1500);
         break;
       case FeedbackKind::RULE_TRIGGERED:
+        if (f.arg) g_count = f.arg;
+        note(f.arg ? RuleNote::WORKED : RuleNote::JUST_FOR_FUN);
         if (g_index == 2) {
           if (f.arg) snprintf(g_status, sizeof g_status, "It worked! %u", (unsigned)f.arg);
           else snprintf(g_status, sizeof g_status, "Just for fun!");  // only STOP wins stars in 3.3
@@ -528,13 +567,15 @@ static void stepRunner(uint32_t now) {
       case FeedbackKind::SCENE_NEXT:
         g_scene = f.arg < mission::SCENE_COUNT ? f.arg : 0;
         Serial.printf("[BatEars] scene: %s%s\n", kScene[g_scene], g_newIdea ? " (another idea)" : "");
-        if (g_state != PREP && g_state != SHOW) openScene();  // else it opens when that screen ends
+        if (g_state != PREP && g_state != INVITE && g_state != SHOW) openScene();  // else it opens when that screen ends
         break;
       case FeedbackKind::SCENE_SOLVED:
       case FeedbackKind::SCENE_WRONG: {
         const bool ok = f.kind == FeedbackKind::SCENE_SOLVED;
         motion.stop();
         g_inAction = false;
+        if (ok) g_count = f.arg;
+        note(ok ? RuleNote::SCENE_SOLVED : RuleNote::SCENE_WRONG);
         g_newIdea = g_newIdea && !ok;  // a wrong other idea: the same scene once more
         snprintf(small, sizeof small, "%u scene%s done", (unsigned)f.arg, f.arg == 1 ? "" : "s");
         face.message(ok ? "Solved!" : "Not quite!", ok ? small : "try another THEN");
@@ -551,10 +592,13 @@ static void stepRunner(uint32_t now) {
         else ask = true;
         break;
       case FeedbackKind::SENSE_EXTRA:  // the second star comes with the first one
+        note(RuleNote::STAR_LATER);
         flash(g_index == 0 ? "Long peekaboo!" : "Good idea!", "star 2 after star 1", sfx::HAPPY, 2000);
         Serial.println("[BatEars] second star goal met, waiting for the first star");
         break;
       case FeedbackKind::SENSE_STARS:
+        g_stars = f.arg;
+        g_note = RuleNote::STAR_EARNED;
         if (r.phase == Phase::RUNNING) {  // the bonus ends the attempt: "Saving..." follows
           snprintf(small, sizeof small, "%u of 3 stars! %s", (unsigned)f.arg, g_index == 1 ? "Again?" : "Go on");
           flash("Well done!", small, sfx::LEVELUP, 2000);
@@ -565,6 +609,8 @@ static void stepRunner(uint32_t now) {
         if (g_state == PLAY || g_state == RUN || g_state == PICK) showHint();
         break;
       case FeedbackKind::CELEBRATE: {  // saved: only now the stars are real
+        g_saved = true;
+        g_stars = f.arg;
         snprintf(small, sizeof small, "%u of 3 stars", (unsigned)f.arg);  // as Adventures 1 and 2
         face.message("Well done!", small);
         if (f.arg >= 3) {
@@ -589,12 +635,10 @@ static void stepRunner(uint32_t now) {
     case Phase::RUNNING:
       if (g_leaving) {  // left with no stars: nothing to save
         g_runner.cancel(now);
-        g_leaving = false;
         g_leave = true;
       }
       break;
     case Phase::EVALUATING:
-      g_leaving = false;
       if (g_state != DONE && g_state != NOTICE) {
         motion.stop();
         face.message("Saving...", "");
@@ -609,6 +653,7 @@ static void stepRunner(uint32_t now) {
       if (g_state != NOTICE && g_state != OFF) notice("Mission ended", "", 2000);
       break;
     case Phase::FAILED:
+      if (g_state != NOTICE && g_state != OFF) g_note = RuleNote::SAVE_FAILED;
       if (g_state != NOTICE && g_state != OFF) notice("Oops", "Can't save", 3000);
       break;
     default:
@@ -627,6 +672,10 @@ static const Screen kEcho[] = {
     {"...and listen", "for the echo back"},
     {"Red Light Green", "hand in front=freeze"},
 };
+static void openRules() {
+  if (isStory()) openScene();
+  else openPicker();
+}
 static void prepTick(uint32_t now) {
   if (g_runner.phase() != Phase::RUNNING || (int32_t)(now - g_until) < 0) return;
   if (g_index == 1 && g_intro < sizeof kEcho / sizeof kEcho[0]) {
@@ -637,9 +686,37 @@ static void prepTick(uint32_t now) {
     return;
   }
   g_status[0] = 0;
-  if (isStory()) openScene();
-  else if (isRules()) openPicker();
-  else enterPlayOrRun(now);
+  if (!isRules()) {
+    enterPlayOrRun(now);
+  } else if (g_player != RulePlayer::NONE) {  // the app has joined already
+    openRules();
+  } else {  // who plays: the app, or the remote when no app answers
+    g_state = INVITE;
+    g_inviteApp = g_appUp;
+    face.message(g_inviteApp ? "Look at the app" : "App not connected", g_inviteApp ? "A: use the remote" : "use the remote");
+    sound.playEffect(sfx::BEEP);
+    g_until = now + (g_inviteApp ? BAT_APP_WAIT_MS : BAT_NO_APP_MS);
+  }
+}
+
+static void answer(bool yes, uint32_t now) {  // to openAsk's question
+  if (!queue(SenseEvent::Kind::ANSWER, RuleAction::NONE, yes)) return;
+  if (yes) g_newIdea = isStory();
+  if (isStory()) return;  // 3.4: SCENE_NEXT follows in this tick
+  enterPlayOrRun(now);
+  if (!yes) flash("Try another thing!", "a book, a toy...", sfx::BEEP, 2000);
+}
+
+static bool leaveMission(uint32_t now) {  // the stars earned so far are saved first
+  if (g_state == PREP || g_state == INVITE) {  // nothing played yet
+    g_runner.cancel(now);
+    g_leave = true;
+    return true;
+  }
+  if (!queue(SenseEvent::Kind::LEAVE)) return false;
+  motion.stop();
+  g_leaving = true;
+  return true;
 }
 
 // ---- public
@@ -665,6 +742,12 @@ void start(uint8_t missionId) {
   g_overlay = false;
   g_rule = RuleAction::NONE;
   g_pick = RuleAction::STOP;
+  g_player = RulePlayer::NONE;
+  g_attempt = 0;
+  g_told = RuleMissionView();
+  g_note = RuleNote::NONE;
+  g_count = g_stars = 0;
+  g_saved = false;
   resetBehaviour();
   resetInput();
   lights.off();
@@ -679,7 +762,10 @@ void start(uint8_t missionId) {
   g_state = PREP;
   g_intro = 0;
   switch (b) {
-    case MissionRunner::BeginResult::OK: g_until = millis() + 2500; break;
+    case MissionRunner::BeginResult::OK:
+      g_until = millis() + 2500;
+      if (isRules()) g_attempt = g_runner.key().attemptId;
+      break;
     case MissionRunner::BeginResult::LOCKED: notice("Locked", "finish earlier missions", 2500); break;
     case MissionRunner::BeginResult::NO_PROFILE: notice("Who's playing?", "select a profile", 2500); break;
     case MissionRunner::BeginResult::BUSY: notice("Wait", "still saving", 2000); break;
@@ -702,22 +788,118 @@ void service() {
 
 void onCard(int8_t) {}  // cards play no part in Adventure 3
 
-bool appRule(uint8_t action) {
-  if (action < 1 || action > mission::RULE_ACTION_APP_MAX || !isRules()) return false;
-  if (g_state != PICK && g_state != RUN && g_state != WAIT) return false;
-  if (g_index == 2 && action != (uint8_t)RuleAction::STOP) return false;  // 3.3: only STOP wins there (contract 0.4.0)
-  if (g_hasPending) return false;  // busy this tick: the app may send again
+// ---- the app (3.3-3.5). Called between ticks, from the main loop.
+static RulePhase phaseNow() {
+  if (g_saved) return RulePhase::DONE;
+  if (g_leave) return RulePhase::ENDED;
+  switch (g_state) {
+    case PREP:
+    case INVITE: return RulePhase::INVITING;
+    case PICK: return RulePhase::PICKING;
+    case RUN: return RulePhase::RUNNING;
+    case WAIT: return RulePhase::WAITING;
+    case SHOW: return RulePhase::RESULT;
+    case ASK: return RulePhase::ASKING;
+    case DONE: return RulePhase::SAVING;
+    default: return RulePhase::ENDED;
+  }
+}
+
+bool appState(RuleMissionView& v) {
+  if (!g_attempt) return false;
+  v = RuleMissionView();
+  v.attemptId = g_attempt;
+  v.missionId = (MissionId)((uint8_t)MissionId::M3_1 + g_index);
+  v.seq = g_told.seq;
+  v.player = g_player;
+  v.phase = phaseNow();
+  v.rule = g_rule;
+  v.scene = isStory() ? (int8_t)g_scene : (int8_t)-1;
+  v.anotherIdea = g_newIdea;
+  v.count = g_count;
+  v.goal = isStory() ? mcfg::STORY_SCENES : isGuard() ? mcfg::GUARD_WIN : 1;
+  v.stars = g_stars;
+  v.guarding = isGuard() && v.phase == RulePhase::RUNNING;
+  v.guardMs = v.guarding ? millis() - g_guardSince : 0;
+  v.wait = v.phase == RulePhase::WAITING ? g_wait : RuleWait::NONE;
+  return true;
+}
+
+bool takeAppState(RuleMissionView& v) {
+  if (g_leaving || !appState(v)) return false;
+  const bool over = v.phase == RulePhase::ENDED || g_state == OFF;
+  const bool changed = g_note != RuleNote::NONE || !v.sameAs(g_told);
+  if (changed) {
+    v.seq = (uint16_t)(g_told.seq + 1);
+    g_told = v;
+    v.note = g_note;
+    g_note = RuleNote::NONE;
+  }
+  if (over) g_attempt = 0;
+  return changed;
+}
+
+void setAppLink(bool up) {
+  if (g_appUp == up) return;
+  g_appUp = up;
+  if (up || !appPlays()) return;
+  g_player = RulePlayer::REMOTE;  // the stars earned so far stay
+  Serial.println("[BatEars] app lost: the remote plays");
+  if (g_leaving || g_leave) return;
+  if (g_state == RUN) toWait("App lost", "tap or A: go on", sfx::ERROR, RuleWait::APP_LOST);
+  else if (g_state == PICK && !g_ruleSent) flash("App lost", "use the remote", sfx::ERROR, 1500);
+}
+
+static bool open(uint32_t attempt) { return g_attempt && attempt == g_attempt && !g_leaving && !g_leave; }
+
+bool appJoin(uint32_t attempt) {
+  if (!open(attempt) || !g_appUp) return false;
+  if (g_state != PREP && g_state != INVITE && g_state != PICK && g_state != WAIT) return false;
+  if (appPlays()) return true;
+  g_player = RulePlayer::APP;
+  Serial.println("[BatEars] the app plays");
+  if (g_state == PICK && !g_overlay && !g_ruleSent) drawBase();
+  return true;
+}
+
+bool appRule(uint32_t attempt, uint8_t action) {
+  if (!open(attempt) || !appPlays() || g_state != PICK || g_ruleSent) return false;
+  if (action < 1 || action > mission::RULE_ACTION_MAX) return false;
+  if (!queue(SenseEvent::Kind::RULE_SET, (RuleAction)action)) return false;
   g_pick = (RuleAction)action;
-  openPicker();
-  if (!queue(SenseEvent::Kind::RULE_SET, g_pick)) return false;
   g_ruleSent = true;
+  g_overlay = false;
   face.message("Rule from app", actionName(action));
   Serial.printf("[BatEars] rule from the app: THEN %s\n", actionName(action));
   return true;
 }
 
+bool appInput(uint32_t attempt, RuleInput input) {
+  if (!open(attempt) || !appPlays()) return false;
+  const uint32_t now = millis();
+  switch (input) {
+    case RuleInput::GO_ON:
+      if (g_state != WAIT) return false;
+      enterPlayOrRun(now);
+      return true;
+    case RuleInput::CHANGE_RULE:
+      if (g_state != RUN && g_state != WAIT) return false;
+      openPicker();
+      return true;
+    case RuleInput::YES:
+    case RuleInput::NO:
+      if (g_state != ASK || g_hasPending) return false;
+      answer(input == RuleInput::YES, now);
+      return true;
+    case RuleInput::LEAVE:
+      if (g_state == DONE || g_state == NOTICE || g_state == OFF) return false;
+      return leaveMission(now);
+  }
+  return false;
+}
+
 void tick(uint32_t dtMs) {
-  if (g_state == OFF) return;
+  if (g_state == OFF || g_leave) return;
   const uint32_t now = millis();
   const SensorState& s = sensors.state();
 
@@ -748,17 +930,24 @@ void tick(uint32_t dtMs) {
     drawBase();
   }
 
-  switch (g_state) {
+  if (!g_leaving) switch (g_state) {  // left from the app: only the engine still has to hear it
     case NOTICE:
       if ((int32_t)(now - g_until) >= 0) g_leave = true;
       return;  // no attempt to step
     case PREP:
       if (bPress) {
-        g_runner.cancel(now);
-        g_leave = true;
+        leaveMission(now);
         return;
       }
       prepTick(now);
+      break;
+    case INVITE:  // the app joins (appJoin); A, no answer or a lost app: the remote plays
+      if (bPress) {
+        leaveMission(now);
+        return;
+      }
+      if (g_player == RulePlayer::NONE && (aPress || (g_inviteApp && !g_appUp) || (int32_t)(now - g_until) >= 0)) g_player = RulePlayer::REMOTE;
+      if (g_player != RulePlayer::NONE) openRules();
       break;
     case PLAY:
     case RUN: {
@@ -768,15 +957,12 @@ void tick(uint32_t dtMs) {
       const bool tilted = s.imuOk && (fabsf(s.pitch) > LIFT_STOP_DEG || fabsf(s.roll) > LIFT_STOP_DEG || s.accelZ < -0.3f);
       g_liftMs = (driving && tilted) ? g_liftMs + dtMs : 0;
       if (g_liftMs >= LIFT_STOP_MS) {
-        toWait("Put me down", "tap or A: go on", sfx::ERROR);
+        toWait("Put me down", "tap or A: go on", sfx::ERROR, RuleWait::LIFTED);
       } else if (g_abMs >= REMOTE_STOP_HOLD_MS) {
-        toWait("Stopped", "tap or A: go on", sfx::ERROR);
+        toWait("Stopped", "tap or A: go on", sfx::ERROR, RuleWait::STOPPED);
       } else if (bPress) {
         if (g_state == RUN) openPicker();                                 // change the rule
-        else if (queue(SenseEvent::Kind::LEAVE)) {                         // leave (stars saved first)
-          motion.stop();
-          g_leaving = true;
-        }
+        else leaveMission(now);
       } else {
         behave(now);
         if (g_state == RUN && isGuard() && !g_overlay && now - g_lastSecond >= 1000) {
@@ -791,13 +977,20 @@ void tick(uint32_t dtMs) {
         enterPlayOrRun(now);
       } else if (bPress) {
         if (isRules()) openPicker();
-        else if (queue(SenseEvent::Kind::LEAVE)) g_leaving = true;
+        else leaveMission(now);
       }
       break;
     case PICK:
       if (g_ruleSent) break;  // waiting for the mission's answer
       if (bPress) {
-        if (queue(SenseEvent::Kind::LEAVE)) g_leaving = true;
+        leaveMission(now);
+      } else if (appPlays()) {  // the remote makes no rules now; A held gives it the mission
+        g_takeMs = aPress ? 1 : (a && !b && g_takeMs) ? g_takeMs + dtMs : 0;
+        if (g_takeMs >= BAT_TAKE_MS) {
+          g_takeMs = 0;
+          g_player = RulePlayer::REMOTE;
+          flash("Remote plays", "pick THEN, then A", sfx::BEEP, 1500);
+        }
       } else if (aPress) {
         if (queue(SenseEvent::Kind::RULE_SET, g_pick)) g_ruleSent = true;
       } else if (joyStep || touchPress) {
@@ -817,15 +1010,9 @@ void tick(uint32_t dtMs) {
       break;
     case ASK:  // pat (or A) = yes; B or no pat in BAT_ASK_MS = no
       if (touchPress || aPress) {
-        if (queue(SenseEvent::Kind::ANSWER, RuleAction::NONE, true)) {
-          g_newIdea = isStory();
-          if (!isStory()) enterPlayOrRun(now);  // 3.4: SCENE_NEXT follows in this tick
-        }
+        answer(true, now);
       } else if (bPress || (int32_t)(now - g_until) >= 0) {
-        if (queue(SenseEvent::Kind::ANSWER, RuleAction::NONE, false) && !isStory()) {
-          enterPlayOrRun(now);
-          flash("Try another thing!", "a book, a toy...", sfx::BEEP, 2000);
-        }
+        answer(false, now);
       }
       break;
     case DONE:
@@ -833,6 +1020,7 @@ void tick(uint32_t dtMs) {
       break;
   }
   stepRunner(now);
+  g_leaving = false;
   if ((g_state == PLAY || g_state == RUN) && g_runner.phase() != Phase::RUNNING) motion.stop();  // cancelled under us
 }
 

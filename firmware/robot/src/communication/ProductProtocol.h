@@ -4,6 +4,8 @@
 #include <stdint.h>
 #include <string>
 
+#include "../games/missions/RuleMissionView.h"
+
 // Product BLE protocol engine: parses and validates frames against contracts/product/messages.json,
 // answers them through Api, and emits events and telemetry streams through Sink.
 // No Arduino or BLE here, so it is tested on the host with the contract fixtures.
@@ -160,10 +162,12 @@ public:
     virtual void stop() = 0;
     virtual Err honk(uint16_t durationMs) = 0;
     virtual Err setLedColor(uint8_t r, uint8_t g, uint8_t b) = 0;
-    // Adventure 3 (mission.setRule): action 1 stop, 2 beep, 3 face, 4 spin. INVALID_STATE when no rule
-    // mission is open on the robot.
-    virtual Err setMissionRule(uint8_t action) { (void)action; return Err::INVALID_STATE; }
-    virtual bool missionRules() { return false; } // advertise mission.rule (the robot plays Adventure 3)
+    // Missions 3.3-3.5 played from the app (contracts/product/MISSION_RULES.md).
+    virtual bool missionRules() { return false; } // the robot plays them: advertise mission.rule
+    virtual bool ruleMission(mission::RuleMissionView &out) { (void)out; return false; } // false: none open
+    virtual Err joinMission(uint32_t attempt) { (void)attempt; return Err::INVALID_STATE; }
+    virtual Err setMissionRule(uint32_t attempt, mission::RuleAction action) { (void)attempt; (void)action; return Err::INVALID_STATE; }
+    virtual Err missionInput(uint32_t attempt, mission::RuleInput input) { (void)attempt; (void)input; return Err::INVALID_STATE; }
     virtual SensorSample sensors() = 0;
     virtual Companion companion() { return {}; }
     virtual const char *deviceName() { return "ELXIE"; }
@@ -184,7 +188,8 @@ class Protocol
 {
 public:
     static constexpr uint8_t VERSION_MAJOR = 1;
-    static constexpr uint8_t VERSION_MINOR = 1;
+    static constexpr uint8_t VERSION_MINOR = 2;
+    static constexpr uint8_t MISSION_MINOR = 2; // apps from here on play missions 3.3-3.5
     static constexpr uint32_t STATUS_PERIOD_MS = 1000;  // target rates, not validated
     static constexpr uint32_t SENSORS_PERIOD_MS = 200;
 
@@ -203,7 +208,10 @@ public:
     // After the selection is durably committed. Sent only once the app has said hello.
     void notifyProfileChanged(const Companion &companion);
 
+    void notifyMission(const mission::RuleMissionView &view);
+
     bool handshakeDone() const { return helloDone_; }
+    bool appPlaysMissions() const { return helloDone_ && clientMinor_ >= MISSION_MINOR; }
 
 private:
 #ifdef ELXIE_SYNC_FIXTURE
@@ -212,6 +220,7 @@ private:
     Api *api_ = nullptr;
     Sink *sink_ = nullptr;
     bool helloDone_ = false;
+    uint8_t clientMinor_ = 0;
     bool autoStatus_ = false; // this connection advertised sync.progress and telemetry.status
     // One profile.link save can be running at a time; its reply goes out when the save settles.
     bool linkPending_ = false;

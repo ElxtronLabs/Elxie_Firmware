@@ -296,7 +296,12 @@ void openBatEars(uint8_t missionId) {
   remote.update();  // fresh buttons: the menu's select press must not also send a rule
   batears::start(missionId);
 }
-bool setSenseRule(uint8_t action) { return g_active && batears::active() && batears::appRule(action); }
+void setMissionAppLink(bool up) { batears::setAppLink(up); }
+bool missionState(mission::RuleMissionView& out) { return batears::appState(out); }
+bool takeMissionState(mission::RuleMissionView& out) { return batears::takeAppState(out); }
+bool missionJoin(uint32_t attempt) { return g_active && batears::appJoin(attempt); }
+bool missionRule(uint32_t attempt, uint8_t action) { return g_active && batears::appRule(attempt, action); }
+bool missionInput(uint32_t attempt, mission::RuleInput input) { return g_active && batears::appInput(attempt, input); }
 void openRoadRunner(uint8_t missionId) {
   if (EspNowManager::getInstance().isPairing()) return;
   enter();

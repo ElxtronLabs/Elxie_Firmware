@@ -1,6 +1,6 @@
 # Missions 3.3-3.5 from the app (contract 0.6.0)
 
-> Status: agreed 2026-12-30. Specification only: the firmware does not implement 0.6.0 yet.
+> Status: agreed 2026-12-30. In the firmware except `mission.start` (answers `UNKNOWN_COMMAND`), host-tested, not yet tried on the robot. Not in the app yet.
 
 *Teach ELXIE to Stop* (3.3), *Silly Rules* (3.4) and *Treasure Guard* (3.5) can be played with the app or with the remote. **The robot runs the game either way**: rules, triggers, stars and saving are the same, and the app is a second set of buttons and a second screen. The game itself: `docs/firmware/ADVENTURE_3.md`. Fields and errors: [messages.json](messages.json).
 
@@ -8,7 +8,7 @@
 
 1. The mission opens on the robot (Games menu) or from the app (`mission.start`). Both take the same path: the same locks, the same active child.
 2. Opened on the robot:
-   - no app has said hello: the robot shows "App not connected" and the remote plays (`player: remote`);
+   - no app that plays these missions has said hello (see Compatibility): the robot shows "App not connected" and the remote plays (`player: remote`);
    - otherwise the robot sends `mission.stateChanged` with `phase: inviting`, `player: none`, and waits **10 s** for `mission.join`. Without it, or when remote A is pressed, the remote plays.
 3. Opened with `mission.start`: the app has joined already (`player: app`).
 4. The app opens the mission's rule page, shows its instructions and then the rule builder. ELXIE stands still (`phase: picking`) until a rule is sent.
@@ -86,6 +86,6 @@ As in the robot's picker: 3.3 `stop back happy beep face spin`; 3.4 the same and
 ## Compatibility
 
 - An app that plays these missions says protocol `1.2` in `device.hello`. The robot lists `mission.rule` **only for minor 2 or higher**: apps on contract 0.3.0 refuse a hello with a capability they do not know.
-- An app that never joins changes nothing: after 10 s the remote plays.
+- An app with a lower minor counts as not connected: the remote plays at once. An app that does not join changes nothing: after 10 s the remote plays.
 - 0.6.0 makes `attemptId` required in `mission.setRule`. No released app sends the 0.4.0 form.
 - Stars reach the app's progress through sync, as for every mission.

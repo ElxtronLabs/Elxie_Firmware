@@ -135,6 +135,9 @@
 #define BAT_BACK_MS        1000    // the BACK command: roll backward this long
 #define BAT_SHOW_MS        1200    // 3.4: ELXIE stands still this long to show STOP, HAPPY, BEEP or FACE
 #define BAT_RESULT_MS      2000    // 3.4: "Solved!" / "Try again" stays this long
+#define BAT_APP_WAIT_MS    10000   // 3.3-3.5: wait this long for the app to join, then the remote plays
+#define BAT_NO_APP_MS      2000    // "App not connected" stays this long
+#define BAT_TAKE_MS        1000    // the app plays: remote A held this long takes the mission over
 #define BAT_ASK_MS         8000    // "a different thing?": no pat in this time = no
 
 // ------------------------------------------------------------ Adventure 4 (Road Runner, src/blocks/road_runner)

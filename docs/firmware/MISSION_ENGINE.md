@@ -153,8 +153,8 @@ Not yet: the robot's own mission invitation (Games menu for now), the app-side m
 
 - `games/missions/adventure3/`: `Mission31Peekaboo`, `Mission32Freeze`, `Mission3xRules` (one `Mission` for 3.3-3.5), `SightTracker`, `Adventure3Config.h` and `Adventure3` (factory/storage). Registered in `MissionRunner`; tests in `test_host/missions/test_adventure3.cpp`.
 - ELXIE drives by itself here, but missions still only judge: `Observation::selfDriving` (ELXIE's own behaviour runs; the wheel values are its own) with the wheels and `distanceCm`, and `Observation::sense` (`SenseEvent`: RULE_SET, RULE_FIRED, ANSWER, LEAVE; `RuleAction` 1 STOP .. 4 SPIN). Other missions always see `selfDriving = false` and `NONE`. Replies are the `SENSE_*`, `FREEZE_*` and `RULE_*` feedback kinds.
-- Endings as Adventure 2: at the bonus, or leaving with a win; leaving with nothing cancels. The second star is not defined and never awarded.
-- Robot side: `blocks/bat_ears` (Blocks mode: slow roll, Freeze! shuffle, rule picker, guard; 8 cm safety stop, lift/tilt and A+B stops) runs its own `MissionRunner` with the same ports; host test `test_host/cards/test_bat_ears.cpp` runs it against the real engine. App rule: `mission.setRule` (contract 0.4.0). `MissionHost` (GAME mode) plays only Adventure 1.
+- Endings as Adventure 2: at the bonus, or leaving with a win; leaving with nothing cancels. The second star never ends an attempt.
+- Robot side: `blocks/bat_ears` (Blocks mode: slow roll, Freeze! shuffle, rule picker, guard; 8 cm safety stop, lift/tilt and A+B stops) runs its own `MissionRunner` with the same ports; host test `test_host/cards/test_bat_ears.cpp` runs it against the real engine. The app may play 3.3-3.5 (contract 0.6.0). `MissionHost` (GAME mode) plays only Adventure 1.
 - Games menu: Games -> Adventure 1 / 2 / 3 (Adventure 3 opens after all of Adventure 2). Details and the robot checklist: [ADVENTURE_3.md](ADVENTURE_3.md).
 
 ## Adventure 4 (Road Builders): implemented 2026-12-28 on `feat/adventure-4`, not yet tried on the robot

@@ -7,10 +7,10 @@ Game design: [Game Guide](../ELXIE%20Game%20Guide%20From%20Unboxing%20to%20Level
 | The missions in the engine (pure C++) | `firmware/robot/src/games/missions/adventure3/`: `Mission31Peekaboo`, `Mission32Freeze`, `Mission3xRules` (3.3-3.5), `SightTracker`, `Adventure3Config.h`, `Adventure3` (factory/storage), registered in `MissionRunner` |
 | Robot side: ELXIE drives and acts by itself | `firmware/robot/src/blocks/bat_ears.*` (Blocks mode, like Card Magic); values in `blocks_config.h` (`BAT_*`) |
 | Menu | `firmware/robot/src/core/LocalMenu.cpp` (Games -> Adventure 1 / 2 / 3) |
-| App rule (optional) | `mission.setRule` in `contracts/product/messages.json` (the firmware has the 0.4.0 form; contract 0.6.0 extends it), `ProductProtocol.cpp`, `RobotApi::setMissionRule` -> `blocks::setSenseRule` |
+| The app (optional, 3.3-3.5) | `mission.*` in `contracts/product/messages.json` (contract 0.6.0), `ProductProtocol.cpp`, `RobotApi` -> `blocks::mission*` -> `bat_ears` (`app*`); the state: `games/missions/RuleMissionView.h` |
 | Tests | `bash firmware/robot/test_host/missions/run.sh` (`test_adventure3.cpp`, the rules) and `bash firmware/robot/test_host/cards/run.sh` (`test_bat_ears.cpp`, the robot side with the real engine, end to end) |
 
-Status (checked against the code 2026-12-30, branch `adv_4_caliberation`): implemented and host-tested, with the one-star-per-objective scoring and the version 5 profile store; played on the robot with the remote (reported 2026-12-30; the checklist results below are not recorded). Reviewed against the software team's *Adventure 3 requirements report* (23 Dec): the app side (mission state, rule revisions, robot-to-app events, the 2.6 program in 3.3) was agreed on 2026-12-30 as contract 0.6.0 and is not built yet, except the 2.6 program in 3.3, which is still open; see The app today and Open items. Needs an active child (profile) and the front ultrasonic sensor. No mat, no cards.
+Status (checked against the code 2026-12-30, branch `adv_4_caliberation`): implemented and host-tested, with the one-star-per-objective scoring and the version 5 profile store; played on the robot with the remote (reported 2026-12-30; the checklist results below are not recorded). Reviewed against the software team's *Adventure 3 requirements report* (23 Dec): the app plays 3.3-3.5 through contract 0.6.0, see The app; the 2.6 program in 3.3 is still open, see Open items. App play is host-tested only. Needs an active child (profile) and the front ultrasonic sensor. No mat, no cards.
 
 ## How a child plays
 
@@ -18,7 +18,7 @@ Status (checked against the code 2026-12-30, branch `adv_4_caliberation`): imple
 2. The face shows the mission and its goal. Remote **B** leaves (the stars earned so far are saved first); in a running rule (3.3-3.5) B goes back to the rule picker.
 3. **3.1 Peekaboo!** ELXIE rolls forward slowly. Put a hand (or a book...) in front: ELXIE stops and looks surprised. Take it away: ELXIE rolls on after a moment.
 4. **3.2 Freeze!** First the Echo Discovery screens (Bat Ears send a sound and listen for the echo). Then ELXIE moves a little forward and back (green lights). Hold a hand in front: red light, ELXIE freezes (red lights). Hand away: green again. 6 red lights = one game.
-5. **3.3-3.5 Rules.** The picker shows `< STOP >` / `IF thing - A: send`. Joystick left/right or a head tap = next command. Remote **A** sends the rule. The app may send it instead (STOP, BEEP, FACE, SPIN only; 3.3 takes only STOP from the app), see The app today.
+5. **3.3-3.5 Rules.** The picker shows `< STOP >` / `IF thing - A: send`. Joystick left/right or a head tap = next command. Remote **A** sends the rule. With the app connected the child may play there instead, see The app.
    - 3.3 (STOP, BACK, HAPPY, BEEP, FACE, SPIN): ELXIE rolls forward and does the command when something is in front. STOP: it stops until the thing goes. BACK: it rolls back for 1 s and waits until the thing goes. HAPPY / BEEP / FACE: it does its show and **rolls on**, so the safety stop at 8 cm stops it. SPIN: it turns around and rolls away. Only STOP wins stars; the others say "Just for fun!".
    - 3.4 (the same and GO): ELXIE shows a scene, the child picks the command that fits, sends it and acts the scene out in front of ELXIE. ELXIE does the command (it stands still for 1.2 s to show STOP, HAPPY, BEEP or FACE), then says "Solved!" or "Not quite!" (the same scene again). For "Clear road" nothing may be in front: ELXIE does the command after 3 s of rolling; something in front makes it wait and start the 3 s again.
    - 3.5 (STOP, BEEP, FACE, SPIN): put a toy **behind** ELXIE. ELXIE stands still and guards (blue pulse, a clock). When someone comes near the front: STOP = "STOP!" with red lights and an alarm, BEEP = alarm and police lights, FACE = an angry face, SPIN = a full turn.
@@ -38,7 +38,7 @@ Safety: ELXIE stops at **8 cm** whatever the rule says and **waits for a tap or 
 | 3.2 Freeze! | A game with 5 of 6 rounds correct. A round = a red light held 0.5 s or more; correct = ELXIE was moving, saw the hand at 8 cm or farther, froze within 0.5 s and stayed frozen until the hand went | A won game with at least one correct round while ELXIE rolled backward | Two games won in a row (a lost game breaks the run) |
 | 3.3 Teach ELXIE to Stop | The rule IF thing THEN STOP triggers once | STOP is sent again and triggers in a second run | "A different thing?" answered yes (asked from the 2nd STOP on) |
 | 3.4 Silly Rules | 3 different scenes solved, retries allowed | "Another idea?" answered yes, and the scene solved with its other good command | 3 scenes in a row, each right on the first try (the extra round for another idea neither counts nor breaks the row) |
-| 3.5 Treasure Guard (checkride) | The rule triggers 3 times in one guard (a guard ends when the child goes back to the picker, a new rule comes from the app, or a safety stop) | 3 triggers in each of 2 guards with different commands | A guard with 3 triggers lasted 1 minute |
+| 3.5 Treasure Guard (checkride) | The rule triggers 3 times in one guard (a guard ends when the child goes back to the picker, or a safety stop) | 3 triggers in each of 2 guards with different commands | A guard with 3 triggers lasted 1 minute |
 
 Scenes of 3.4 (a different order each attempt, then round again): A monster! = BACK or SPIN; Rock ahead = STOP or BACK; A friend! = HAPPY or BEEP; Sleepy cat = STOP or BEEP; Clear road = GO.
 
@@ -53,31 +53,26 @@ With no progress for 20 s (3.3-3.5: no rule sent yet) ELXIE gives one hint.
 
 - **Missions still never drive.** Here ELXIE's own behaviour (`bat_ears`) drives, and the mission judges what the wheels and the front sensor did: `Observation::selfDriving` says ELXIE's behaviour is running, the wheel values are then its own (motion output scaled to -255..255), `distanceCm` is the median-filtered ultrasonic reading (-1 = no echo).
 - `SightTracker` follows one sighting: seen (was ELXIE driving?), stopped (how soon), moved again, gone (how long it stayed).
-- Rule missions get `Observation::sense` (`SenseEvent`: RULE_SET, RULE_FIRED, ANSWER, LEAVE) with a `RuleAction` (1 STOP, 2 BEEP, 3 FACE, 4 SPIN as in `mission.setRule`; 5 BACK, 6 HAPPY, 7 GO on the robot only). Replies are the `SENSE_*`, `FREEZE_*`, `RULE_*` and (3.4) `SCENE_*` feedback kinds.
+- Rule missions get `Observation::sense` (`SenseEvent`: RULE_SET, RULE_FIRED, ANSWER, LEAVE) with a `RuleAction` (1 STOP, 2 BEEP, 3 FACE, 4 SPIN, 5 BACK, 6 HAPPY, 7 GO). Replies are the `SENSE_*`, `FREEZE_*`, `RULE_*` and (3.4) `SCENE_*` feedback kinds.
 - Bat Ears runs its own `MissionRunner` with the same ports as `MissionHost` (`blocks::setMissionPorts`); a save left pending finishes in `batears::service()`; profile switches wait for it (`blocks::missionSavePending`). `MissionHost` (GAME mode) now refuses anything but Adventure 1.
 - Evidence bits: BASE = `OBJECTIVE_COMPLETION`, the second star (LONG / BACKWARD / OTHER) = `OBJECTIVE_ANOTHER`, and the bonus (DIFFERENT / TWICE / BONUS) = `OBJECTIVE_BONUS`. `MissionStore` accepts Adventures 1 to 4 and merges the objectives per child.
 
-## The app today
+## The app (3.3-3.5)
 
-What the robot does with `mission.setRule` now. Only 3.3-3.5 use the app; 3.1 and 3.2 need nothing from it.
+Messages, phases and safety rules: [MISSION_RULES.md](../../contracts/product/MISSION_RULES.md) (contract 0.6.0). 3.1 and 3.2 need nothing from the app.
 
-| Mission | Commands taken from the app | What the app alone cannot do |
-|---|---|---|
-| 3.3 | STOP | the just-for-fun commands |
-| 3.4 | STOP, BEEP, FACE, SPIN | "Clear road" (needs GO); the answers BACK and HAPPY. The other four scenes each have a good answer the app can send, but only "Sleepy cat" has two (needed for the second star) |
-| 3.5 | STOP, BEEP, FACE, SPIN | nothing: every command of the mission |
-
-- The condition is always "something within 20 cm in front". There is no distance choice, no touch condition and no choice of face.
-- The child opens the mission on the robot first. A rule is taken in the picker, while a rule runs, and while ELXIE waits for a tap ("Too close!", "Stopped", ...). It is refused with `INVALID_STATE` during the invitation, a 3.4 result, a question ("Another idea?") and saving, and when no rule mission is open.
-- An accepted rule **starts at once**: it replaces the running one and, in 3.3 and 3.4, ELXIE rolls as soon as nothing is in front. It also ends a safety wait without a tap. There is no separate Run, and no control session is needed.
-- `ok` means the robot took the rule, **not** that the mission accepted it: in 3.4, the same answer again for "another idea" replies `ok` and then shows "Same idea!" on the robot.
-- The robot tells the app only that its activity is `blocks`: not which mission is open, the scene, a trigger, a question or the guard clock. Stars arrive through progress sync after saving.
-- The questions (pat, A or B) are answered on the robot only.
+- After the title ELXIE decides who plays. No app: "App not connected", 2 s, then the picker. An app: "Look at the app", up to 10 s for it to join (`BAT_APP_WAIT_MS`); remote A or no answer = the remote plays.
+- The app then is a second set of buttons and a second screen: `appRule` = A in the picker, `appInput` = the tap, A and B. `bat_ears` runs the same game, the mission engine does not know who plays. All commands of the mission's picker are allowed.
+- `takeAppState` gives the state once per change; `RobotApi::loop` sends it. The app reads it with `mission.getState` after a hello.
+- While the app plays, the remote's picker is off. B, A + B, the pat and A to go on or answer work. A held 1 s in the picker (`BAT_TAKE_MS`) = the remote plays.
+- App lost while a rule runs: ELXIE stops at once, "App lost", tap or A goes on with the remote. The stars stay. The app can join again in the picker or while ELXIE waits.
+- The condition is always "something within 20 cm in front": no distance choice, no touch condition, no choice of face.
+- Not built yet: `mission.start` (opening the mission from the app), and the app itself.
 
 ## Decisions (to review)
 
 - Missions from the robot menu, as Adventures 1 and 2 (no challenge cards; the Game Guide's "insert the challenge card" is not used).
-- The rule is built on the robot (OLED picker). With contract 0.6.0 (agreed 2026-12-30, not built yet) the child may also play in the app, and open the mission from either side; without the app the remote plays. While the app plays, the remote does not build rules. The guide's opening of 3.3 (the child's Dodge the Rock program shown as blocks) needs the app and is not here.
+- The rule is built on the robot (OLED picker). With contract 0.6.0 (agreed 2026-12-30) the child may also play in the app, and open the mission from either side; without the app the remote plays. While the app plays, the remote does not build rules. The guide's opening of 3.3 (the child's Dodge the Rock program shown as blocks) needs the app and is not here.
 - The app's Blocks editor closing (CLOSE) does not end an Adventure 3 mission (as for Card Magic).
 - "Different objects" (3.1, 3.3) is asked, not measured.
 - Freeze!: ELXIE shuffles forward and back (1.2 s each way) so it stays in place; the guide only says "ELXIE moves".
@@ -86,10 +81,7 @@ What the robot does with `mission.setRule` now. Only 3.3-3.5 use the app; 3.1 an
 
 ## Open items (from the software team's report, 23 Dec)
 
-- The app cannot send BACK, HAPPY or GO, nor see the 3.4 scene: added in contract 0.6.0, to build.
-- `mission.rule` is not advertised in `device.hello` yet (`RobotApi::missionRules`): an app with contract 0.3.0 refuses a hello with a capability it does not know. Contract 0.6.0: advertise it only to apps that say protocol 1.2.
-- A rule from the app ends a safety wait and makes ELXIE roll without a tap (see The app today). Contract 0.6.0 refuses a rule while ELXIE waits; to fix with it.
-- The app messages are agreed (2026-12-30, contract 0.6.0, [MISSION_RULES.md](../../contracts/product/MISSION_RULES.md)): the app or the robot opens the mission, the app joins, and the robot reports the whole state. **To build in the firmware**; until then The app today above describes the robot.
+- To build: `mission.start`, then the app side of contract 0.6.0.
 - 3.3 opening: save the child's winning 2.6 card program per profile (survives reboot), let the app read it as ordered blocks and replay it once with grid semantics. Decide first vs latest win, and what to do for children who won 2.6 before this existed.
 - ELXIE drives through the Blocks motion service (cliff guard, its own 8 cm stop, lift/tilt, A+B), as Card Magic does, not through the core motion gate.
 - 3.1 and 3.2 roll on after the thing in front has gone (that is the game); the report's "fresh start" per trial would need a tap each time instead. To decide after the robot test.
@@ -107,4 +99,5 @@ To test without winning 1.1-2.6 first, flash `tools\factory\FLASH_HOME_FIRMWARE_
 6. 3.4: a scene ("A monster!"), pick BACK, A, hand in front -> "Solved!", "Another idea?" -> pat, SPIN -> "Good idea!"; two more scenes right on the first try -> 3 stars. A wrong command -> "Not quite!", the same scene. "Clear road": GO, keep the way empty for 3 s.
 7. 3.5: toy behind ELXIE; STOP, A: "Guard 0:00" counting; walk up 3 times -> "caught 3/3"; B before 1:00, BEEP, 3 more -> "2 of 3 stars!"; keep guarding to 1:00 -> 3 stars.
 8. Insert the other child's profile card during a mission -> "Mission ended". Power off and on: stars are kept per child.
-9. Measure: does 18 % roll reliably on your floor? Does the sensor see a hand at 15-20 cm, and a book? Note the values for tuning (`BAT_*` in `blocks_config.h`, distances in `Adventure3Config.h`).
+9. App (3.3-3.5, once it is built): it opens the page by itself; send a rule; switch the phone's Bluetooth off while ELXIE rolls -> it stops, "App lost", A -> rolls on with the remote. Measure how long it rolls before it notices.
+10. Measure: does 18 % roll reliably on your floor? Does the sensor see a hand at 15-20 cm, and a book? Note the values for tuning (`BAT_*` in `blocks_config.h`, distances in `Adventure3Config.h`).

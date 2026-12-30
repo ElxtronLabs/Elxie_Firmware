@@ -24,6 +24,7 @@ void RobotApi::onAppDisconnected()
     lastActivity_ = activity();
     lastOwner_ = owner();
     reasonSet_ = false;
+    blocks::setMissionAppLink(false); // a mission the app played: ELXIE stops, the remote goes on
 }
 
 Activity RobotApi::activity() const
@@ -108,6 +109,10 @@ void RobotApi::loop(bool pairingActive)
         lastActivity_ = act;
         protocol_->notifyActivityChanged(act);
     }
+    blocks::setMissionAppLink(protocol_->appPlaysMissions());
+    mission::RuleMissionView view;
+    if (blocks::takeMissionState(view)) // taken also without an app, which reads the state after its hello
+        protocol_->notifyMission(view);
 }
 
 Companion RobotApi::companion()
@@ -214,10 +219,16 @@ Err RobotApi::setLedColor(uint8_t r, uint8_t g, uint8_t b)
     return e;
 }
 
-// Adventure 3 runs in Blocks mode (Bat Ears): the rule goes there, if a rule mission is open.
-Err RobotApi::setMissionRule(uint8_t action)
+// Adventure 3 runs in Blocks mode (Bat Ears): the app's buttons go there.
+bool RobotApi::ruleMission(mission::RuleMissionView &out) { return blocks::missionState(out); }
+Err RobotApi::joinMission(uint32_t attempt) { return blocks::missionJoin(attempt) ? Err::OK : Err::INVALID_STATE; }
+Err RobotApi::setMissionRule(uint32_t attempt, mission::RuleAction action)
 {
-    return blocks::setSenseRule(action) ? Err::OK : Err::INVALID_STATE;
+    return blocks::missionRule(attempt, (uint8_t)action) ? Err::OK : Err::INVALID_STATE;
+}
+Err RobotApi::missionInput(uint32_t attempt, mission::RuleInput input)
+{
+    return blocks::missionInput(attempt, input) ? Err::OK : Err::INVALID_STATE;
 }
 
 SensorSample RobotApi::sensors()
