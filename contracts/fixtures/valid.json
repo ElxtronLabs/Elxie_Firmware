@@ -1044,10 +1044,12 @@
       "id": "r1",
       "name": "mission.setRule",
       "data": {
+        "attemptId": "41",
         "if": "objectInFront",
         "then": "beep"
       }
-    }
+    },
+    "since": "0.6.0"
   },
   {
     "note": "mission.setRule accepted",
@@ -1067,6 +1069,435 @@
       "v": 1,
       "type": "res",
       "id": "r2",
+      "ok": false,
+      "error": {
+        "code": "INVALID_STATE",
+        "retryable": true
+      }
+    }
+  },
+  {
+    "note": "mission opened on the robot: waiting for the app",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "mission.stateChanged",
+      "data": {
+        "attemptId": "41",
+        "missionId": "3.3",
+        "seq": 1,
+        "player": "none",
+        "phase": "inviting",
+        "rule": null,
+        "scene": null,
+        "anotherIdea": false,
+        "count": 0,
+        "goal": 1,
+        "stars": 0,
+        "guardMs": null,
+        "wait": null,
+        "note": "none"
+      }
+    }
+  },
+  {
+    "note": "mission.join",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "j1",
+      "name": "mission.join",
+      "data": {
+        "attemptId": "41"
+      }
+    }
+  },
+  {
+    "note": "mission.join accepted",
+    "since": "0.6.0",
+    "to": "mission.join",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "j1",
+      "ok": true,
+      "data": {}
+    }
+  },
+  {
+    "note": "mission.join after the attempt ended",
+    "since": "0.6.0",
+    "to": "mission.join",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "j2",
+      "ok": false,
+      "error": {
+        "code": "INVALID_STATE",
+        "retryable": true
+      }
+    }
+  },
+  {
+    "note": "mission.start from the app",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "g1",
+      "name": "mission.start",
+      "data": {
+        "missionId": "3.5",
+        "profileId": "5"
+      }
+    }
+  },
+  {
+    "note": "mission.start opened the mission",
+    "since": "0.6.0",
+    "to": "mission.start",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "g1",
+      "ok": true,
+      "data": {
+        "attemptId": "42"
+      }
+    }
+  },
+  {
+    "note": "mission.start refused: BUSY",
+    "since": "0.6.0",
+    "to": "mission.start",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "g2",
+      "ok": false,
+      "error": {
+        "code": "BUSY",
+        "retryable": true
+      }
+    }
+  },
+  {
+    "note": "mission.start refused: ADVENTURE_LOCKED",
+    "since": "0.6.0",
+    "to": "mission.start",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "g2",
+      "ok": false,
+      "error": {
+        "code": "ADVENTURE_LOCKED",
+        "retryable": false
+      }
+    }
+  },
+  {
+    "note": "mission.start refused: INVALID_PROFILE",
+    "since": "0.6.0",
+    "to": "mission.start",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "g2",
+      "ok": false,
+      "error": {
+        "code": "INVALID_PROFILE",
+        "retryable": false
+      }
+    }
+  },
+  {
+    "note": "mission.getState",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "query",
+      "id": "q9",
+      "name": "mission.getState",
+      "data": {}
+    }
+  },
+  {
+    "note": "mission.getState with a mission open",
+    "since": "0.6.0",
+    "to": "mission.getState",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "q9",
+      "ok": true,
+      "data": {
+        "mission": {
+          "attemptId": "41",
+          "missionId": "3.4",
+          "seq": 12,
+          "player": "app",
+          "phase": "picking",
+          "rule": null,
+          "scene": "monster",
+          "anotherIdea": false,
+          "count": 0,
+          "goal": 3,
+          "stars": 0,
+          "guardMs": null,
+          "wait": null,
+          "note": "none"
+        }
+      }
+    }
+  },
+  {
+    "note": "mission.getState with no rule mission open",
+    "since": "0.6.0",
+    "to": "mission.getState",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "q9",
+      "ok": true,
+      "data": {
+        "mission": null
+      }
+    }
+  },
+  {
+    "note": "mission.setRule with a command added in 0.6.0",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "r3",
+      "name": "mission.setRule",
+      "data": {
+        "attemptId": "41",
+        "if": "objectInFront",
+        "then": "back"
+      }
+    }
+  },
+  {
+    "note": "3.4 scene solved, the longest state",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "mission.stateChanged",
+      "data": {
+        "attemptId": "4294967295",
+        "missionId": "3.4",
+        "seq": 65535,
+        "player": "app",
+        "phase": "result",
+        "rule": "happy",
+        "scene": "clearRoad",
+        "anotherIdea": false,
+        "count": 255,
+        "goal": 255,
+        "stars": 3,
+        "guardMs": 4294967295,
+        "wait": "nobodyThere",
+        "note": "ruleAccepted"
+      }
+    }
+  },
+  {
+    "note": "3.5 on guard",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "mission.stateChanged",
+      "data": {
+        "attemptId": "41",
+        "missionId": "3.5",
+        "seq": 12,
+        "player": "app",
+        "phase": "running",
+        "rule": "beep",
+        "scene": null,
+        "anotherIdea": false,
+        "count": 2,
+        "goal": 3,
+        "stars": 0,
+        "guardMs": 21500,
+        "wait": null,
+        "note": "worked"
+      }
+    }
+  },
+  {
+    "note": "3.3 safety stop",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "mission.stateChanged",
+      "data": {
+        "attemptId": "41",
+        "missionId": "3.3",
+        "seq": 12,
+        "player": "app",
+        "phase": "waiting",
+        "rule": "stop",
+        "scene": null,
+        "anotherIdea": false,
+        "count": 0,
+        "goal": 1,
+        "stars": 0,
+        "guardMs": null,
+        "wait": "tooClose",
+        "note": "none"
+      }
+    }
+  },
+  {
+    "note": "the app was lost, the remote plays on",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "mission.stateChanged",
+      "data": {
+        "attemptId": "41",
+        "missionId": "3.4",
+        "seq": 12,
+        "player": "remote",
+        "phase": "waiting",
+        "rule": "stop",
+        "scene": "monster",
+        "anotherIdea": false,
+        "count": 0,
+        "goal": 3,
+        "stars": 0,
+        "guardMs": null,
+        "wait": "appLost",
+        "note": "none"
+      }
+    }
+  },
+  {
+    "note": "saved: the child has 3 stars",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "mission.stateChanged",
+      "data": {
+        "attemptId": "41",
+        "missionId": "3.4",
+        "seq": 12,
+        "player": "app",
+        "phase": "done",
+        "rule": null,
+        "scene": null,
+        "anotherIdea": false,
+        "count": 3,
+        "goal": 3,
+        "stars": 3,
+        "guardMs": null,
+        "wait": null,
+        "note": "none"
+      }
+    }
+  },
+  {
+    "note": "mission.input goOn",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "i1",
+      "name": "mission.input",
+      "data": {
+        "attemptId": "41",
+        "input": "goOn"
+      }
+    }
+  },
+  {
+    "note": "mission.input changeRule",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "i1",
+      "name": "mission.input",
+      "data": {
+        "attemptId": "41",
+        "input": "changeRule"
+      }
+    }
+  },
+  {
+    "note": "mission.input yes",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "i1",
+      "name": "mission.input",
+      "data": {
+        "attemptId": "41",
+        "input": "yes"
+      }
+    }
+  },
+  {
+    "note": "mission.input no",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "i1",
+      "name": "mission.input",
+      "data": {
+        "attemptId": "41",
+        "input": "no"
+      }
+    }
+  },
+  {
+    "note": "mission.input leave",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "i1",
+      "name": "mission.input",
+      "data": {
+        "attemptId": "41",
+        "input": "leave"
+      }
+    }
+  },
+  {
+    "note": "mission.input accepted",
+    "since": "0.6.0",
+    "to": "mission.input",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "i1",
+      "ok": true,
+      "data": {}
+    }
+  },
+  {
+    "note": "mission.input that does not fit the phase",
+    "since": "0.6.0",
+    "to": "mission.input",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "i2",
       "ok": false,
       "error": {
         "code": "INVALID_STATE",
