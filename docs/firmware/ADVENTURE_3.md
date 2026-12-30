@@ -67,7 +67,8 @@ Messages, phases and safety rules: [MISSION_RULES.md](../../contracts/product/MI
 - While the app plays, the remote's picker is off. B, A + B, the pat and A to go on or answer work. A held 1 s in the picker (`BAT_TAKE_MS`) = the remote plays.
 - App lost while a rule runs: ELXIE stops at once, "App lost", tap or A goes on with the remote. The stars stay. The app can join again in the picker or while ELXIE waits.
 - The condition is always "something within 20 cm in front": no distance choice, no touch condition, no choice of face.
-- Not built yet: `mission.start` (opening the mission from the app), and the app itself.
+- The app plays 3.3–3.5 once they are started on ELXIE; not yet tried with the robot.
+- Not built yet: `mission.start` (opening the mission from the app).
 
 ## Decisions (to review)
 

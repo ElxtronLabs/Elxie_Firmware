@@ -1,6 +1,6 @@
 # Missions 3.3-3.5 from the app (contract 0.6.0)
 
-> Status: agreed 2026-12-30. In the firmware except `mission.start` (answers `UNKNOWN_COMMAND`), host-tested, not yet tried on the robot. Not in the app yet.
+> Status: agreed 2026-12-30. In the firmware except `mission.start` (answers `UNKNOWN_COMMAND`), host-tested, not yet tried on the robot. The app plays the mission except `mission.start`.
 
 *Teach ELXIE to Stop* (3.3), *Silly Rules* (3.4) and *Treasure Guard* (3.5) can be played with the app or with the remote. **The robot runs the game either way**: rules, triggers, stars and saving are the same, and the app is a second set of buttons and a second screen. The game itself: `docs/firmware/ADVENTURE_3.md`. Fields and errors: [messages.json](messages.json).
 
