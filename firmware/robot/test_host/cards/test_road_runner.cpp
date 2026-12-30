@@ -43,9 +43,10 @@ Motion motion;
 static float followPct = 0;
 uint32_t Motion::followLine(float speed, float) { followPct = speed; outL_ = outR_ = speed; mode_ = FOLLOW; return ++token_; }
 static road::Mode followMode = road::Mode::ANY;
-uint32_t Motion::followRoad(float speed, float, float mmPerS, road::Mode mode) { assert(mmPerS > 0); followMode = mode; road_.start(speed, mmPerS, mode); return followLine(speed, 0); }
+uint32_t Motion::followRoad(float speed, float, float mmPerS, road::Mode mode, bool) { assert(mmPerS > 0); followMode = mode; road_.start(speed, mmPerS, mode); return followLine(speed, 0); }
 uint32_t Motion::surfaceCheck() { surface_.start(S().yaw); mode_ = SURFACE; return ++token_; }
-namespace gridcmd { bool stepParams(float*, float*, uint8_t* pct) { *pct = GRID_SPEED_DEFAULT; return false; } }  // speed not calibrated
+namespace battery { uint16_t nowMv() { return 7700; } uint16_t packMv() { return 7700; } }
+namespace gridcmd { bool stepParams(float* mmps, float*, uint8_t* pct) { *pct = 35; *mmps = 433; return true; } }  // a real robot: 9 cm/s is 7 %
 void Motion::stop() { outL_ = outR_ = 0; mode_ = IDLE; ++token_; }
 
 struct Store : mission::ProfilePort, mission::ProgressPort {
@@ -76,10 +77,11 @@ static void see(int n) {  // n sensors on black in the middle (0 = no line, 8 = 
 static void online() { see(2); }
 static bool following() { return motion.mode_ == Motion::FOLLOW && motion.outL_ > 0; }
 static bool left = false;
+static int tapeRaw = 3500;  // black tape; the printed mat 2700
 static bool tape = true, turns = true;  // for the surface check: a tape under ELXIE; the wheels turn it
 static void sweep() {  // one tick of the surface check, on a light wooden table
   uint16_t raw[8];
-  for (int i = 0; i < 8; ++i) raw[i] = tape && fabsf((i - 3.5f) * 10 - S().yaw * 0.8f) < 9 ? 3500 : 2400;
+  for (int i = 0; i < 8; ++i) raw[i] = tape && fabsf((i - 3.5f) * 10 - S().yaw * 0.8f) < 9 ? tapeRaw : tapeRaw - 1100;
   const road::Output o = motion.surface_.update(S().yaw, raw, 10);
   motion.outL_ = o.left;
   motion.outR_ = o.right;
@@ -118,7 +120,7 @@ static void follow_the_line() {
   openMission(16);
   assert(lastBig == "Pat to go");
   tap();
-  assert(following() && followPct == GRID_SPEED_DEFAULT / 2);  // half of Adventure 2's speed
+  assert(following() && followPct == 7);
   step(1500);
   see(8);  // a corner or a T is no finish pad, however slowly ELXIE crosses it
   step(500);
@@ -191,7 +193,7 @@ static void lifted_reads_black() {  // lifted, the sensors may see "black" inste
 static void round_and_round() {
   openMission(17);
   tap();
-  assert(following() && followMode == road::Mode::CIRCLE && followPct == GRID_SPEED_DEFAULT / 2);  // the same base speed, no corners
+  assert(following() && followMode == road::Mode::CIRCLE && followPct == 7);  // the same base speed, no corners
   rate = 45;  // 8 s a lap
   step(8200);
   assert(lastBig == "Well done!");
@@ -257,7 +259,7 @@ static void road_repair() {
   assert(following());
   assert(followMode == road::Mode::ANY);
   see(8);  // the finish pad
-  step(600);  // 6 cm of black at the base speed
+  step(900);  // 6 cm of black at the base speed
   assert(!following());
   step(4000);
   assert(store.best[18] == 0 && !left);  // * earned, the attempt goes on for the bonus
@@ -276,7 +278,7 @@ static void my_road_trip_with_three_curves() {
   }
   rate = 0; step(1000);
   see(8);  // the finish pad
-  step(600);  // 6 cm of black at the base speed
+  step(900);  // 6 cm of black at the base speed
   step(6500);
   assert(store.best[21] == 2 && left);
   printf("4.7 My Road Trip: ** saved (3 curves), the Licence\n");
@@ -301,7 +303,7 @@ static void toll_gate() {
   }
   rate = 0; step(1000);
   see(8);
-  step(600);  // 6 cm of black at the base speed
+  step(900);  // 6 cm of black at the base speed
   step(6500);
   assert(store.best[21] == 3 && left);
   printf("4.7 My Road Trip: *** saved (toll gate, 1 + 2 curves)\n");
@@ -406,7 +408,11 @@ static void surface_check() {
   tap(); step(3000);
   assert(!following() && !checking() && lastBig == "I can't see");
   tape = true; turns = false;
-  tap(); step(2000);
+  S().batteryPct = 0;
+  tap(); step(4500);
+  assert(!following() && !checking() && lastBig == "Battery empty!");
+  S().batteryPct = 60;
+  tap(); step(4500);
   assert(!following() && !checking() && lastBig == "I can't turn");
   turns = true;
   S().yaw = 0;

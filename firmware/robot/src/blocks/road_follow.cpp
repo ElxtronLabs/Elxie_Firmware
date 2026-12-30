@@ -41,7 +41,9 @@ View look(const uint8_t line[8]) {
 }
 
 void Follower::start(float speedPct, float mmPerS, Mode mode) {
+  const float learned = learned_;
   *this = Follower();
+  learned_ = learned;
   mode_ = mode;
   speed_ = speedPct;
   mmPerS_ = guess_ = mmPerS;
@@ -50,26 +52,16 @@ void Follower::start(float speedPct, float mmPerS, Mode mode) {
 void Follower::beginTurn(const Input& in) {
   yaw0_ = in.yaw;
   second_ = false;
-  checkYaw_ = sideYaw_ = in.yaw;
-  checkMs_ = 0;
-  boost_ = 0;
+  backs_ = 0;
+  sideYaw_ = in.yaw;
+  turner_.begin(in.yaw);
   enter(Phase::TURN);
 }
 
-// Turn on the spot (dir +1 = left) at base %, with more power while ELXIE does not get round.
-Output Follower::spin(const Input& in, int8_t dir, float base) {
+// Turn on the spot (dir +1 = left), see road_turn.h.
+Output Follower::spin(const Input& in, int8_t dir) {
   if (!in.yawOk) return {-ROAD_TURN_BLIND_PCT * dir, ROAD_TURN_BLIND_PCT * dir};
-  checkMs_ += in.dtMs;
-  if (checkMs_ >= ROAD_TURN_CHECK_MS) {
-    const float dps = (in.yaw - checkYaw_) * dir * 1000.0f / checkMs_;
-    if (dps < ROAD_TURN_SLOW_DPS) boost_ += 10;
-    else if (dps > ROAD_TURN_FAST_DPS) boost_ -= 10;
-    boost_ = clampPct(boost_, 0, ROAD_TURN_BOOST_PCT - ROAD_TURN_MIN_PCT);
-    checkYaw_ = in.yaw;
-    checkMs_ = 0;
-  }
-  const float pct = clampPct(clampPct(base, ROAD_TURN_MIN_PCT, TURN_MAX_SPEED) + boost_, 0, ROAD_TURN_BOOST_PCT);
-  return {-pct * dir, pct * dir};
+  return turner_.update(in.yaw, dir, in.dtMs, ROAD_CORNER_DPS);
 }
 
 // The wheel on the outside of the bend faster, the inside one slower, by how far the tape is off the middle.
@@ -77,21 +69,36 @@ Output Follower::centre(const Input& in) {
   if (in.seen) {
     lastPos_ = in.position;
     searching_ = false;
-  } else if (branchSide_ != 0 && mm_ < 2 * ROAD_AXLE_MM) {
+  } else if (branchSide_ != 0 && !(turnSide_ && fabsf(lastPos_) >= ROAD_CIRCLE_SIDE) && mm_ < 2 * ROAD_AXLE_MM) {
     lastPos_ = branchSide_;  // it seemed to go on past a branch but ended: a hairpin, the branch was the road
   }
   if (!in.seen && fabsf(lastPos_) >= ROAD_CIRCLE_SIDE) {  // a sharp bend: the tape slipped off this end
     if (!searching_) {
       searching_ = true;
-      checkYaw_ = in.yaw;
-      checkMs_ = 0;
-      boost_ = 0;
+      turner_.begin(in.yaw);
     }
     trackMm_ = 0;  // coming back onto the tape at a slant is no branch
-    return spin(in, lastPos_ < 0 ? 1 : -1, ROAD_TURN_MIN_PCT);
+    return spin(in, lastPos_ < 0 ? 1 : -1);
   }
-  const float corr = ROAD_CIRCLE_STEER * lastPos_ / 100.0f;
-  return {clampPct(speed_ + corr, 0, MOTOR_MAX_SPEED), clampPct(speed_ - corr, 0, MOTOR_MAX_SPEED)};
+  // Gentle for a tape a little off the middle, full strength at the end of the bar. The gyro damps the swing: only
+  // turning faster or slower than the road itself does counts.
+  const float e = lastPos_ / 100.0f;
+  float corr = ROAD_CIRCLE_STEER * cruise_ * e * (ROAD_STEER_SOFT + (1 - ROAD_STEER_SOFT) * fabsf(e));
+  if (in.yawOk && in.dtMs > 0) {
+    if (!yawsSet_) for (float& y : yaws_) y = in.yaw;
+    yawsSet_ = true;
+    for (int i = 5; i > 0; --i) yaws_[i] = yaws_[i - 1];
+    yaws_[0] = in.yaw;
+    const float dt = in.dtMs / 1000.0f, dps = (yaws_[0] - yaws_[5]) / (5 * dt);
+    bend_ += (dps - bend_) * dt / ROAD_STEER_BEND_S;
+    const bool straightOn = in.seen && fabsf(lastPos_) <= ROAD_CRUISE_POS && fabsf(bend_) <= ROAD_CRUISE_DPS && fabsf(dps) <= 2 * ROAD_CRUISE_DPS;
+    straightMs_ = straightOn ? straightMs_ + in.dtMs : 0;
+    cruise_ += straightMs_ >= ROAD_CRUISE_MS ? (ROAD_CRUISE - 1) * dt / ROAD_CRUISE_UP_S : (straightOn ? 0 : -(ROAD_CRUISE - 1) * dt / ROAD_CRUISE_DOWN_S);
+    cruise_ = clampPct(cruise_, 1, ROAD_CRUISE);
+    corr += clampPct((dps - bend_) * ROAD_STEER_DAMP, -ROAD_STEER_DAMP_MAX, ROAD_STEER_DAMP_MAX);  // + = turning left: steer right
+  }
+  const float v = speed_ * cruise_;
+  return {clampPct(v + corr, 0, MOTOR_MAX_SPEED), clampPct(v - corr, 0, MOTOR_MAX_SPEED)};
 }
 
 Output Follower::update(const Input& in) {
@@ -103,7 +110,12 @@ Output Follower::update(const Input& in) {
   phaseMs_ += in.dtMs;
   mm_ += moved;
   trackMm_ += moved;
-  const Output straight{speed_, speed_};
+  odo_ += moved;
+  for (uint8_t i = 0; i < 8; ++i)
+    if ((in.black & ~was_) & (1u << i)) on_[i] = odo_;
+  was_ = in.black;
+  if (phase_ > Phase::LOOK) cruise_ = 1;  // slowly into a corner: it stops in the right place
+  const Output straight{speed_ * cruise_, speed_ * cruise_};
 
   if (mode_ == Mode::CIRCLE) return centre(in);
 
@@ -158,6 +170,7 @@ Output Follower::update(const Input& in) {
       if (lookMm_ < ROAD_LOOK_MM) return straight;
       if (ahead_ >= 2) {
         decide(Choice::STRAIGHT);
+        turnSide_ = false;
         branchSide_ = left_ == right_ ? 0 : (left_ ? -100 : 100);
         enter(Phase::TRACK);
         return straight;
@@ -165,38 +178,59 @@ Output Follower::update(const Input& in) {
       const bool t = left_ && right_;
       sign_ = t ? (ROAD_T_LEFT ? 1 : -1) : (left_ ? 1 : -1);
       decide(t ? (sign_ > 0 ? Choice::T_LEFT : Choice::T_RIGHT) : (sign_ > 0 ? Choice::LEFT : Choice::RIGHT));
+      const uint8_t end = sign_ > 0 ? 0 : 7, next = sign_ > 0 ? 1 : 6, third = sign_ > 0 ? 2 : 5;
+      square_ = t || fabsf(on_[end] - on_[next]) <= ROAD_SQUARE_MM || fabsf(on_[end] - on_[third]) <= 2 * ROAD_SQUARE_MM;
       left_ = t;  // both kept: the other way is worth a try
       right_ = t;
+      rollTo_ = ROAD_AXLE_MM + learned_;
+      rolls_ = 0;
       enter(Phase::ROLL);
       return straight;
     }
 
     case Phase::ROLL:  // the wheels over the corner
-      if (mm_ < ROAD_AXLE_MM && phaseMs_ < ROAD_ROLL_MAX_MS) return straight;
+      if (mm_ < rollTo_ && phaseMs_ < ROAD_ROLL_MAX_MS) return straight;
       enter(Phase::PAUSE);
       return {};
 
     case Phase::PAUSE:
-      if (phaseMs_ >= ROAD_PAUSE_MS) beginTurn(in);
+      if (phaseMs_ >= ROAD_PAUSE_MS) {
+        if (rolls_ == 0) {
+          beginTurn(in);
+        } else {  // go on with the turn
+          sideYaw_ = in.yaw;
+          turner_.begin(in.yaw);
+          enter(Phase::TURN);
+        }
+      }
       return {};
 
     case Phase::TURN: {
       const float turned = in.yawOk ? (in.yaw - yaw0_) * sign_ : 0;  // from the first heading, this way
       turned_ = turned;
       const bool mid = in.black & 0x18;  // the two middle sensors
-      const bool found = in.yawOk ? (turned >= ROAD_TURN_MIN_DEG && mid) || (turned >= ROAD_TURN_ANY_DEG && in.black)
+      const bool found = in.yawOk ? (turned >= (square_ ? ROAD_SQUARE_MIN_DEG : ROAD_TURN_MIN_DEG) && mid) || (turned >= ROAD_TURN_ANY_DEG && in.black)
                                   : phaseMs_ >= ROAD_TURN_BLIND_MS * (second_ ? 3u : 1u) && mid;
       if (found) {
         enter(Phase::SETTLE);
+        return {};
+      }
+      // A square corner, and its road is under the middle too soon: ELXIE turned before it got there. The road is
+      // right under the bar, so roll on by the bar's distance to the wheels, then finish the turn on the road.
+      if (square_ && in.yawOk && mid && turned >= ROAD_TURN_MIN_DEG && rolls_ < 2 && !second_) {
+        ++rolls_;
+        mm_ = 0;
+        rollTo_ = GRID_SENSOR_OFFSET_MM;
+        enter(Phase::ROLL);
         return {};
       }
       if (turned >= ROAD_TURN_MAX_DEG || phaseMs_ >= ROAD_TURN_MAX_MS * (second_ ? 2u : 1u)) {
         if (left_ && right_ && !second_) {  // a T: the other way
           second_ = true;
           sign_ = (int8_t)-sign_;
-          phaseMs_ = checkMs_ = 0;
-          checkYaw_ = sideYaw_ = in.yaw;
-          boost_ = 0;
+          phaseMs_ = 0;
+          sideYaw_ = in.yaw;
+          turner_.begin(in.yaw);
           decide(sign_ > 0 ? Choice::T_LEFT : Choice::T_RIGHT);
           return {};
         }
@@ -208,19 +242,26 @@ Output Follower::update(const Input& in) {
         enter(Phase::LOST);
         return {};
       }
-      return spin(in, sign_, TURN_KP * (90.0f - turned));
+      return spin(in, sign_);
     }
 
     case Phase::SETTLE:
       if (phaseMs_ < ROAD_PAUSE_MS) return {};
       if (in.yawOk) turned_ = (in.yaw - yaw0_) * sign_;
       trackMm_ = 0;
-      if (in.black) {
+      if (square_ && in.black && rolls_ == 0 && backs_ == 0 && fabsf(turned_ - 90) < 15) {  // + = came out past the road
+        const float past = -sign_ * in.position * ROAD_BAR_HALF_MM / 100.0f;
+        learned_ = clampPct(learned_ - ROAD_LEARN * past, -ROAD_LEARN_MAX_MM, ROAD_LEARN_MAX_MM);
+      }
+      if (in.black || backs_ >= 2) {  // not back and forth for ever: following looks for the road too
+        turnSide_ = true;
+        branchSide_ = sign_ > 0 ? -100 : 100;  // stopped too soon and the road slips away: go on turning that way
+        mm_ = 0;
         enter(Phase::TRACK);
       } else {  // turned on past it while stopping
-        checkYaw_ = sideYaw_ = in.yaw;
-        checkMs_ = 0;
-        boost_ = 0;
+        sideYaw_ = in.yaw;
+        turner_.begin(in.yaw);
+        ++backs_;
         enter(Phase::BACK);
       }
       return {};
@@ -234,7 +275,7 @@ Output Follower::update(const Input& in) {
         enter(Phase::LOST);
         return {};
       }
-      return spin(in, (int8_t)-sign_, ROAD_TURN_MIN_PCT);
+      return spin(in, (int8_t)-sign_);
 
     case Phase::LOST:
       return {};

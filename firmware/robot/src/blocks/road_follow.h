@@ -17,6 +17,8 @@
 #pragma once
 #include <stdint.h>
 
+#include "road_turn.h"
+
 namespace road {
 
 enum class Phase : uint8_t { TRACK, BRANCH, LOOK, ROLL, PAUSE, TURN, SETTLE, BACK, LOST };
@@ -45,10 +47,6 @@ struct Input {
   float outLeft = 0, outRight = 0;  // what the wheels got last tick, %
   uint32_t dtMs = 0;
 };
-struct Output {
-  float left = 0, right = 0;  // %
-};
-
 class Follower {
  public:
   // mmPerS: how fast ELXIE goes at speedPct.
@@ -61,6 +59,11 @@ class Follower {
   // Between the branch and the new road: seeing no line (or a wide one) is expected here.
   bool turning() const { return phase_ >= Phase::ROLL && phase_ <= Phase::BACK; }
   float mmPerS() const { return mmPerS_; }  // measured on the tapes crossed so far
+  bool walking() const { return turner_.walking(); }
+  void setWalking(bool w) { turner_.setWalking(w); }  // the surface check already had to
+  float cruise() const { return cruise_; }
+  float mmPerSNow() const { return mmPerS_ * cruise_; }  // faster on a straight road
+  float learnedMm() const { return learned_; }
   bool stuck() const { return stuck_; }  // LOST because the wheels could not turn ELXIE
   Choice lastChoice() const { return choice_; }
   float turnedDeg() const { return turned_; }   // the last turn, + = the way it chose
@@ -71,13 +74,16 @@ class Follower {
   void decide(Choice c) { choice_ = c; ++choices_; }
   void beginTurn(const Input& in);
   Output centre(const Input& in);
-  Output spin(const Input& in, int8_t dir, float base);
+  Output spin(const Input& in, int8_t dir);
   Phase phase_ = Phase::TRACK;
   Choice choice_ = Choice::NONE;
   uint8_t choices_ = 0;
   Mode mode_ = Mode::ANY;
   bool searching_ = false;
   float branchSide_ = 0;  // the last branch passed was on this side (-100 left, 100 right, 0 none or both)
+  float yaws_[6] = {}, bend_ = 0;  // recent headings; how fast the road itself turns (deg/s, slow average)
+  bool yawsSet_ = false;
+  bool turnSide_ = false;  // branchSide_ is the way of the last turn: the tape seen leaving at an end tells more
   float lastPos_ = 0;   // where the tape was last seen
   float speed_ = 0, mmPerS_ = 0;
   float mm_ = 0;        // driven since the branch's leading edge
@@ -89,9 +95,17 @@ class Follower {
   int8_t sign_ = 1;     // turn direction, +1 = left
   bool second_ = false; // T: the other way
   float yaw0_ = 0;      // heading when the first turn began
-  float boost_ = 0;     // extra turn power while the wheels don't get ELXIE round
-  float checkYaw_ = 0, sideYaw_ = 0;  // heading at the last power check / when this way began
-  uint32_t checkMs_ = 0;
+  Turner turner_;
+  float odo_ = 0, on_[8] = {};  // mm driven; where each sensor last came onto black
+  uint8_t was_ = 0;
+  float cruise_ = 1;     // times speed_ now
+  uint32_t straightMs_ = 0;
+  float learned_ = 0;    // mm to roll more (+) or less before a corner, kept from run to run
+  float rollTo_ = 0;     // ROLL ends when mm_ gets here
+  uint8_t rolls_ = 0;    // rolled on in the middle of this turn
+  bool square_ = false;  // this corner is square, not a bend
+  uint8_t backs_ = 0;   // turned back for a road that slipped away, this corner
+  float sideYaw_ = 0;   // heading when this way began
   bool stuck_ = false;
   float guess_ = 0;       // mmPerS_ at the start
   float bandEffMs_ = 0;   // time over the branch, weighted by the wheels' real output

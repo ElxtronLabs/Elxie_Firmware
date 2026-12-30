@@ -82,10 +82,11 @@ uint32_t Motion::followLine(float speed, float secs) {
   return newJob(FOLLOW);
 }
 
-uint32_t Motion::followRoad(float speed, float secs, float mmPerS, road::Mode mode) {
+uint32_t Motion::followRoad(float speed, float secs, float mmPerS, road::Mode mode, bool walk) {
   speed_ = clampSpeed(fabsf(speed));
   endMs_ = millis() + (uint32_t)(constrain(secs, 0.0f, 600.0f) * 1000.0f);
   road_.start(speed_, mmPerS, mode);
+  road_.setWalking(walk);
   push_.start();
   roadPos_ = 0;
   return newJob(ROAD);
@@ -288,5 +289,5 @@ void Motion::update(uint32_t dtMs) {
   outR_ = ramp(outR_, tr);
 
   if (outL_ == 0 && outR_ == 0 && (int32_t)(brakeUntil_ - now) > 0) motors::brake();
-  else motors::write(outL_, outR_);
+  else motors::write(outL_, outR_, mode_ == ROAD || mode_ == SURFACE ? power_ : 1.0f);
 }

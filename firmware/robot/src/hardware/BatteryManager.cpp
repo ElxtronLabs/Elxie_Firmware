@@ -8,6 +8,13 @@ static uint8_t g_percent = 0;
 
 namespace battery {
 uint16_t packMv() { return g_packMv; }
+uint16_t nowMv()
+{
+    uint32_t sum = 0;
+    for (int i = 0; i < 4; ++i)
+        sum += analogReadMilliVolts(PIN_BATTERY);
+    return (uint16_t)(sum / 4.0f * (BATT_R_TOP_OHM + BATT_R_BOTTOM_OHM) / BATT_R_BOTTOM_OHM * BATT_CAL);
+}
 uint8_t percent() { return g_percent; }
 }  // namespace battery
 

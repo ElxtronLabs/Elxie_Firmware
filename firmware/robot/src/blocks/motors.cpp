@@ -19,7 +19,7 @@ static const Motor kLeft = {PIN_MOTOR_L_PWM, PIN_MOTOR_L_IN1, PIN_MOTOR_L_IN2, M
 static const Motor kRight = {PIN_MOTOR_R_PWM, PIN_MOTOR_R_IN1, PIN_MOTOR_R_IN2, MOTOR_A_INVERT != 0};
 static const int kStby = PIN_MOTOR_STBY;
 
-static void drive(const Motor& m, float pct) {
+static void drive(const Motor& m, float pct, float power) {
   float mag = fabsf(pct);
   if (mag < 1.0f) {  // coast
     analogWrite(m.pwm, 0);
@@ -32,6 +32,7 @@ static void drive(const Motor& m, float pct) {
   const bool isLeft = (&m == &kLeft);
   frac *= pct > 0 ? (isLeft ? MOTOR_TRIM_LEFT_FWD : MOTOR_TRIM_RIGHT_FWD)
                   : (isLeft ? MOTOR_TRIM_LEFT_REV : MOTOR_TRIM_RIGHT_REV);
+  frac *= power;
   if (frac > 1.0f) frac = 1.0f;
   const bool fwd = (pct > 0) != m.invert;
   digitalWrite(m.in1, fwd ? HIGH : LOW);
@@ -51,10 +52,10 @@ void begin() {
   analogWrite(kRight.pwm, 0);
 }
 
-void write(float leftPct, float rightPct) {
+void write(float leftPct, float rightPct, float power) {
   digitalWrite(kStby, HIGH);
-  drive(kLeft, leftPct);
-  drive(kRight, rightPct);
+  drive(kLeft, leftPct, power);
+  drive(kRight, rightPct, power);
 }
 
 void release() {

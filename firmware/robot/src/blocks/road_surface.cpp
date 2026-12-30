@@ -14,9 +14,10 @@ void SurfaceCheck::start(float yaw) {
   n_ = from_ = to_ = 0;
   leg_ = 0;
   noTurn_ = false;
-  yaw0_ = checkYaw_ = yaw;
-  boost_ = 0;
-  legMs_ = checkMs_ = 0;
+  yaw0_ = yaw;
+  turner_ = Turner();
+  turner_.begin(yaw);
+  legMs_ = 0;
   pauseMs_ = 0;
 }
 
@@ -32,17 +33,15 @@ Output SurfaceCheck::update(float yaw, const uint16_t raw[8], uint32_t dtMs) {
       ++leg_;
       if (leg_ == 1) from_ = n_;
       if (leg_ == 2) to_ = n_;
-      legMs_ = checkMs_ = 0;
-      checkYaw_ = yaw;
-      boost_ = 0;
+      legMs_ = 0;
+      turner_.begin(yaw);
     }
     return {};
   }
   static const float kTarget[3] = {ROAD_SURFACE_DEG, -ROAD_SURFACE_DEG, 0};
   const float dir = leg_ == 1 ? -1.0f : 1.0f;  // + = left
   legMs_ += dtMs;
-  checkMs_ += dtMs;
-  if ((yaw0_ + kTarget[leg_] - yaw) * dir <= ROAD_SURFACE_COAST_DEG) {
+  if ((yaw0_ + kTarget[leg_] - yaw) * dir <= (turner_.walking() ? ROAD_SURFACE_WALK_COAST_DEG : ROAD_SURFACE_COAST_DEG)) {
     pauseMs_ = ROAD_PAUSE_MS;
     return {};
   }
@@ -51,16 +50,7 @@ Output SurfaceCheck::update(float yaw, const uint16_t raw[8], uint32_t dtMs) {
     leg_ = 3;
     return {};
   }
-  if (checkMs_ >= ROAD_TURN_CHECK_MS) {  // more power while ELXIE does not get round, as in a corner
-    const float dps = (yaw - checkYaw_) * dir * 1000.0f / checkMs_;
-    if (dps < ROAD_TURN_SLOW_DPS) boost_ += 10;
-    else if (dps > ROAD_TURN_FAST_DPS) boost_ -= 10;
-    boost_ = std::max(0.0f, std::min(boost_, ROAD_TURN_BOOST_PCT - ROAD_TURN_MIN_PCT));
-    checkYaw_ = yaw;
-    checkMs_ = 0;
-  }
-  const float pct = ROAD_TURN_MIN_PCT + boost_;
-  return {-pct * dir, pct * dir};
+  return turner_.update(yaw, (int)dir, dtMs);
 }
 
 SurfaceResult SurfaceCheck::result(const uint16_t savedWhite[8], const uint16_t savedBlack[8], Surface* out) {

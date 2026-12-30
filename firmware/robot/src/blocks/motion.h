@@ -22,7 +22,7 @@ class Motion {
   uint32_t moveUntil(bool forward, float speed, uint8_t until);  // 1 obstacle, 2 line, 3 edge
   uint32_t followLine(float speed, float secs);                    // secs 0 = until a junction
   // Follow a road round corners and over junctions (Adventure 4): see road_follow.h
-  uint32_t followRoad(float speed, float secs, float mmPerS, road::Mode mode);
+  uint32_t followRoad(float speed, float secs, float mmPerS, road::Mode mode, bool walk = false);  // walk: turn with one wheel at a time
   const road::Follower& roadState() const { return road_; }
   float roadExtra() const { return push_.extra(); }  // % more power, as ELXIE was stuck
   // Turn a little left and right over the road, to learn the table and the tape (Adventure 4). Needs the gyro.
@@ -32,6 +32,7 @@ class Motion {
   // One grid square forward (or the speed calibration run), lines + calibrated speed: see grid_step.h
   uint32_t gridStep(float mmPerS, float trimMm, bool calibrate, uint8_t speedPct);
   const grid::Step& gridState() const { return grid_; }
+  void setPower(float p) { power_ = p; }  // corrects for the battery, 1 = as is
   void setBrakeOnStop(bool brake) { brakeOnStop_ = brake; }
   void stop();
   void emergencyStop();
@@ -62,6 +63,7 @@ class Motion {
   road::Follower road_;
   road::Push push_;
   road::SurfaceCheck surface_;
+  float power_ = 1;
   float roadPos_ = 0;  // where the road was last seen
 };
 

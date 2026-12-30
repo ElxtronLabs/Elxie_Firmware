@@ -61,11 +61,11 @@ static void check(const Case& c) {
   int bad = 0, n = 0, wrongBefore = 0;
   for (float pitch : {8.0f, 10.0f, 12.0f})
     for (float x0 : {-12.0f, 0.0f, 12.0f})
-      for (float stall : {35.0f, 65.0f})
+      for (float stall : {35.0f, 65.0f, 85.0f, 200.0f})
         for (float speed : {0.7f, 1.0f, 1.4f}) {
           const Table t{c, pitch, x0 + c.off};
           static road::SurfaceCheck s;
-          float h = 0, w = 0, outR = 0, most = 0;
+          float h = 0, w = 0, outL = 0, outR = 0, most = 0;
           int ms = 0;
           s.start(0);
           for (; !s.done() && ms < 10000; ms += 10) {
@@ -75,7 +75,12 @@ static void check(const Case& c) {
             const float st = MOTOR_RAMP_PER_S * 0.01f;  // as Motion::update
             if (o.right == 0 || o.right * outR < 0) outR = 0;
             outR = o.right > outR ? fminf(o.right, outR + st) : fmaxf(o.right, outR - st);
-            w += ((fabsf(outR) < stall ? 0 : outR * 3.6f * speed) - w) * 0.2f;
+            const float lt = o.left;
+            if (lt == 0 || lt * outL < 0) outL = 0;
+            outL = lt > outL ? fminf(lt, outL + st) : fmaxf(lt, outL - st);
+            const bool one = s.walking() && (outL == 0) != (outR == 0);  // the mat: only one wheel at a time turns ELXIE
+            const float turn = stall > 100 ? (one && fabsf(outR - outL) >= 60 ? (outR - outL) * 1.1f * speed : 0) : fabsf(outR - outL) / 2 < stall * (one ? 0.5f : 1) ? 0 : (outR - outL) * 1.8f * speed;
+            w += (turn - w) * 0.2f;
             h += w * 0.01f;
             most = fmaxf(most, fabsf(h));
           }
@@ -83,11 +88,11 @@ static void check(const Case& c) {
           for (int i = 0; i < 8; ++i) { sw[i] = (uint16_t)kMatWhite[i]; sb[i] = (uint16_t)kMatBlack[i]; }
           road::Surface f{};
           const SurfaceResult r = s.result(sw, sb, &f);
-          bool ok = r == c.want && ms < 4000 && most < 60 && fabsf(h) < 15;
+          bool ok = r == c.want && ms < 9000 && most < 60 && fabsf(h) < 15;
           if (r == SurfaceResult::OK)
             for (int i = 0; i < 8; ++i) {
               for (float x = 0; x < 14; x += 1) ok &= pct(t.table(i, x, 0), f.white[i], f.black[i]) <= ROAD_CIRCLE_FLOOR;
-              ok &= pct((*c.tape)[i], f.white[i], f.black[i]) >= 65;
+              ok &= pct((*c.tape)[i], f.white[i], f.black[i]) >= 58;  // 50 (LINE_THRESHOLD) is black
               wrongBefore += pct(t.table(i, 0, 0), sw[i], sb[i]) >= ROAD_LINE_FLOOR;
             }
           ++n;
@@ -125,7 +130,7 @@ int main() {
   for (; !s.done() && ms < 10000; ms += 10) s.update(0, raw, 10);
   road::Surface f;
   ++runs;
-  if (s.result(raw, raw, &f) != SurfaceResult::NO_TURN || ms > 2000) { ++fails; printf("  stuck FAILED\n"); }
+  if (s.result(raw, raw, &f) != SurfaceResult::NO_TURN || ms > 5000) { ++fails; printf("  stuck FAILED\n"); }
   if (fails) { printf("surface check: %d of %d runs FAILED\n", fails, runs); return 1; }
   printf("surface check tests passed (%d runs)\n", runs);
 }

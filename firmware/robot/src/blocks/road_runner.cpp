@@ -3,6 +3,7 @@
 #include <math.h>
 #include <stdio.h>
 
+#include "../hardware/BatteryLevel.h"
 #include "../games/missions/MissionRunner.h"
 #include "../games/missions/adventure4/Adventure4Config.h"
 #include "blocks_config.h"
@@ -44,6 +45,7 @@ static const Info kInfo[7] = {
 };
 static const char* const kSpeedName[4] = {"-", "Slow", "Medium", "Fast"};
 static const uint8_t kSpeedPct[4] = {0, ROAD_SPEED_SLOW, ROAD_SPEED_MEDIUM, ROAD_SPEED_FAST};
+static bool g_walk = false;  // it had to turn with one wheel at a time there
 
 enum State : uint8_t { OFF, NOTICE, PREP, READY, CHECK, RUN, AFTER, ASK, DONE };
 static State g_state = OFF;
@@ -164,12 +166,22 @@ static bool corners() { return !pickSpeed(); }
 static road::Mode roadMode() { return g_index == 1 ? road::Mode::CIRCLE : road::Mode::ANY; }
 static bool hasPad() { return g_index == 2 || g_index == 3 || g_index == 6; }  // 4.3, 4.4, 4.7 end on a finish pad
 
-static uint8_t speedPct() {  // the picked speed, or Adventure 2's (gridcal speed, else GRID_SPEED_DEFAULT) x ROAD_BASE_SPEED
+static uint8_t speedPct() {  // the picked speed, or ROAD_BASE_MMPS on this robot
   if (pickSpeed()) return kSpeedPct[g_speed];
   float mmps, trim;
-  uint8_t pct = GRID_SPEED_DEFAULT;
-  gridcmd::stepParams(&mmps, &trim, &pct);
-  return (uint8_t)lroundf(pct * ROAD_BASE_SPEED);
+  uint8_t calPct;
+  if (!gridcmd::stepParams(&mmps, &trim, &calPct) || !calPct || mmps <= 0) return ROAD_BASE_SPEED;
+  const long pct = lroundf(ROAD_BASE_MMPS * calPct / mmps);
+  return (uint8_t)(pct < ROAD_BASE_MIN ? ROAD_BASE_MIN : pct > ROAD_BASE_MAX ? ROAD_BASE_MAX : pct);
+}
+
+// A full battery drives faster than a half empty one: correct the motors to the battery of the tests. Measured at rest.
+static void setBatteryPower() {
+  const float mv = battery::packMv();
+  float p = mv > 6000 ? ROAD_BATTERY_MV / mv : 1.0f;  // less: on USB only
+  p = p < 0.9f ? 0.9f : (p > 1.1f ? 1.1f : p);
+  motion.setPower(p);
+  Serial.printf("[RoadRunner] battery %u mV, motor power x%.2f\n", (unsigned)mv, p);
 }
 
 static float roadMmPerS(uint8_t pct) {
@@ -206,7 +218,7 @@ static void startRun(uint32_t now) {
   const uint8_t pct = speedPct();
   const float mmps = roadMmPerS(pct);
   g_padMs = hasPad() ? (uint32_t)(ROAD_PAD_MM * 1000.0f / mmps) : ROAD_NO_ROAD_MS;
-  g_followToken = corners() ? motion.followRoad(pct, 600, mmps, roadMode()) : motion.followLine(pct, 600);
+  g_followToken = corners() ? motion.followRoad(pct, 600, mmps, roadMode(), g_walk) : motion.followLine(pct, 600);
   lights.effect(en::effect::CHASE, 0x00C0FF);
   g_overlay = false;
   g_state = RUN;
@@ -306,6 +318,7 @@ static void startCheck(uint32_t now) {
   g_overlay = false;
   g_state = CHECK;
   g_checkStart = now;
+  setBatteryPower();
   g_checkToken = motion.surfaceCheck();
   face.message("Sniff sniff...", "looking at the road");
   lights.effect(en::effect::PULSE, 0x00C0FF);
@@ -313,6 +326,7 @@ static void startCheck(uint32_t now) {
 
 static void checkFailed(const char* big, const char* small) {
   sensors.clearSurface();  // back to the saved calibration
+  g_walk = false;
   toReady();
   flash(big, small, sfx::ERROR, 2500);
 }
@@ -328,7 +342,14 @@ static void checkTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) 
     checkFailed("Stopped", "");
     return;
   }
-  if (!motion.done(g_checkToken)) return;
+  if (!motion.done(g_checkToken)) {
+    if (now - g_traceAt >= 100) {  // serial, for tuning: the turn, its power and what the battery gives
+      g_traceAt = now;
+      Serial.printf("[Sniff] %lu | L %ld R %ld | yaw %ld | %u mV\n", (unsigned long)(now - g_checkStart), (long)lroundf(motion.outLeft()),
+                    (long)lroundf(motion.outRight()), (long)lroundf(sensors.state().yaw), (unsigned)battery::nowMv());
+    }
+    return;
+  }
   static const uint8_t kCh[8] = IR_LINE_CHANNELS;
   const IrCalibration& cal = sensors.calibration();
   uint16_t white[8], black[8];
@@ -343,12 +364,18 @@ static void checkTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) 
   switch (r) {
     case road::SurfaceResult::NO_ROAD: checkFailed("I can't see", "put me on the road"); return;
     case road::SurfaceResult::UNCLEAR: checkFailed("Hard to see!", "try a plain table"); return;
-    case road::SurfaceResult::NO_TURN: checkFailed("I can't turn", "check my wheels"); return;
+    case road::SurfaceResult::NO_TURN:
+      Serial.printf("[RoadRunner] battery %u%%\n", (unsigned)sensors.state().batteryPct);
+      if (sensors.state().batteryPct == 0) checkFailed("Battery empty!", "switch on or charge");  // or on USB power only
+      else checkFailed("I can't turn", "check my wheels");
+      return;
     case road::SurfaceResult::OK: break;
   }
   for (uint8_t i = 0; i < 8; ++i)
     Serial.printf("[RoadRunner]   sensor %u: table %u tape %u%s\n", i + 1, f.white[i], f.black[i], (f.sawTape >> i) & 1 ? "" : " (estimated)");
   sensors.setSurface(f.white, f.black);
+  g_walk = motion.surfaceState().walking();
+  if (g_walk) Serial.println("[RoadRunner]   this surface holds the wheels: turning with one at a time");
   g_state = READY;  // startRun can still refuse
   startRun(now);
 }
@@ -368,10 +395,10 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   if (corners() && now - g_traceAt >= 100) {  // serial, for tuning: the 8 sensors, the tape's position, the wheels
     g_traceAt = now;
     const road::View v = road::look(s.line);
-    Serial.printf("[Road] %lu | %u %u %u %u %u %u %u %u | pos %ld%s | L %ld R %ld | yaw %ld\n", (unsigned long)(now - g_runStart),
+    Serial.printf("[Road] %lu | %u %u %u %u %u %u %u %u | pos %ld%s | L %ld R %ld | yaw %ld | %u mV\n", (unsigned long)(now - g_runStart),
                   s.line[0], s.line[1], s.line[2], s.line[3], s.line[4], s.line[5], s.line[6], s.line[7],
                   (long)lroundf(v.position), v.seen ? "" : " (no tape)", (long)lroundf(motion.outLeft()),
-                  (long)lroundf(motion.outRight()), (long)lroundf(s.yaw - g_yaw0));
+                  (long)lroundf(motion.outRight()), (long)lroundf(s.yaw - g_yaw0), (unsigned)battery::nowMv());
   }
   if (corners() && motion.roadExtra() != g_extra) {
     g_extra = motion.roadExtra();
@@ -403,7 +430,7 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
       g_lostPending = true;
       g_lostSince = now;
     }
-    if (now - g_lostSince >= (motion.roadState().searching() ? ROAD_CIRCLE_SEARCH_MS : ROAD_LOST_MS)) {
+    if (now - g_lostSince >= (!motion.roadState().searching() ? ROAD_LOST_MS : motion.roadState().walking() ? ROAD_WALK_SEARCH_MS : ROAD_CIRCLE_SEARCH_MS)) {
       endRun(now, RoadEnd::LOST);
       return;
     }
@@ -413,7 +440,7 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   if (!roadSeen() || turning)
     for (uint8_t i = 0; i < 8; ++i)
       if (s.line[i] < LINE_THRESHOLD && s.line[i] > g_faint) g_faint = s.line[i];
-  if (hasPad()) g_padMs = (uint32_t)(ROAD_PAD_MM * 1000.0f / motion.roadState().mmPerS());  // speed as measured
+  if (hasPad()) g_padMs = (uint32_t)(ROAD_PAD_MM * 1000.0f / motion.roadState().mmPerSNow());  // speed as measured
   // finish pad: most sensors on black
   uint8_t black = 0;
   for (uint8_t i = 0; i < 8; ++i) black += sensors.lineAt(i) ? 1 : 0;
@@ -616,7 +643,7 @@ bool takeLeave() {
 }
 
 void start(uint8_t missionId) {
-  g_leave = g_leaving = g_blocked = false;
+  g_leave = g_leaving = g_blocked = g_walk = false;
   sensors.clearSurface();
   g_fifoN = 0;
   g_status[0] = 0;
