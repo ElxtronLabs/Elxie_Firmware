@@ -139,13 +139,14 @@
 
 // ------------------------------------------------------------ Adventure 4 (Road Runner, src/blocks/road_runner)
 // ELXIE follows a road by itself (Motion FOLLOW, FOLLOW_KP). Starting values, not robot-tested.
-#define ROAD_TABLE_SPEED   10      // %, the speed of every mission but 4.5 / 4.6: fixed, on every robot and surface (30 Dec 2026)
+#define ROAD_TABLE_SPEED   12      // %, the speed of every mission but 4.5 / 4.6: fixed, on every robot and surface (30 Dec 2026)
 #define ROAD_SPEED_SLOW    10      // % speed card Slow (4.5 / 4.6): the same base speed
 #define ROAD_SPEED_MEDIUM  20      // % Medium
 #define ROAD_SPEED_FAST    55      // % Fast: must be able to leave the circle, "Too Fast!"
 #define ROAD_LOST_MS       300     // no line seen this long while following = lost ("I'm lost")
 #define ROAD_PAD_SENSORS   6       // this many of the 8 line sensors on black = the finish pad ...
-#define ROAD_PAD_MM        60.0f   // ... over this length (a 2 cm tape across the road is no pad). 4.3, 4.4, 4.7 only
+#define ROAD_PAD_GAP_MS    50      // a gap between the strips of the pad: shorter than this does not count
+#define ROAD_PAD_MM        50.0f   // ... over this length (a tape across the road is no pad; 45 took some crossings for one). 4.3, 4.4, 4.7 only
 #define ROAD_NO_ROAD_MS    1000    // the other missions have no pad: black this long = lifted or off the road, lost
 #define ROAD_START_MS      1000    // after a start, ignore the pad this long (ELXIE may start on a start pad)
 #define ROAD_SAFETY_CM     8       // something this close in front: stop (a safety stop, never resumes by itself)
@@ -163,14 +164,18 @@
 // Steering on tracks taped by hand, with sharp bends: each wheel's speed corrected to keep the tape under
 // the middle sensors. 4.2 looks for no corners. Readings on a wooden table (29 Dec 2026): wood up to 21, tape 75-93 under
 // a sensor and 28-39 beside it.
-#define ROAD_CIRCLE_STEER  30.0f   // % added to one wheel and taken from the other (never below 0) with the tape at the end of the bar
-#define ROAD_SMOOTH        2       // 0..5: how much the steering is smoothed (the two values below, times this). 0 = as on 29 Dec 2026
-#define ROAD_STEER_DAMP    0.05f   // % per deg/s that ELXIE swings faster than the road turns
-#define ROAD_STEER_ROLL    0.1f    // the inside wheel keeps at least this share of the speed ...
-#define ROAD_STEER_ROLL_POS 45.0f  // ... with the tape up to this far off (0..100), less and less beyond
-#define ROAD_STEER_BEND_S  0.5f    // how fast the road turns: averaged over about this long
+#define ROAD_KICK_PCT      30      // % to get ELXIE rolling, at the start and after a corner: starting takes more than rolling, most of
+#define ROAD_KICK_MS       150     // all on the grid mat. Always the same, this long (30 Dec 2026). 0 % = none
+#define ROAD_PID_P         20.0f   // the steering: % with the tape at the end of the bar
+#define ROAD_PID_I         0.0f    // % per second of that
+#define ROAD_PID_D         3.0f    // % for the tape crossing half the bar in a second
+#define ROAD_PID_I_MAX     8.0f    // % the I part gives at most
+#define ROAD_PID_D_MS      60.0f
 #define ROAD_CIRCLE_FLOOR  25      // the tape's faint edges count for its position from here (ROAD_LINE_FLOOR still says if it is there)
 #define ROAD_CIRCLE_SIDE   40.0f   // tape last seen this far out (0..100) and gone: turn on the spot to that side ...
+#define ROAD_SEARCH_DEG    100.0f  // ... and this far at most: farther round is the road ELXIE came on
+#define ROAD_BREAK_SIDE    85.0f   // 4.4, the broken road: only a tape that went off the very end of the bar slipped away in a bend,
+#define ROAD_BREAK_DEG     45.0f   // and only this far is it looked for. Anything else is the break: lost
 #define ROAD_CIRCLE_SEARCH_MS 1000 // ... for this long at most, then lost
 // Corners and junctions (src/blocks/road_follow.h has the rules; not in 4.2, 4.5, 4.6). Not robot-tested.
 #define ROAD_CLEAR_BLACK   75      // branches on both sides, but only one reached this at its end: the other is a covered or worn line
@@ -197,8 +202,15 @@
 #define ROAD_TURN_FAST_DPS 150
 #define ROAD_TURN_STUCK_MS 1500    // turned less than ROAD_TURN_STUCK_DEG by now: stuck, stop (spares the motors)
 #define ROAD_TURN_STUCK_DEG 8.0f
-#define ROAD_TURN_MIN_DEG  25.0f   // from here a road under the middle sensors ends the turn: a bend can have any angle, and
-                                   // the steering straightens ELXIE up
+#define ROAD_TURN_MIN_DEG  25.0f   // from here a road under the middle sensors ends the turn: a bend can have any angle
+#define ROAD_SQUARE_MIN_DEG 72.0f  // the same at a square corner. Sooner, the bar only cuts across the road at a slant and ELXIE
+                                   // rejoins it at an angle (robot tests 29 and 30 Dec 2026)
+#define ROAD_SQUARE_MM     4.0f    // square: the branch reaches two neighbouring sensors at its end within this distance
+#define ROAD_CORNER_MAX_DEG 108.0f // no road by now: look back for it. Farther round is the road ELXIE came on (a U-turn)
+#define ROAD_CORNER_MM     0       // turn this much later (+) or sooner (-) at a corner, to tune
+#define ROAD_CORNER_PCT    12.0f   // % at most from the corner on: ELXIE stops in the right place
+#define ROAD_COAST_S       0.06f   // it rolls on this long after the wheels stop: turn sooner when it comes fast ...
+#define ROAD_COAST_MMPS    150.0f  // ... than this
 #define ROAD_TURN_ANY_DEG  86.0f   // from here a road under any sensor does: ELXIE is parallel to it, a bit beside
 #define ROAD_BACK_DEG      45.0f   // the road slipped away while stopping: turn back at most this far for it
 #define ROAD_BACK_MAX_MS   900

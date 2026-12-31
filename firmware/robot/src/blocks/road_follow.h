@@ -53,18 +53,29 @@ struct Output {
   float left = 0, right = 0;  // %
 };
 
+// How the steering follows the tape, in % of wheel power (one wheel gets it more, the other less):
+struct Pid {
+  float p = ROAD_PID_P;  // how hard, by how far the tape is off the middle
+  float i = ROAD_PID_I;  // more and more while it stays off (a long bend)
+  float d = ROAD_PID_D;  // against its movement: starts early, and brakes before the middle
+};
+
 class Follower {
  public:
   // mmPerS: how fast ELXIE goes at speedPct.
   void start(float speedPct, float mmPerS, Mode mode = Mode::ANY);
   Output update(const Input& in);
-  void setSmooth(float level) { smooth_ = level; }  // after start(): 0 = none .. 5
+  void setPid(const Pid& pid) { pid_ = pid; }  // after start()
+  void setBreaks(bool on) { breaks_ = on; }       // after start(): 4.4, the road may be broken
+  void setKick(float pct) { kick_ = pct; }        // after start()
+  void setCornerMm(float mm) { cornerMm_ = mm; }  // after start()
   Phase phase() const { return phase_; }
   bool searching() const { return searching_; }  // turning to where the tape went
   bool lost() const { return phase_ == Phase::LOST; }
   // Between the branch and the new road: seeing no line (or a wide one) is expected here.
   bool turning() const { return phase_ >= Phase::ROLL && phase_ <= Phase::BACK; }
   float mmPerS() const { return mmPerS_; }  // measured on the tapes crossed so far
+  bool searchedOut() const { return searchedOut_; }  // LOST because looking to the side found nothing
   bool stuck() const { return stuck_; }  // LOST because the wheels could not turn ELXIE
   Choice lastChoice() const { return choice_; }
   float turnedDeg() const { return turned_; }   // the last turn, + = the way it chose
@@ -80,11 +91,21 @@ class Follower {
   Choice choice_ = Choice::NONE;
   uint8_t choices_ = 0;
   Mode mode_ = Mode::ANY;
-  bool searching_ = false;
+  bool searching_ = false, searchedOut_ = false, breaks_ = false;
+  float searchYaw_ = 0;  // heading when the search began
   float branchSide_ = 0;  // the last branch passed was on this side (-100 left, 100 right, 0 none or both)
-  float yaws_[6] = {}, bend_ = 0;  // recent headings; how fast the road itself turns (deg/s, slow average)
-  bool yawsSet_ = false;
-  float smooth_ = ROAD_SMOOTH;
+  Pid pid_;
+  float cornerMm_ = ROAD_CORNER_MM;
+  float kick_ = ROAD_KICK_PCT;
+  uint32_t kickMs_ = 0;  // since ELXIE set off
+  float odo_ = 0, on_[8] = {};  // mm driven; where each sensor last came onto black
+  uint8_t was_ = 0;
+  bool square_ = false;  // this corner is square, not a bend
+  float rollTo_ = 0;     // ROLL ends when mm_ gets here
+  uint8_t rolls_ = 0;    // rolled on in the middle of this turn
+  uint8_t backs_ = 0;    // turned back for the road, this corner
+  float sum_ = 0, slow_ = 0;  // I: the error added up; D: the error, a little behind
+  bool pidOn_ = false;
   float lastPos_ = 0;   // where the tape was last seen
   float speed_ = 0, mmPerS_ = 0;
   float mm_ = 0;        // driven since the branch's leading edge

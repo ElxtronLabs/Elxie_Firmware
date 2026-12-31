@@ -23,7 +23,10 @@ class Motion {
   // Follow a road round corners and over junctions (Adventure 4): see road_follow.h
   uint32_t followRoad(float speed, float secs, float mmPerS, road::Mode mode);
   const road::Follower& roadState() const { return road_; }
-  void setRoadSmooth(float level) { road_.setSmooth(level); }  // after followRoad()
+  void setRoadBreaks(bool on) { road_.setBreaks(on); }
+  void setRoadKick(float pct) { road_.setKick(pct); }
+  void setRoadCorner(float mm) { road_.setCornerMm(mm); }
+  void setRoadPid(const road::Pid& pid) { road_.setPid(pid); }  // after followRoad()
   // Turn a little left and right over the road, to learn the table and the tape (Adventure 4). Needs the gyro.
   uint32_t surfaceCheck();
   road::SurfaceCheck& surfaceState() { return surface_; }

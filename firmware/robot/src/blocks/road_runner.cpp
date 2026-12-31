@@ -144,7 +144,7 @@ static void toReady() {
 }
 
 // ---- a run
-static uint32_t g_runStart = 0, g_lostSince = 0, g_padSince = 0, g_straightSince = 0;
+static uint32_t g_runStart = 0, g_lostSince = 0, g_padSince = 0, g_padLast = 0, g_straightSince = 0;
 static bool g_lostPending = false, g_padPending = false, g_straightPending = false;
 static float g_yaw0 = 0, g_refYaw = 0;
 static uint8_t g_curves = 0;
@@ -153,6 +153,8 @@ static uint8_t g_choices = 0;  // branches reported so far (serial)
 static bool g_wasTurning = false;
 static uint32_t g_traceAt = 0;
 static uint8_t g_faint = 0;    // darkest reading that was not black (floor, covered lines), serial, for tuning
+static uint16_t g_padSeenMm = 0;  // the longest black under ROAD_PAD_SENSORS sensors in this run, and under 4 or more:
+static uint8_t g_padSeenMax = 0;   // its most sensors (shown in test builds when a run misses the pad)
 static uint32_t g_padMs = 0;   // black this long under most sensors = the pad (or no road at all)
 static uint32_t g_bandSince = 0;  // the black band being crossed (serial, for tuning)
 static uint8_t g_bandMax = 0;     // its most sensors, 0 = none
@@ -163,34 +165,36 @@ static bool corners() { return !pickSpeed(); }
 static road::Mode roadMode() { return g_index == 1 ? road::Mode::CIRCLE : road::Mode::ANY; }
 static bool hasPad() { return g_index == 2 || g_index == 3 || g_index == 6; }  // 4.3, 4.4, 4.7 end on a finish pad
 
-// Fixed speeds, no adjustment to the surface, the battery or the robot. Test builds only: before a run the joystick
-// changes the speed by 1 % (left / right) and the smoothing of the steering (up / down, 0 to 5) until ELXIE is
-// switched off, to find the right ROAD_TABLE_SPEED and ROAD_SMOOTH without flashing.
+// Fixed values, no adjustment to the surface, the battery or the robot. Test builds only: before a run the joystick
+// picks one of them (up / down) and changes it (left / right) until ELXIE is switched off, to find the right
+// ROAD_TABLE_SPEED and ROAD_PID_* without flashing.
+struct Tune { const char* name; int8_t value, step, least, most; };
 #ifdef ELXIE_SIM_PROFILES
-static uint8_t g_tableSpeed = ROAD_TABLE_SPEED;
-static void tuneSpeed(int8_t step) {
-  g_tableSpeed = (uint8_t)constrain(g_tableSpeed + step, 5, 30);
-  char big[24];
-  snprintf(big, sizeof big, "Speed %u%%", (unsigned)g_tableSpeed);
-  flash(big, "test: stick, then pat", sfx::BEEP, 1500);
-  Serial.printf("[RoadRunner] test speed %u%%\n", (unsigned)g_tableSpeed);
-}
-static uint8_t g_smooth = ROAD_SMOOTH;
-static void tuneSmooth(int8_t step) {
-  g_smooth = (uint8_t)constrain(g_smooth + step, 0, 5);
-  char big[24];
-  snprintf(big, sizeof big, "Smooth %u", (unsigned)g_smooth);
-  flash(big, "test: stick, then pat", sfx::BEEP, 1500);
-  Serial.printf("[RoadRunner] test smooth %u\n", (unsigned)g_smooth);
+static Tune g_tune[6] = {{"Speed", ROAD_TABLE_SPEED, 1, 5, 30},
+                         {"P", (int8_t)ROAD_PID_P, 2, 4, 60},
+                         {"I", (int8_t)ROAD_PID_I, 1, 0, 20},
+                         {"D", (int8_t)ROAD_PID_D, 1, 0, 20},
+                         {"Corner", ROAD_CORNER_MM, 3, -30, 30},  // mm, + = turn later
+                         {"Push", ROAD_KICK_PCT, 5, 0, 60}};
+static uint8_t g_tuneAt = 0;
+static void tune(int8_t change, int8_t next) {
+  if (next) g_tuneAt = (uint8_t)((g_tuneAt + 6 + next) % 6);
+  Tune& t = g_tune[g_tuneAt];
+  if (change) t.value = (int8_t)constrain(t.value + change * t.step, (int)t.least, (int)t.most);
+  char big[24], small[32];
+  snprintf(big, sizeof big, "< %s %d >", t.name, (int)t.value);
+  snprintf(small, sizeof small, "S%u P%u I%u D%u C%d U%d", (unsigned)g_tune[0].value, (unsigned)g_tune[1].value,
+           (unsigned)g_tune[2].value, (unsigned)g_tune[3].value, (int)g_tune[4].value, (int)g_tune[5].value);
+  flash(big, small, sfx::BEEP, 3000);
 }
 #else
-static const uint8_t g_tableSpeed = ROAD_TABLE_SPEED;
-static const uint8_t g_smooth = ROAD_SMOOTH;
-static void tuneSpeed(int8_t) {}
-static void tuneSmooth(int8_t) {}
+static const Tune g_tune[6] = {{"Speed", ROAD_TABLE_SPEED, 0, 0, 0}, {"P", (int8_t)ROAD_PID_P, 0, 0, 0},
+                               {"I", (int8_t)ROAD_PID_I, 0, 0, 0}, {"D", (int8_t)ROAD_PID_D, 0, 0, 0},
+                               {"Corner", ROAD_CORNER_MM, 0, 0, 0}, {"Push", ROAD_KICK_PCT, 0, 0, 0}};
+static void tune(int8_t, int8_t) {}
 #endif
 
-static uint8_t speedPct() { return pickSpeed() ? kSpeedPct[g_speed] : g_tableSpeed; }
+static uint8_t speedPct() { return pickSpeed() ? kSpeedPct[g_speed] : g_tune[0].value; }
 
 static float roadMmPerS(uint8_t pct) {
   float mmps, trim;
@@ -212,6 +216,7 @@ static void startRun(uint32_t now) {
   g_blocked = false;
   g_runStart = g_straightSince = now;
   g_lostPending = g_padPending = false;
+  g_padSeenMm = g_padSeenMax = 0;
   g_straightPending = true;
   g_yaw0 = g_refYaw = s.yaw;
   g_curves = 0;
@@ -226,8 +231,15 @@ static void startRun(uint32_t now) {
   const float mmps = roadMmPerS(pct);
   g_padMs = hasPad() ? (uint32_t)(ROAD_PAD_MM * 1000.0f / mmps) : ROAD_NO_ROAD_MS;
   g_followToken = corners() ? motion.followRoad(pct, 600, mmps, roadMode()) : motion.followLine(pct, 600);
-  motion.setRoadSmooth(g_smooth);
-  Serial.printf("[RoadRunner] speed %u%%, smooth %u\n", (unsigned)pct, (unsigned)g_smooth);
+  road::Pid pid;
+  pid.p = g_tune[1].value;
+  pid.i = g_tune[2].value;
+  pid.d = g_tune[3].value;
+  motion.setRoadPid(pid);
+  motion.setRoadBreaks(g_index == 3);  // 4.4
+  motion.setRoadCorner(g_tune[4].value);
+  motion.setRoadKick(g_tune[5].value);
+  Serial.printf("[RoadRunner] speed %u%%, P %u I %u D %u, corner %d mm, push %d%%\n", (unsigned)pct, (unsigned)g_tune[1].value, (unsigned)g_tune[2].value, (unsigned)g_tune[3].value, (int)g_tune[4].value, (int)g_tune[5].value);
   lights.effect(en::effect::CHASE, 0x00C0FF);
   g_overlay = false;
   g_state = RUN;
@@ -275,6 +287,18 @@ static void endRun(uint32_t now, RoadEnd how) {
     default: break;  // SAFETY, BLOCKED: the caller shows why
   }
   g_until = now + 2200;
+  if (hasPad() && how != RoadEnd::FINISH) {
+    Serial.printf("[RoadRunner] pad: %u of %u mm black, at most %u of 8 sensors (needs %u)\n", (unsigned)g_padSeenMm, (unsigned)ROAD_PAD_MM,
+                  (unsigned)g_padSeenMax, (unsigned)ROAD_PAD_SENSORS);
+#ifdef ELXIE_SIM_PROFILES
+    if (how == RoadEnd::LOST || how == RoadEnd::STOPPED) {
+      char small[32];
+      snprintf(small, sizeof small, "pad %u/%umm, %u of 8", (unsigned)g_padSeenMm, (unsigned)ROAD_PAD_MM, (unsigned)g_padSeenMax);
+      face.message(how == RoadEnd::LOST ? "I'm lost!" : "Stopped", small);
+      g_until = now + 6000;
+    }
+#endif
+  }
 }
 
 static void safetyStop(uint32_t now, const char* big, const char* small, RoadEnd how = RoadEnd::SAFETY) {  // the reason on the screen and serial
@@ -403,7 +427,7 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
       Serial.printf("[RoadRunner] %s (%ld mm/s)\n", road::choiceName(road.lastChoice()), (long)lroundf(road.mmPerS()));
     }
     if (road.lost()) {  // turned, and found no road
-      g_lostPending = false;
+      if (!road.searchedOut()) g_lostPending = false;  // else: lost since the tape was gone, not after the search
       if (road.stuck()) Serial.println("[RoadRunner] could not turn (wheels stuck or battery weak)");
       endRun(now, RoadEnd::LOST);
       return;
@@ -441,16 +465,21 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
     Serial.printf("[RoadRunner] black band: %lu ms, %u of 8 sensors\n", (unsigned long)(now - g_bandSince), (unsigned)g_bandMax);
     g_bandMax = 0;
   }
+  if (!turning && now - g_runStart >= ROAD_START_MS && black > g_padSeenMax) g_padSeenMax = black;
+  // Strips of tape side by side leave thin gaps: a short one does not start the count again.
   if (!turning && black >= ROAD_PAD_SENSORS && now - g_runStart >= ROAD_START_MS) {
     if (!g_padPending) {
       g_padPending = true;
       g_padSince = now;
     }
+    g_padLast = now;
+    const uint16_t mm = (uint16_t)((now - g_padSince) * motion.roadState().mmPerS() / 1000.0f);
+    if (mm > g_padSeenMm) g_padSeenMm = mm;
     if (now - g_padSince >= g_padMs) {
       endRun(now, hasPad() ? RoadEnd::FINISH : RoadEnd::LOST);
       return;
     }
-  } else {
+  } else if (turning || now - g_padLast > ROAD_PAD_GAP_MS) {
     g_padPending = false;
   }
   // curves: a turn between two straights
@@ -724,10 +753,8 @@ void tick(uint32_t dtMs) {
     case READY:
       if (bPress) {
         if (queueKind(RoadEvent::Kind::LEAVE)) g_leaving = true;
-      } else if (joyStep && !pickSpeed()) {
-        tuneSpeed(joyStep);
-      } else if (joyStepY && !pickSpeed()) {
-        tuneSmooth(joyStepY);
+      } else if ((joyStep || joyStepY) && !pickSpeed()) {
+        tune(joyStep, (int8_t)-joyStepY);  // up = the one before
       } else if (joyStep) {
         g_speed = (uint8_t)((g_speed - 1 + 3 + joyStep) % 3 + 1);
         sound.playEffect(sfx::BEEP);

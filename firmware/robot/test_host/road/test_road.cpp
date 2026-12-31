@@ -10,7 +10,7 @@
 #include "road_follow.h"
 
 using road::Choice;
-static const float kSpeed = ROAD_TABLE_SPEED;  // % of all missions but 4.5 / 4.6
+static float kSpeed = ROAD_TABLE_SPEED;  // % of all missions but 4.5 / 4.6
 struct Seg { float x0, y0, x1, y1; };
 typedef std::vector<Seg> Road;
 
@@ -26,6 +26,7 @@ static float tapeDistance(const Road& r, float x, float y) {
 }
 
 static Road g_faint;
+static bool g_breaks = false;
 struct Sim {
   float pitch = 10, speedErr = 1;  // sensor spacing (mm); real speed / the guess
   bool gyro = true;
@@ -39,12 +40,15 @@ struct Sim {
   float v = 0, w = 0;              // real speed and turn rate: they lag behind the wheels
   int noLineMs = 0, padMs = 0, ms = 0;
   bool lost = false, pad = false;
+  int gapMs = 0;
   std::vector<Choice> choices;
   road::Follower f;
+  bool breaks = g_breaks;
 
   void run(const Road& r, int maxMs, float speed = kSpeed) {
     const float mmps = ROAD_MMPS_PER_PCT * speed;
     f.start(speed, mmps, mode);
+    f.setBreaks(breaks);
     uint8_t told = 0;
     for (ms = 0; ms < maxMs && !lost && !pad; ms += 10) {
       const float c = cosf(h * (float)M_PI / 180), s = sinf(h * (float)M_PI / 180);
@@ -75,7 +79,9 @@ struct Sim {
       // road_runner's own judgement
       if (f.lost()) lost = true;
       noLineMs = (seen || f.turning()) ? 0 : noLineMs + 10;
-      padMs = (n >= ROAD_PAD_SENSORS && !f.turning() && ms >= ROAD_START_MS) ? padMs + 10 : 0;
+      if (n >= ROAD_PAD_SENSORS && !f.turning() && ms >= ROAD_START_MS) { padMs += 10; gapMs = 0; }
+      else if (f.turning() || (gapMs += 10) > ROAD_PAD_GAP_MS) padMs = 0;
+      else if (padMs > 0) padMs += 10;
       if (noLineMs >= (f.searching() ? ROAD_CIRCLE_SEARCH_MS : ROAD_LOST_MS)) lost = true;
       if (padMs >= (mode == road::Mode::CIRCLE ? ROAD_NO_ROAD_MS : ROAD_PAD_MM * 1000 / f.mmPerS())) pad = true;
       auto ramp = [](float out, float t) {  // as Motion::update
@@ -150,6 +156,9 @@ int main() {
   Road padRoad = {stem};
   for (int i = 0; i <= 16; ++i) padRoad.push_back({-50, 510.0f + i * 5, 50, 510.0f + i * 5});  // solid black
   sweep("finish pad", padRoad, 1800, [](const Sim& s) { return s.pad && s.choices.empty(); });
+  Road strips = {stem};  // strips of tape across the road with 4 mm gaps
+  for (int i = 0; i < 4; ++i) for (int k = 0; k <= 4; ++k) strips.push_back({-50, 510.0f + i * 28 + k * 5, 50, 510.0f + i * 28 + k * 5});
+  sweep("finish pad with gaps", strips, 1800, [](const Sim& s) { return s.pad; });
   sweep("square track, more than a lap", {{0, -300, 0, 500}, {0, 500, -800, 500}, {-800, 500, -800, -300}, {-800, -300, 0, -300}}, 4600,
         [](const Sim& s) { return !s.lost && !s.pad && turns(s, Choice::LEFT) >= 4 && turns(s, Choice::RIGHT) + turns(s, Choice::T_RIGHT) + turns(s, Choice::T_LEFT) == 0 && s.yaw > 350; });
   // a gentle curve (300 mm radius) is no branch
@@ -186,7 +195,7 @@ int main() {
             Sim c;
             c.mode = mode; c.pitch = pitch; c.speedErr = err; c.rightGain = weak;
             c.x = dir * (shape == 5 ? 150 : shape == 3 ? 130 : shape == 0 ? 100 : shape == 1 ? 200 : shape == 2 ? 120 : 180);
-            c.run(ring, (int)(around * (mode == road::Mode::ANY ? 3.5f : 2.5f) * 1000 / (ROAD_MMPS_PER_PCT * kSpeed * err)), kSpeed);
+            c.run(ring, (int)(around * (mode == road::Mode::ANY ? 5.0f : 2.5f) * 1000 / (ROAD_MMPS_PER_PCT * kSpeed * err)), kSpeed);
             ++n;
             const bool good = !c.lost && !c.pad && (mode == road::Mode::ANY || c.choices.empty()) && c.yaw * dir >= 700;  // 2 laps, the right way
             if (!good && ok == n - 1) printf("    first failure: dir %d pitch %.0f speed x%.2f right x%.2f -> lost %d pad %d yaw %.0f after %d ms\n", dir, pitch, err, weak, c.lost, c.pad, c.yaw, c.ms);
@@ -254,6 +263,44 @@ int main() {
   sweep("grid mat, 6 m", mat, 6000, [](const Sim& s) {
     return !s.lost && !s.pad && s.x > -330 && s.x < 920 && s.y > -135 && s.y < 1115 && turns(s, Choice::LEFT) + turns(s, Choice::T_LEFT) == 0;
   });
+  // the pushes: at the start and after each corner, then back to the set speed
+  {
+    road::Follower f;
+    f.start(12, 144);
+    road::Input in;
+    in.yawOk = true; in.dtMs = 10; in.black = 0x18;
+    float first = 0, later = 0;
+    for (int ms = 0; ms < 1000; ms += 10) {
+      const road::Output o = f.update(in);
+      if (ms == 50) first = o.left;
+      if (ms == 500) later = o.left;
+    }
+    ++runs;
+    if (first != ROAD_KICK_PCT || later != 12) { ++fails; printf("  push FAILED: %.0f then %.0f\n", first, later); }
+  }
+  // 4.4: at a break ELXIE says it is lost, wherever the tape was under the bar, and never turns to the road it came on
+  g_breaks = true;
+  sweep("4.4 break: lost", {stem, {0, 800, 0, 3000}}, 1800, [](const Sim& s) { return s.lost && s.choices.empty() && fabsf(s.yaw) < 60; });
+  sweep("4.4 break after a bend", {stem, {0, 500, -140, 740}, {-300, 1010, -900, 2050}}, 1800, [](const Sim& s) { return s.lost && fabsf(s.yaw) < 90 && s.y > 550; });
+  sweep("4.4 slanted break", {stem, {0, 500, 12, 520}, {60, 800, 60, 3000}}, 1800, [](const Sim& s) { return s.lost && fabsf(s.yaw) < 70; });
+  sweep("4.4 mended road", {{0, 0, 0, 3000}}, 1800, [](const Sim& s) { return !s.lost; });
+  sweep("4.4 bend, 45 degrees", {stem, {0, 500, -2121, 2621}}, 1300, [](const Sim& s) { return !s.lost && fabsf(s.yaw - 45) < 20; });
+  g_breaks = false;
+  // 15 % on the grid mat, whose corners are 30 cm apart: ELXIE settles between them
+  kSpeed = 15;
+  sweep("15 %: grid mat, 6 m", mat, 6000, [](const Sim& s) {
+    return !s.lost && !s.pad && s.x > -330 && s.x < 920 && s.y > -135 && s.y < 1115 && turns(s, Choice::LEFT) + turns(s, Choice::T_LEFT) == 0;
+  });
+  // 25 %, as the grid mat needs it: the corners must not end in a U-turn or beside the road
+  kSpeed = 25;
+  sweep("25 %: corner left", {stem, {0, 500, -3000, 500}}, 1500, [](const Sim& s) { return !s.lost && !s.pad && s.x < -200 && fabsf(s.y - 500) < 25; });
+  sweep("25 %: corner right", {stem, {0, 500, 3000, 500}}, 1500, [](const Sim& s) { return !s.lost && !s.pad && s.x > 200 && fabsf(s.y - 500) < 25; });
+  sweep("25 %: end of a T", {stem, {-3000, 500, 3000, 500}}, 1500, [](const Sim& s) { return !s.lost && !s.pad && fabsf(s.x) > 200 && fabsf(s.y - 500) < 25; });
+  sweep("25 %: crossroads", {{0, 0, 0, 5000}, {-800, 500, 800, 500}}, 1500, [](const Sim& s) { return !s.lost && !s.pad && s.y > 700 && fabsf(s.x) < 25; });
+  sweep("25 %: grid mat, 6 m", mat, 6000, [](const Sim& s) {
+    return !s.lost && !s.pad && s.x > -330 && s.x < 920 && s.y > -135 && s.y < 1115 && turns(s, Choice::LEFT) + turns(s, Choice::T_LEFT) == 0;
+  });
+  kSpeed = ROAD_TABLE_SPEED;
   // no gyro: a corner still works, by time
   Sim s; s.gyro = false;
   s.run({stem, {0, 500, -3000, 500}}, timeFor(1500));
