@@ -273,6 +273,17 @@ void twisty_turn()
     CHECK(s.lastArg(FeedbackKind::ROAD_STARS) == 2);
     s.run1(RoadEnd::STOPPED, 4000, 3, 360); // a second speed laps the small circle too
     CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_6) == 3);
+    // a tight circle: only Slow stays. A Slow lap after one failed speed is not enough, after both it is the bonus
+    RoadSim t;
+    t.open(MissionId::M4_6);
+    t.run1(RoadEnd::LOST, 3000, 3, 90);
+    t.run1(RoadEnd::STOPPED, 5000, 1, 360);
+    CHECK(t.lastArg(FeedbackKind::ROAD_STARS) == 1 && t.run.phase() == Phase::RUNNING);
+    t.run1(RoadEnd::LOST, 3000, 2, 90);
+    CHECK(t.run.phase() == Phase::RUNNING);
+    t.run1(RoadEnd::STOPPED, 5000, 1, 360);
+    CHECK(t.run.phase() == Phase::COMPLETED);
+    CHECK(t.store.kids[101].evidence[20] == (OBJECTIVE_COMPLETION | OBJECTIVE_BONUS));
     // both ways before any speed failed: remembered until the first star
     RoadSim u;
     u.open(MissionId::M4_6);

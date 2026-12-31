@@ -264,6 +264,62 @@ static void too_fast_with_the_speed_picker() {
   printf("4.5 Too Fast!: ** saved (Fast failed, Medium laps)\n");
 }
 
+// 4.5 / 4.6 with a gyro: one lap at Slow measures the circle, then the speeds fit it. It is no run for the mission.
+static void learn(float radiusMm, const char* name, bool good = true) {
+  S().yaw = 0;
+  tap(); step(2000);
+  assert(following() && followPct == ROAD_SPEED_SLOW && followMode == road::Mode::CIRCLE);
+  rate = ROAD_MMPS_PER_PCT * ROAD_SPEED_SLOW / radiusMm * 180 / (float)M_PI;
+  for (int i = 0; i < 600 && following(); ++i) step(100);
+  assert(!following() && lastBig == name);
+  afterRun(); step(2000);
+  assert(!following() && (good ? lastBig == "< Slow >" : lastSmall == "I learn the circle"));  // never drives on by itself
+}
+static void learns_the_circle() {
+  const Store saved = store;
+  S().imuOk = true;
+  S().accelZ = 1;
+  openMission(20);
+  assert(lastBig == "Pat to go" && lastSmall == "I learn the circle");
+  S().yaw = 0;
+  tap(); step(4000);
+  press(REMOTE_BTN_B); step(2500);  // stopped half way: learns again
+  assert(lastSmall == "I learn the circle");
+  learn(290, "Medium curve");
+  assert(store.commits == saved.commits);
+  struct { int8_t x; float pct; bool leaves; } medium[] = {{0, ROAD_SPEED_SLOW, false}, {100, ROAD_SPEED_MEDIUM, false}, {100, ROAD_SPEED_FAST, true}};
+  for (auto& m : medium) {
+    if (m.x) joy(m.x);
+    S().yaw = 0;
+    tap(); step(2000);
+    assert(following() && followPct == m.pct && motion.road_.leaving_ == m.leaves);
+    press(REMOTE_BTN_B); step(2500);
+  }
+  joy(100);  // back to Slow
+  remote.y_ = 100; step(50); remote.y_ = 0; step(2000);  // another circle
+  assert(lastSmall == "I learn the circle");
+  learn(150, "Tight curve");
+  remote.y_ = 100; step(50); remote.y_ = 0; step(2000);
+  learn(500, "Too easy!", false);  // every speed would stay on: asks for another circle, no speed to pick
+  joy(100);
+  assert(lastSmall == "I learn the circle");
+  learn(290, "Medium curve");      // the smaller circle is learned by the next pat
+  // the start line measures the speed: 0.235 s over the tape = 100 mm/s, not the guessed 144
+  remote.y_ = 100; step(50); remote.y_ = 0; step(2000);
+  S().yaw = 0;
+  tap(); step(2000);
+  rate = 100.0f / 290 * 180 / (float)M_PI;
+  see(8); step(240); online();
+  for (int i = 0; i < 600 && following(); ++i) step(100);
+  assert(lastBig == "Medium curve");  // 418 mm = easy by the guess
+  afterRun(); step(1000);
+  press(REMOTE_BTN_B); step(5000);
+  assert(left);
+  S().imuOk = false;
+  store = saved;
+  printf("4.5 learning lap: tight, medium and easy circles\n");
+}
+
 static void road_repair() {
   store.best[18] = 0;  // 4.5 above needed 4.4 open: start this one fresh
   openMission(19);
@@ -306,6 +362,24 @@ static void my_road_trip_with_three_curves() {
   step(6500);
   assert(store.best[21] == 2 && left);
   printf("4.7 My Road Trip: ** saved (3 curves), the Licence\n");
+}
+
+static void winding_road() {  // curves with short straights, and curves that follow each other directly
+  for (int straight : {400, 0}) {
+    store.best[21] = 0;
+    openMission(22);
+    tap();
+    step(1000);
+    for (int c = 0; c < 3; c++) {
+      rate = c % 2 && !straight ? -45 : 45; step(2000);
+      rate = 0; step(straight);
+    }
+    step(1000);
+    see(8); step(600); step(6500);
+    if (!left) { press(REMOTE_BTN_B); step(5000); }
+    assert(left && store.best[21] == 2);
+  }
+  printf("4.7 My Road Trip: ** saved (3 curves without long straights)\n");
 }
 
 static void toll_gate() {
@@ -482,8 +556,10 @@ int main() {
   round_and_round();
   start_line();
   too_fast_with_the_speed_picker();
+  learns_the_circle();
   road_repair();
   my_road_trip_with_three_curves();
+  winding_road();
   toll_gate();
   safety_and_ready();
   surface_check();

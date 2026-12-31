@@ -27,7 +27,8 @@ namespace mission
 //                          first speed that failed in this attempt came after a lap at a lower one.
 //                          ★3 a lap at the speed just below one that has already failed.
 //   4.6 Twisty Turn       ★ as 4.5 (judged on its own, decision 2026-12-28). ★2 a lap in each
-//                          direction, at any speeds. ★3 with ★, laps at two different speeds.
+//                          direction, at any speeds. ★3 with ★, laps at two different speeds, or a
+//                          Slow lap after both Medium and Fast left (a tight circle: only Slow stays).
 //   4.7 My Road Trip      ★ a counted finish (checkride). ★2 on the way a hand stopped ELXIE (toll
 //                          gate: BLOCKED, ROAD_BLOCK) and the next run went on to the finish. ★3 a
 //                          counted finish with ROAD_CURVES_BONUS curves or more. The runs before and

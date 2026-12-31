@@ -25,7 +25,7 @@ enum class Phase : uint8_t { TRACK, BRANCH, LOOK, ROLL, PAUSE, TURN, SETTLE, BAC
 enum class Choice : uint8_t { NONE, STRAIGHT, LEFT, RIGHT, T_LEFT, T_RIGHT };
 const char* choiceName(Choice c);
 
-// ANY: every road, bends of any angle and the junctions above. CIRCLE: 4.2, no corners or junctions looked for.
+// ANY: every road, bends of any angle and the junctions above. CIRCLE: 4.2, 4.5, 4.6, no corners or junctions looked for.
 enum class Mode : uint8_t { ANY, CIRCLE };
 
 // What the line sensors (0 = white .. 100 = black) say about the road. The floor is never road,
@@ -38,6 +38,32 @@ struct View {
 };
 // The faint edges of the tape count for the position, but alone they are no road.
 View look(const uint8_t line[8]);
+
+// 4.5 / 4.6: how sharply a circle bends, and what that means for the speeds 1 slow, 2 medium, 3 fast.
+enum class Curve : uint8_t { TIGHT, MEDIUM, EASY };
+Curve curveOf(float radiusMm);
+const char* curveName(Curve c);
+bool curveHolds(Curve c, uint8_t speed);        // ELXIE stays on this curve at this speed
+uint8_t curveSpeedPct(Curve c, uint8_t speed);  // %
+
+// Counts the curves of a road (4.3, 4.7) from the heading: a turn of minDeg or more that ends in a straight or in a turn
+// the other way. Two bends the same way with no straight between them are one curve.
+class CurveCounter {
+ public:
+  void start(float yaw, float minDeg);
+  void update(float yaw, uint32_t dtMs);
+  void finish(float yaw) { close(yaw); }  // the run ended: the last curve counts too
+  uint8_t count() const { return count_; }
+
+ private:
+  void close(float at);
+  float min_ = 0, from_ = 0, far_ = 0;  // heading where this turn began; the farthest it got
+  int8_t dir_ = 0;                       // turning left +1, right -1, not known yet 0
+  float past_[3] = {};                   // heading 1, 2 and 3 thirds of ROAD_STRAIGHT_MS ago
+  uint8_t pastN_ = 0;
+  uint32_t ms_ = 0;
+  uint8_t count_ = 0;
+};
 
 struct Input {
   uint8_t clear = 0;       // View::clear
@@ -68,6 +94,8 @@ class Follower {
   void setPid(const Pid& pid) { pid_ = pid; }  // after start()
   void setBreaks(bool on) { breaks_ = on; }       // after start(): 4.4, the road may be broken
   void setKick(float pct) { kick_ = pct; }        // after start()
+  // after start(): too fast for this curve. Roll in at ROAD_SPEED_SLOW, then full speed with at most this much steering (%).
+  void setLeave(float steerMax) { leaving_ = true; steerMax_ = steerMax; }
   void setCornerMm(float mm) { cornerMm_ = mm; }  // after start()
   Phase phase() const { return phase_; }
   bool searching() const { return searching_; }  // turning to where the tape went
@@ -97,6 +125,9 @@ class Follower {
   Pid pid_;
   float cornerMm_ = ROAD_CORNER_MM;
   float kick_ = ROAD_KICK_PCT;
+  bool leaving_ = false;
+  float steerMax_ = 0;
+  uint32_t rollInMs_ = 0;
   uint32_t kickMs_ = 0;  // since ELXIE set off
   float odo_ = 0, on_[8] = {};  // mm driven; where each sensor last came onto black
   uint8_t was_ = 0;

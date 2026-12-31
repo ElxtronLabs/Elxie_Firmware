@@ -43,7 +43,6 @@ static const Info kInfo[7] = {
     {"4.7", "My Road Trip", "your road to the pad"},
 };
 static const char* const kSpeedName[4] = {"-", "Slow", "Medium", "Fast"};
-static const uint8_t kSpeedPct[4] = {0, ROAD_SPEED_SLOW, ROAD_SPEED_MEDIUM, ROAD_SPEED_FAST};
 
 enum State : uint8_t { OFF, NOTICE, PREP, READY, CHECK, RUN, AFTER, ASK, DONE };
 static State g_state = OFF;
@@ -54,6 +53,17 @@ static uint8_t g_index = 0;  // 0..6 = 4.1..4.7
 static uint8_t g_speed = 1;  // 1 slow .. 3 fast
 
 static bool pickSpeed() { return g_index == 4 || g_index == 5; }
+
+// 4.5 / 4.6: the first pat drives one lap at Slow that measures the circle; the three speeds are set from it. It is no
+// run for the mission. Kept until the mission ends, or the joystick is pushed up or down (another circle).
+static bool g_curveKnown = false, g_learning = false;
+static float g_radiusMm = ROAD_CURVE_GUESS_MM;
+static bool g_learnFrom = false;  // the measured lap has begun
+static float g_learnYaw = 0, g_learnMmps = 0;
+static uint32_t g_learnAt = 0;
+static uint8_t g_learnLines = 0;  // start line crossings that measured the speed
+static bool mustLearn() { return pickSpeed() && !g_curveKnown && sensors.state().imuOk; }
+static road::Curve curve() { return road::curveOf(g_radiusMm); }
 
 // ---- events for the mission: a few may come in one tick (END, then ANSWER); one per step goes out
 static RoadEvent g_fifo[4];
@@ -101,7 +111,9 @@ static void drawBase() {
   char big[24], small[32];
   switch (g_state) {
     case READY:
-      if (pickSpeed()) {
+      if (mustLearn()) {
+        face.message(roadLikely() ? "Pat to go" : "Put me on", roadLikely() ? "I learn the circle" : "the road");
+      } else if (pickSpeed()) {
         snprintf(big, sizeof big, "< %s >", kSpeedName[g_speed]);
         face.message(big, roadLikely() ? "pat to go" : "put me on the road");
       } else {
@@ -111,6 +123,10 @@ static void drawBase() {
       }
       break;
     case RUN:
+      if (g_learning) {
+        face.message("Learning...", "once round");
+        break;
+      }
       snprintf(small, sizeof small, "%s%s%s", pickSpeed() ? kSpeedName[g_speed] : "", pickSpeed() ? "  " : "", "B: stop");
       face.message(g_status[0] ? g_status : "Following...", small);
       break;
@@ -144,9 +160,10 @@ static void toReady() {
 }
 
 // ---- a run
-static uint32_t g_runStart = 0, g_lostSince = 0, g_padSince = 0, g_padLast = 0, g_straightSince = 0;
-static bool g_lostPending = false, g_padPending = false, g_straightPending = false;
-static float g_yaw0 = 0, g_refYaw = 0;
+static uint32_t g_runStart = 0, g_lostSince = 0, g_padSince = 0, g_padLast = 0;
+static bool g_lostPending = false, g_padPending = false;
+static float g_yaw0 = 0;
+static road::CurveCounter g_counter;
 static uint8_t g_curves = 0;
 static uint32_t g_followToken = 0;
 static uint8_t g_choices = 0;  // branches reported so far (serial)
@@ -161,10 +178,8 @@ static uint32_t g_padMs = 0;   // black this long under most sensors = the pad (
 static uint32_t g_bandSince = 0;  // the black band being crossed (serial, for tuning)
 static uint8_t g_bandMax = 0;     // its most sensors, 0 = none
 
-// 4.5 / 4.6 test which speed stays on the circle: there ELXIE only steers, as "too fast" must show.
-static bool corners() { return !pickSpeed(); }
-// Any track; in 4.2 a circle has no corners to look for.
-static road::Mode roadMode() { return g_index == 1 ? road::Mode::CIRCLE : road::Mode::ANY; }
+// Any track; a circle (4.2, 4.5, 4.6) has no corners to look for.
+static road::Mode roadMode() { return g_index == 1 || pickSpeed() ? road::Mode::CIRCLE : road::Mode::ANY; }
 static bool hasPad() { return g_index == 2 || g_index == 3 || g_index == 6; }  // 4.3, 4.4, 4.7 end on a finish pad
 
 // Fixed values, no adjustment to the surface, the battery or the robot. Test builds only: before a run the joystick
@@ -196,7 +211,10 @@ static const Tune g_tune[6] = {{"Speed", ROAD_TABLE_SPEED, 0, 0, 0}, {"P", (int8
 static void tune(int8_t, int8_t) {}
 #endif
 
-static uint8_t speedPct() { return pickSpeed() ? kSpeedPct[g_speed] : g_tune[0].value; }
+static uint8_t speedPct() {
+  if (!pickSpeed()) return g_tune[0].value;
+  return g_learning ? ROAD_SPEED_SLOW : road::curveSpeedPct(curve(), g_speed);
+}
 
 static float roadMmPerS(uint8_t pct) {
   float mmps, trim;
@@ -214,14 +232,18 @@ static void startRun(uint32_t now) {
   RoadEvent e;
   e.kind = RoadEvent::Kind::START;
   e.speed = g_speed;
-  if (!queue(e)) return;
+  g_learning = mustLearn();
+  if (!g_learning && !queue(e)) return;
+  g_learnFrom = false;
+  g_learnMmps = 0;
+  g_learnLines = 0;
   g_blocked = false;
-  g_runStart = g_straightSince = now;
+  g_runStart = now;
   g_lostPending = g_padPending = false;
   g_padSeenMm = g_padSeenMax = 0;
   g_marks = g_lineTicks = 0;
-  g_straightPending = true;
-  g_yaw0 = g_refYaw = s.yaw;
+  g_yaw0 = s.yaw;
+  g_counter.start(s.yaw, (float)mcfg::ROAD_CURVE_MIN_DEG);
   g_curves = 0;
   g_status[0] = 0;
   g_runHadRemote = remote.connected();
@@ -233,7 +255,9 @@ static void startRun(uint32_t now) {
   const uint8_t pct = speedPct();
   const float mmps = roadMmPerS(pct);
   g_padMs = hasPad() ? (uint32_t)(ROAD_PAD_MM * 1000.0f / mmps) : ROAD_NO_ROAD_MS;
-  g_followToken = corners() ? motion.followRoad(pct, 600, mmps, roadMode()) : motion.followLine(pct, 600, ROAD_KICK_PCT);
+  g_followToken = motion.followRoad(pct, 600, mmps, roadMode());
+  if (pickSpeed() && !g_learning && !road::curveHolds(curve(), g_speed))
+    motion.setRoadLeave(pct * ROAD_TRACK_MM / (2 * g_radiusMm) * ROAD_LEAVE_STEER);
   road::Pid pid;
   pid.p = g_tune[1].value;
   pid.i = g_tune[2].value;
@@ -247,32 +271,31 @@ static void startRun(uint32_t now) {
   g_overlay = false;
   g_state = RUN;
   drawBase();
-  Serial.printf("[RoadRunner] run %s at %s (%u%%)\n", kInfo[g_index].id, kSpeedName[g_speed], (unsigned)pct);
+  Serial.printf("[RoadRunner] run %s at %s (%u%%)\n", kInfo[g_index].id, g_learning ? "learning lap" : kSpeedName[g_speed], (unsigned)pct);
 }
 
-static void closeCurve() {  // a turn of ROAD_CURVE_MIN_DEG since the last straight is a curve
-  const float yaw = sensors.state().yaw;
-  if (fabsf(yaw - g_refYaw) >= (float)mcfg::ROAD_CURVE_MIN_DEG && g_curves < 255) {
-    g_curves++;
-    Serial.printf("[RoadRunner] curve %u\n", (unsigned)g_curves);
-  }
-  g_refYaw = yaw;
+static void countCurves() {
+  if (g_counter.count() == g_curves) return;
+  g_curves = g_counter.count();
+  Serial.printf("[RoadRunner] curve %u\n", (unsigned)g_curves);
 }
 
 static void endRun(uint32_t now, RoadEnd how) {
   motion.stop();
-  closeCurve();
+  g_counter.finish(sensors.state().yaw);
+  countCurves();
   RoadEvent e;
   e.kind = RoadEvent::Kind::END;
   e.end = how;
   const uint32_t until = how == RoadEnd::LOST && g_lostPending ? g_lostSince : now;  // following time, not the search
   e.followMs = until - g_runStart;
-  queue(e);  // the FIFO has room: one START at most is ahead of it
+  if (!g_learning) queue(e);  // the FIFO has room: one START at most is ahead of it
   lights.off();
   Serial.printf("[RoadRunner] run end %u after %lu ms, turned %ld deg, %u curves\n", (unsigned)how,
                 (unsigned long)e.followMs, (long)lroundf(sensors.state().yaw - g_yaw0), (unsigned)g_curves);
   Serial.printf("[RoadRunner] darkest that was not black: %u%%\n", (unsigned)g_faint);
   g_state = AFTER;
+  g_learning = false;  // stopped before it was round: the next pat learns again
   g_blocked = false;  // ROAD_BLOCK says when it counts
   g_overlay = false;
   switch (how) {
@@ -401,6 +424,40 @@ static void checkTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) 
   startRun(now);
 }
 
+// The learning lap: from 1 s after the start until ELXIE has turned once round. Radius = way / full turn, the way from
+// the speed: measured on the start line if there is one, else gridcal's, else the guess.
+static void learnTick(uint32_t now) {
+  const float yaw = sensors.state().yaw;
+  if (!g_learnFrom) {
+    if (now - g_runStart < ROAD_START_MS) return;
+    g_learnFrom = true;
+    g_learnYaw = yaw;
+    g_learnAt = now;
+  }
+  if (fabsf(yaw - g_learnYaw) < 360.0f) {
+    if (now - g_learnAt < ROAD_LEARN_MAX_MS) return;
+    endRun(now, RoadEnd::STOPPED);
+    face.message("No circle?", "put me on a circle");
+    return;
+  }
+  const float mmps = g_learnLines ? g_learnMmps / g_learnLines : roadMmPerS(ROAD_SPEED_SLOW);
+  const float radius = mmps * (now - g_learnAt) / 1000.0f / (2 * (float)M_PI);
+  const road::Curve c = road::curveOf(radius);
+  Serial.printf("[RoadRunner] circle learned: %lu ms round at %ld mm/s (%s), radius %ld mm = %s\n", (unsigned long)(now - g_learnAt),
+                (long)lroundf(mmps), g_learnLines ? "start line" : "saved or guessed", (long)lroundf(radius), road::curveName(c));
+  endRun(now, RoadEnd::STOPPED);
+  if (c == road::Curve::EASY) {  // every speed would stay on it, so no star could be won: the next pat learns another one
+    face.message("Too easy!", "try a smaller circle");
+    sound.playEffect(sfx::BEEP);
+    g_until = now + 4000;
+    return;
+  }
+  g_radiusMm = radius;
+  g_curveKnown = true;
+  face.message(road::curveName(curve()), "now pick a speed");
+  sound.playEffect(sfx::HAPPY);
+}
+
 static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   const SensorState& s = sensors.state();
   Danger d;
@@ -413,7 +470,7 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
     endRun(now, RoadEnd::STOPPED);
     return;
   }
-  if (corners() && now - g_traceAt >= 100) {  // serial, for tuning: the 8 sensors, the tape's position, the wheels
+  if (now - g_traceAt >= 100) {  // serial, for tuning: the 8 sensors, the tape's position, the wheels
     g_traceAt = now;
     const road::View v = road::look(s.line);
     Serial.printf("[Road] %lu | %u %u %u %u %u %u %u %u | pos %ld%s | L %ld R %ld | yaw %ld\n", (unsigned long)(now - g_runStart),
@@ -423,7 +480,7 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   }
   // corners and junctions: no line, or a wide one, is expected while ELXIE turns
   bool turning = false;
-  if (corners()) {
+  {
     const road::Follower& road = motion.roadState();
     if (road.choices() != g_choices) {
       g_choices = road.choices();
@@ -477,6 +534,11 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
     } else if (g_lineTicks) {
       if (g_lineTicks >= ROAD_LINE_TICKS && now - g_lineSince <= ROAD_LINE_MS) {
         g_marks++;
+        if (g_learning) {
+          const float guess = roadMmPerS(ROAD_SPEED_SLOW);
+          g_learnMmps += constrain(ROAD_TAPE_MM * 1000.0f / (now - g_lineSince), guess * 0.4f, guess * 1.8f);
+          g_learnLines++;
+        }
         Serial.printf("[RoadRunner] start line %u, turned %ld deg\n", (unsigned)g_marks, (long)lroundf(s.yaw - g_yaw0));
       }
       g_lineTicks = 0;
@@ -498,19 +560,10 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   } else if (turning || now - g_padLast > ROAD_PAD_GAP_MS) {
     g_padPending = false;
   }
-  // curves: a turn between two straights
-  if (fabsf(s.gyroZ) < ROAD_STRAIGHT_DPS) {
-    if (!g_straightPending) {
-      g_straightPending = true;
-      g_straightSince = now;
-    } else if (now - g_straightSince >= ROAD_STRAIGHT_MS) {
-      closeCurve();
-      g_straightSince = now;  // keep the reference fresh along the straight
-    }
-  } else {
-    g_straightPending = false;
-  }
-  if (motion.done(g_followToken)) endRun(now, RoadEnd::STOPPED);  // the follow job ended by itself (10 min limit)
+  g_counter.update(s.yaw, dtMs);
+  countCurves();
+  if (g_learning) learnTick(now);
+  if (g_state == RUN && motion.done(g_followToken)) endRun(now, RoadEnd::STOPPED);  // the follow job ended by itself (10 min limit)
 }
 
 static void showHint() {
@@ -542,7 +595,7 @@ static void stepRunner(uint32_t now) {
   obs.rightOut = (int16_t)lroundf(motion.outRight() * 2.55f);
   obs.touch = s.touch[0];
   obs.distanceCm = s.distanceCm >= US_MAX_CM ? (int16_t)-1 : (int16_t)lroundf(s.distanceCm < 1.0f ? 1.0f : s.distanceCm);
-  obs.road.following = g_state == RUN;
+  obs.road.following = g_state == RUN && !g_learning;
   obs.road.speed = g_speed;
   obs.road.turnDeg = g_state == RUN ? (int32_t)lroundf(s.yaw - g_yaw0) : 0;
   obs.road.curves = g_curves;
@@ -685,6 +738,8 @@ void start(uint8_t missionId) {
   g_status[0] = 0;
   g_overlay = false;
   g_speed = 1;
+  g_curveKnown = g_learning = false;
+  g_radiusMm = ROAD_CURVE_GUESS_MM;
   resetInput();
   lights.off();
   if (missionId < (uint8_t)MissionId::M4_1 || missionId > (uint8_t)MissionId::M4_7 || !g_ready) {
@@ -772,7 +827,10 @@ void tick(uint32_t dtMs) {
         if (queueKind(RoadEvent::Kind::LEAVE)) g_leaving = true;
       } else if ((joyStep || joyStepY) && !pickSpeed()) {
         tune(joyStep, (int8_t)-joyStepY);  // up = the one before
-      } else if (joyStep) {
+      } else if (joyStepY && g_curveKnown) {  // another circle
+        g_curveKnown = false;
+        flash("New circle", "pat: I learn it", sfx::BEEP, 1500);
+      } else if (joyStep && !mustLearn()) {
         g_speed = (uint8_t)((g_speed - 1 + 3 + joyStep) % 3 + 1);
         sound.playEffect(sfx::BEEP);
         g_overlay = false;

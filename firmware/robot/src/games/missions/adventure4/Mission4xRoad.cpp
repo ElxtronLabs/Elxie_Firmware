@@ -69,6 +69,10 @@ void Mission4xRoad::lap(int32_t turned, MissionStep &out)
             got |= EVIDENCE_BONUS;
         if (id_ == MissionId::M4_6 && ((met_ | got) & EVIDENCE_BASE) && countBits(lapSpeeds_) >= 2)
             got |= EVIDENCE_BONUS;
+        // a tight circle, where only Slow stays: Slow after both faster speeds have left it
+        const uint8_t faster = speedBit(2) | speedBit(3);
+        if (id_ == MissionId::M4_6 && speed_ == 1 && (failSpeeds_ & faster) == faster)
+            got |= EVIDENCE_BONUS;
     }
     if (id_ != MissionId::M4_5 && lapDirs_ == 3)
         got |= EVIDENCE_OTHER;

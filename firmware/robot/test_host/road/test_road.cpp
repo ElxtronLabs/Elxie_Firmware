@@ -8,6 +8,7 @@
 
 #include "blocks_config.h"
 #include "road_follow.h"
+#include "../games/missions/adventure4/Adventure4Config.h"
 
 using road::Choice;
 static float kSpeed = ROAD_TABLE_SPEED;  // % of all missions but 4.5 / 4.6
@@ -42,14 +43,18 @@ struct Sim {
   bool lost = false, pad = false;
   int gapMs = 0;
   std::vector<Choice> choices;
+  road::CurveCounter curves;
   road::Follower f;
   bool breaks = g_breaks;
+  float leave = -1;                // 4.5 / 4.6: too fast, at most this much steering
 
   void run(const Road& r, int maxMs, float speed = kSpeed) {
     const float mmps = ROAD_MMPS_PER_PCT * speed;
     f.start(speed, mmps, mode);
     f.setBreaks(breaks);
+    if (leave >= 0) f.setLeave(leave);
     uint8_t told = 0;
+    curves.start(yaw, mission::cfg::ROAD_CURVE_MIN_DEG);
     for (ms = 0; ms < maxMs && !lost && !pad; ms += 10) {
       const float c = cosf(h * (float)M_PI / 180), s = sinf(h * (float)M_PI / 180);
       road::Input in;
@@ -103,9 +108,11 @@ struct Sim {
       w += (wTo - w) * 0.2f;
       h += w * 0.01f * 180 / (float)M_PI;
       yaw += w * 0.01f * 180 / (float)M_PI;
+      curves.update(yaw, 10);
       x += v * 0.01f * cosf(h * (float)M_PI / 180);
       y += v * 0.01f * sinf(h * (float)M_PI / 180);
     }
+    curves.finish(yaw);
   }
 };
 
@@ -305,6 +312,71 @@ int main() {
     printf("  %-34s %d / %d\n", "4.2 circle with a start line", ok, n);
     runs += n;
     fails += n - ok;
+  }
+  // 4.3 / 4.7: the curves of a road, as ELXIE really steers along it. Arcs (+ = left, degrees) with straights between.
+  {
+    struct Winding { const char* name; float radius, straight; std::vector<int> arcs; int curves; };
+    const Winding roads[] = {{"straight", 200, 1500, {}, 0},
+                             {"one 90", 200, 300, {90}, 1},
+                             {"gentle 30s: none", 200, 300, {30, -30, 30}, 0},
+                             {"left right left, no straights", 200, 0, {90, -90, 90}, 3},
+                             {"left right left, 15 cm radius", 150, 0, {80, -80, 80}, 3},
+                             {"left right left, 60 degrees", 200, 0, {60, -60, 60}, 3},
+                             {"left right left, 70, 15 cm radius", 150, 0, {70, -70, 70}, 3},
+                             {"three left, 15 cm straights", 200, 150, {80, 80, 80}, 3},
+                             {"three mixed, 30 cm straights", 200, 300, {90, -90, -90}, 3},
+                             {"three quarters round, one way", 290, 300, {270}, 1}};
+    for (const Winding& w : roads) {
+      Road r;
+      float x = 0, y = 0, h = (float)M_PI / 2, length = 0;
+      auto go = [&](float mm) {
+        const float x1 = x + mm * cosf(h), y1 = y + mm * sinf(h);
+        r.push_back({x, y, x1, y1});
+        x = x1; y = y1; length += mm;
+      };
+      go(400);
+      for (size_t k = 0; k < w.arcs.size(); ++k) {
+        if (k && w.straight > 0) go(w.straight);
+        const float step = (w.arcs[k] > 0 ? 5 : -5) * (float)M_PI / 180;
+        for (int a = 0; a < abs(w.arcs[k]); a += 5) { h += step / 2; go(w.radius * fabsf(step)); h += step / 2; }
+      }
+      go(400);
+      const float all = length;
+      go(3000);  // so that the end of the tape is not reached
+      const int want = w.curves;
+      char name[48];
+      snprintf(name, sizeof name, "curves: %s", w.name);
+      sweep(name, r, (int)all, [want](const Sim& s) { return !s.lost && !s.pad && s.curves.count() == want; });
+    }
+  }
+  // 4.5 / 4.6: on every circle the speeds its curve allows stay on for 2 laps, the others leave it before one lap
+  for (float radius : {100.0f, 120.0f, 180.0f, 220.0f, 290.0f, 380.0f, 420.0f, 600.0f}) {
+    Road ring;
+    for (int a = 0; a < 360; a += 5) {
+      const float p = a * (float)M_PI / 180, q = (a + 5) * (float)M_PI / 180;
+      ring.push_back({radius * cosf(p), radius * sinf(p), radius * cosf(q), radius * sinf(q)});
+    }
+    const road::Curve c = road::curveOf(radius);
+    for (uint8_t speed = 1; speed <= 3; ++speed) {
+      const float pct = road::curveSpeedPct(c, speed);
+      const bool holds = road::curveHolds(c, speed);
+      int ok = 0, n = 0;
+      for (int dir : {1, -1})
+        for (float pitch : {8.0f, 10.0f, 12.0f})
+          for (float err : {0.55f, 1.0f, 1.3f})
+            for (float weak : {0.9f, 1.0f, 1.1f}) {
+              Sim s; s.mode = road::Mode::CIRCLE; s.pitch = pitch; s.speedErr = err; s.rightGain = weak; s.x = radius; s.h = dir * 90;
+              if (!holds) s.leave = pct * ROAD_TRACK_MM / (2 * radius) * ROAD_LEAVE_STEER;
+              s.run(ring, holds ? (int)(2 * (float)M_PI * radius * 2.5f * 1000 / (ROAD_MMPS_PER_PCT * pct * err)) : 12000, pct);
+              const bool good = holds ? !s.lost && !s.pad && s.yaw * dir >= 700 : s.lost && s.ms - ROAD_LOST_MS >= 2000 && s.yaw * dir < 360;
+              if (!good && ok == n) printf("    first failure: dir %d pitch %.0f speed x%.2f right x%.2f -> lost %d yaw %.0f after %d ms\n", dir, pitch, err, weak, s.lost, s.yaw, s.ms);
+              ++n;
+              ok += good;
+            }
+      printf("  4.5 radius %3.0f mm, %2.0f %%: %-7s %d / %d\n", radius, pct, holds ? "stays" : "leaves", ok, n);
+      runs += n;
+      fails += n - ok;
+    }
   }
   // 15 % on the grid mat, whose corners are 30 cm apart: ELXIE settles between them
   kSpeed = 15;

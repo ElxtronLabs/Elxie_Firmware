@@ -24,6 +24,7 @@ class Motion {
   uint32_t followRoad(float speed, float secs, float mmPerS, road::Mode mode);
   const road::Follower& roadState() const { return road_; }
   void setRoadBreaks(bool on) { road_.setBreaks(on); }
+  void setRoadLeave(float steerMax) { road_.setLeave(steerMax); }  // too fast for this curve (4.5, 4.6)
   void setRoadKick(float pct) { road_.setKick(pct); }
   void setRoadCorner(float mm) { road_.setCornerMm(mm); }
   void setRoadPid(const road::Pid& pid) { road_.setPid(pid); }  // after followRoad()

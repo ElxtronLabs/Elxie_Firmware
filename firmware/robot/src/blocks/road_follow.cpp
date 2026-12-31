@@ -41,6 +41,52 @@ View look(const uint8_t line[8]) {
   return v;
 }
 
+Curve curveOf(float radiusMm) {
+  return radiusMm < ROAD_CURVE_TIGHT_MM ? Curve::TIGHT : radiusMm < ROAD_CURVE_EASY_MM ? Curve::MEDIUM : Curve::EASY;
+}
+const char* curveName(Curve c) { return c == Curve::TIGHT ? "Tight curve" : c == Curve::MEDIUM ? "Medium curve" : "Easy curve"; }
+bool curveHolds(Curve c, uint8_t speed) { return speed <= (uint8_t)c + 1; }
+uint8_t curveSpeedPct(Curve c, uint8_t speed) {
+  if (speed <= 1) return ROAD_SPEED_SLOW;
+  if (speed == 2) return ROAD_SPEED_MEDIUM;
+  return curveHolds(c, speed) ? ROAD_SPEED_FAST_OK : ROAD_SPEED_FAST;
+}
+
+void CurveCounter::start(float yaw, float minDeg) {
+  *this = CurveCounter();
+  min_ = minDeg;
+  from_ = far_ = yaw;
+}
+
+void CurveCounter::close(float at) {
+  if (fabsf(at - from_) >= min_ && count_ < 255) ++count_;
+  from_ = far_ = at;
+  dir_ = 0;
+}
+
+void CurveCounter::update(float yaw, uint32_t dtMs) {
+  if (dir_ == 0) {
+    far_ = yaw;
+    if (fabsf(yaw - from_) >= ROAD_CURVE_BACK_DEG) dir_ = yaw > from_ ? 1 : -1;
+  } else if ((yaw - far_) * dir_ > 0) {
+    far_ = yaw;
+  } else if ((far_ - yaw) * dir_ >= ROAD_CURVE_BACK_DEG) {  // the other way now: that turn began at the farthest point
+    const int8_t other = (int8_t)-dir_;
+    close(far_);
+    dir_ = other;
+    far_ = yaw;
+  }
+  ms_ += dtMs;
+  if (ms_ < ROAD_STRAIGHT_MS / 3) return;
+  ms_ = 0;
+  // The average over the time, not the gyro: small steering movements on a straight cancel out.
+  if (pastN_ == 3 && fabsf(yaw - past_[2]) < ROAD_STRAIGHT_DPS * ROAD_STRAIGHT_MS / 1000.0f) close(yaw);
+  past_[2] = past_[1];
+  past_[1] = past_[0];
+  past_[0] = yaw;
+  if (pastN_ < 3) ++pastN_;
+}
+
 void Follower::start(float speedPct, float mmPerS, Mode mode) {
   *this = Follower();
   mode_ = mode;
@@ -76,13 +122,17 @@ Output Follower::spin(const Input& in, int8_t dir, float base) {
 
 // The wheel on the outside of the bend faster, the inside one slower, by how far the tape is off the middle.
 Output Follower::centre(const Input& in) {
+  const bool rollIn = leaving_ && rollInMs_ < ROAD_LEAVE_MS;
+  if (rollIn) rollInMs_ += in.dtMs;
+  const bool tooFast = leaving_ && !rollIn;  // no looking for the road either: off it is off it
   if (in.seen) {
     if (count(in.black) < ROAD_PAD_SENSORS) lastPos_ = in.position;  // over a start line: as before it
     searching_ = false;
   } else if (!breaks_ && branchSide_ != 0 && mm_ < 2 * ROAD_AXLE_MM) {
     lastPos_ = branchSide_;  // it seemed to go on past a branch but ended: a hairpin, the branch was the road
   }
-  if (!in.seen && fabsf(lastPos_) >= (breaks_ ? ROAD_BREAK_SIDE : ROAD_CIRCLE_SIDE)) {  // a sharp bend: the tape slipped off this end
+  if (tooFast) searching_ = false;
+  if (!tooFast && !in.seen && fabsf(lastPos_) >= (breaks_ ? ROAD_BREAK_SIDE : ROAD_CIRCLE_SIDE)) {  // a sharp bend: the tape slipped off this end
     if (!searching_) {
       searching_ = true;
       searchYaw_ = in.yaw;
@@ -112,8 +162,9 @@ Output Follower::centre(const Input& in) {
   // D: how fast the tape moves under the bar, over about ROAD_PID_D_MS, as it steps from sensor to sensor.
   const float rate = (e - slow_) * 1000.0f / ROAD_PID_D_MS;
   slow_ += rate * dt;
-  const float corr = pid_.p * e + pid_.i * sum_ + pid_.d * rate;
-  float v = speed_;
+  float corr = pid_.p * e + pid_.i * sum_ + pid_.d * rate;
+  if (tooFast) corr = clampPct(corr, -steerMax_, steerMax_);
+  float v = rollIn ? ROAD_SPEED_SLOW : speed_;
   if (kickMs_ < ROAD_KICK_MS) {
     kickMs_ += in.dtMs;
     if (kick_ > v) v = kick_;

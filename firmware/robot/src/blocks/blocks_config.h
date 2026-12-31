@@ -143,9 +143,20 @@
 // ------------------------------------------------------------ Adventure 4 (Road Runner, src/blocks/road_runner)
 // ELXIE follows a road by itself (Motion FOLLOW, FOLLOW_KP). Starting values, not robot-tested.
 #define ROAD_TABLE_SPEED   12      // %, the speed of every mission but 4.5 / 4.6: fixed, on every robot and surface (30 Dec 2026)
-#define ROAD_SPEED_SLOW    10      // % speed card Slow (4.5 / 4.6): the same base speed
+#define ROAD_SPEED_SLOW    ROAD_TABLE_SPEED  // % speed card Slow (4.5 / 4.6): the same base speed
 #define ROAD_SPEED_MEDIUM  20      // % Medium
-#define ROAD_SPEED_FAST    55      // % Fast: must be able to leave the circle, "Too Fast!"
+#define ROAD_SPEED_FAST    55      // % Fast where it is too fast for the curve
+#define ROAD_SPEED_FAST_OK 35      // % Fast on an easy curve, where ELXIE must stay on the road
+// 4.5 / 4.6: ELXIE first drives one learning lap at Slow and measures the circle. Tight: only Slow stays on it.
+// Medium: Slow and Medium. Easy: all three. Smallest circle: 10 cm radius (below it the roll-in is nearly a lap).
+// Not robot-tested.
+#define ROAD_CURVE_TIGHT_MM 200.0f // radius below this = tight
+#define ROAD_CURVE_EASY_MM  400.0f // radius from this on = easy (the 29 cm circle is medium)
+#define ROAD_CURVE_GUESS_MM 290.0f // no gyro, so no learning lap: this circle
+#define ROAD_LEARN_MAX_MS  60000   // not once round in this time: no circle
+#define ROAD_TRACK_MM      95.0f   // between the wheels (estimate)
+#define ROAD_LEAVE_MS      2200    // a speed too fast for the curve: roll in at Slow this long (a run counts from ROAD_MIN_MS) ...
+#define ROAD_LEAVE_STEER   0.3f    // ... then speed up, with this share of the steering the curve needs: ELXIE drifts off
 #define ROAD_LOST_MS       300     // no line seen this long while following = lost ("I'm lost")
 #define ROAD_PAD_SENSORS   6       // this many of the 8 line sensors on black = the finish pad ...
 #define ROAD_LINE_TICKS    2       // start line of a circle: ROAD_PAD_SENSORS on black for this many control ticks ...
@@ -155,8 +166,9 @@
 #define ROAD_NO_ROAD_MS    1000    // the other missions have no pad: black this long = lifted or off the road, lost
 #define ROAD_START_MS      1000    // after a start, ignore the pad this long (ELXIE may start on a start pad)
 #define ROAD_SAFETY_CM     8       // something this close in front: stop (a safety stop, never resumes by itself)
-#define ROAD_STRAIGHT_DPS  8       // curves: turning slower than this ...
-#define ROAD_STRAIGHT_MS   600     // ... for this long is a straight; a turn of ROAD_CURVE_MIN_DEG between straights = a curve
+#define ROAD_STRAIGHT_DPS  8       // curves: turning slower than this on average ...
+#define ROAD_STRAIGHT_MS   300     // ... for this long is a straight; a turn of ROAD_CURVE_MIN_DEG up to a straight = a curve
+#define ROAD_CURVE_BACK_DEG 20.0f  // turned back this far = the road bends the other way: that ends a curve too (less is steering)
 #define ROAD_ASK_MS        8000    // "a different spot / fix?": no pat in this time = no
 // The surface check before a run (src/blocks/road_surface.h): turn a little left and right, learn the table and the tape.
 // Raw readings, 29 Dec 2026: tape about 700 to 1500 above a light wooden table, the wood itself varies by up to 300.

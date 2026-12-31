@@ -21,6 +21,22 @@ Every run starts with it, in all seven missions, so no calibration by hand is ne
 - All the safety stops of a run apply. Without a gyro the check is skipped and the saved calibration is used.
 - Needs matte black tape on a light, plain table, indoors. Robot test 29 Dec 2026: a good run on a light wooden table; other surfaces still to test.
 
+## The learning lap (4.5 and 4.6)
+
+The first pat drives one lap at Slow and measures the circle ("Learning...", then "Tight curve" or "Medium curve"; an easy one: "Too easy! try a smaller circle"). It is no run for the mission: no stars, no lap. The three speeds are then set for this circle until the mission ends; joystick up or down before a run learns another circle.
+
+| Curve | Radius | Slow | Medium | Fast |
+|---|---|---|---|---|
+| Tight | below 20 cm | 12 %, stays | 20 %, leaves | 55 %, leaves |
+| Medium (the 29 cm circle) | 20 to 40 cm | 12 %, stays | 20 %, stays | 55 %, leaves |
+| Easy | from 40 cm | 12 %, stays | 20 %, stays | 35 %, stays |
+
+- Radius = speed x time for one turn of the gyro. The speed comes from the start line (time over the tape), else from `gridcal speed`, else a guess that can be far off: use a start line.
+- "Leaves" is made to happen: ELXIE rolls in at Slow for 2.2 s (a run counts from 2 s), speeds up, and gets only 30 % of the steering the curve needs (`ROAD_LEAVE_*`).
+- Smallest circle: 10 cm radius. Without a gyro there is no learning lap and the circle is taken as medium.
+- On an easy circle nothing would leave the road, so 4.5 and 4.6 could not be won: ELXIE asks for a smaller circle, and the next pat learns that one (decision 31 Dec 2026). On a tight one only Slow stays: the 4.6 bonus is then a Slow lap after both Medium and Fast left.
+- Values `ROAD_CURVE_*`, `ROAD_SPEED_*`. Robot, 31 Dec 2026: the learning lap called the 29 cm circle medium, and 4.6 worked; the values themselves are not measured.
+
 ## How a child plays
 
 1. Main menu -> **Games** -> **Adventure 4** -> a mission. It opens once every mission up to 3.5 has a star; its missions open in order.
@@ -49,19 +65,19 @@ A finish, "left the road", or a stop for a hand counts only after **2 s of follo
 | 4.3 Build a Road | ELXIE reaches the finish pad on the child's taped road | A finish on a road with 1 curve or more | A later finish that took 1.5 times as long as the first (a longer road) |
 | 4.4 Road Repair | ELXIE got lost (the broken road), then reached the finish pad (fixed) | Lost twice before that finish, the second time at least 0.5 s further (2 breaks) | Another lost-then-fixed, and "a different fix?" answered yes |
 | 4.5 Too Fast! | Left the big circle at one speed, then a lap at a lower speed | The first speed that failed came after a lap at a lower speed | A lap at the speed just below one that has already failed |
-| 4.6 Twisty Turn | As 4.5, on the small circle (judged on its own, decision 2026-12-28) | A lap in each direction, at any speeds that work | Laps at 2 different speeds (with the first star) |
+| 4.6 Twisty Turn | As 4.5, on the small circle (judged on its own, decision 2026-12-28) | A lap in each direction, at any speeds that work | With the first star: laps at 2 different speeds, or a Slow lap after both Medium and Fast left the circle (a tight circle, where only Slow stays) |
 | 4.7 My Road Trip (checkride) | ELXIE travels from start to the finish pad on the child's own road | A hand stops ELXIE on the way (toll gate), a pat pays, and that next run reaches the pad | The road had 3 curves or more; curves before and after the toll gate add up |
 
-Curves (4.3, 4.7): ELXIE counts a turn of 45° or more between two straights (turning slower than 8 °/s for 0.6 s).
+Curves (4.3, 4.7): ELXIE counts a turn of 35° or more (`ROAD_CURVE_MIN_DEG`) that ends in a straight (turning slower than 8 °/s on average for 0.3 s) or in a turn the other way (20° back). ELXIE cuts the inside of an S and turns less than the tape does: with a 20 cm radius bends of 60° count, with 15 cm they need 70°; bends of 30° do not count. Advice for children: bend the road by a quarter turn. Two bends the same way with no straight between them are one curve (`road::CurveCounter`).
 
 ## Decisions (to review)
 
 - Missions from the robot menu, as Adventures 1-3 (no challenge cards).
-- Speeds are picked on the robot (joystick), not with speed cards: no card codes are assigned yet (codes 16-31 are free). Slow / Medium / Fast = 10 / 20 / 55 % (to tune). The other missions run at a fixed 12 % (`ROAD_TABLE_SPEED`), the same on every robot and surface: with a push of always 30 % for 0.15 s at the start and after a corner (`ROAD_KICK_*`), as starting takes more than rolling; nothing adjusts it to the surface, the battery or the robot (decision 30 Dec 2026; the table first, the mat is on hold). In the test build with the simulated child the joystick picks the speed, P, I, D, the turning point at corners (mm) or the push before a run (up / down) and changes it (left / right), until ELXIE is switched off.
+- Speeds are picked on the robot (joystick), not with speed cards: no card codes are assigned yet (codes 16-31 are free). Slow / Medium / Fast = 12 / 20 / 55 %, Fast 35 % on an easy curve (to tune). The other missions run at a fixed 12 % (`ROAD_TABLE_SPEED`), the same on every robot and surface: with a push of always 30 % for 0.15 s at the start and after a corner (`ROAD_KICK_*`), as starting takes more than rolling; nothing adjusts it to the surface, the battery or the robot (decision 30 Dec 2026; the table first, the mat is on hold). In the test build with the simulated child the joystick picks the speed, P, I, D, the turning point at corners (mm) or the push before a run (up / down) and changes it (left / right), until ELXIE is switched off.
 - "2 different spots" (4.1) and "2 different fixes" (4.4) are asked; "a longer road" (4.3) is measured by time (1.5x).
-- 4.6 does not remember 4.5's speeds.
+- 4.6 does not remember 4.5's speeds (confirmed 31 Dec 2026).
 - The robot has no "picked up" sensor any more (the bottom sensors moved into the card slot), so a lift is seen as the line disappearing: "I'm lost".
-- 4.5 and 4.6 use the Blocks engine's existing follower (`Motion::followLine`, P steering, `FOLLOW_KP`) with the same starting push as the others, so "too fast" still shows. The other missions use `Motion::followRoad` and follow any track: each wheel's speed corrected to keep the tape under the middle sensors (`ROAD_CIRCLE_*`), by a PID (`ROAD_PID_*`), a turn on the spot towards the tape (1 s at most) when it slips off one end, `[Road]` lines on serial while driving. 4.2 looks for no corners; the others add bends of any angle and junctions (`src/blocks/road_follow.h`, values `ROAD_*`): the road goes on ahead (side road, crossroads) = straight on; it does not and the branch was on one side = turn there on the spot; branches on both sides (end of a T) = right (`ROAD_T_LEFT`), then left if no road is there; no branch before the line ends (gap, dead end) = lost. Looking for a tape that slipped off one end stops after 100°, so ELXIE does not find the road it came on; in 4.4 it looks only if the tape went off the very end of the bar, and 45° at most, as the road is meant to be broken (`ROAD_SEARCH_DEG`, `ROAD_BREAK_*`). At a square corner ELXIE turns at least 72° before it takes the road, sooner when it comes fast (`ROAD_COAST_*`), and looks back after 108° so that it does not find the road it came on (`ROAD_SQUARE_*`, `ROAD_CORNER_*`). Robot test 29 Dec 2026 (4.1 on the grid mat, some lines covered): right turns of 87-90 degrees and crossings are good. Still to test on the robot: left turns, the finish pad, a gap in the road.
+- All missions use `Motion::followRoad` and follow any track (4.5 and 4.6 since 31 Dec 2026, see the learning lap): each wheel's speed corrected to keep the tape under the middle sensors (`ROAD_CIRCLE_*`), by a PID (`ROAD_PID_*`), a turn on the spot towards the tape (1 s at most) when it slips off one end, `[Road]` lines on serial while driving. 4.2, 4.5 and 4.6 look for no corners; the others add bends of any angle and junctions (`src/blocks/road_follow.h`, values `ROAD_*`): the road goes on ahead (side road, crossroads) = straight on; it does not and the branch was on one side = turn there on the spot; branches on both sides (end of a T) = right (`ROAD_T_LEFT`), then left if no road is there; no branch before the line ends (gap, dead end) = lost. Looking for a tape that slipped off one end stops after 100°, so ELXIE does not find the road it came on; in 4.4 it looks only if the tape went off the very end of the bar, and 45° at most, as the road is meant to be broken (`ROAD_SEARCH_DEG`, `ROAD_BREAK_*`). At a square corner ELXIE turns at least 72° before it takes the road, sooner when it comes fast (`ROAD_COAST_*`), and looks back after 108° so that it does not find the road it came on (`ROAD_SQUARE_*`, `ROAD_CORNER_*`). Robot test 29 Dec 2026 (4.1 on the grid mat, some lines covered): right turns of 87-90 degrees and crossings are good. Still to test on the robot: left turns, the finish pad, a gap in the road.
 
 ## What you need
 
@@ -77,6 +93,6 @@ Curves (4.3, 4.7): ELXIE counts a turn of 45° or more between two straights (tu
 3. 4.2 on the circle: lap 1 -> `*`, B; turn ELXIE around, lap 1 -> `**`; keep going to lap 3 -> `***`.
 4. 4.3 / 4.7: tape a road ending on a black pad; ELXIE stops "Finish!". 4.3 with a curve -> second star. 4.7 with 3 curves and a toll gate stop -> `***` and "ELXIE Licence!".
 5. 4.4: leave a gap in the tape -> "I'm lost! now fix the road"; close the gap -> finish -> `*`. With 2 gaps, fixed one at a time from the same start -> `**`.
-6. 4.5: Slow lap, Medium lap, Fast leaves the circle -> "Good climb!", Medium lap -> `***`. 4.6: Fast leaves, Medium lap, turn ELXIE around, Medium lap, Slow lap -> `***`.
+6. 4.5: the learning lap says "Medium curve" on the 29 cm circle (serial: `circle learned`, radius near 290 mm). Slow lap, Medium lap, Fast leaves the circle -> "Good climb!", Medium lap -> `***`. 4.6 on a circle of 20 to 40 cm: Fast leaves, Medium lap, turn ELXIE around, Medium lap, Slow lap -> `***`.
 7. Safety: a hand 5 cm in front while following -> "Too close!", stays stopped; A+B -> stops; B -> "Stopped".
 8. Note for tuning: does it follow smoothly at each speed? Does a 2 cm tape line read reliably? Does the pad stop it? Are curves counted (serial `[RoadRunner] curve n`)?

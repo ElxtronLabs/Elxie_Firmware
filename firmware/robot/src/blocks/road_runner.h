@@ -5,7 +5,7 @@
 //
 //   Ready     "Put me on the road" / "pat to go". Place ELXIE on the line, then head tap or remote A
 //             starts a run. 4.5 / 4.6: joystick left/right first picks the speed (Slow / Medium / Fast;
-//             the speed cards later).
+//             the speed cards later), after one learning lap that measures the circle.
 //   Run       ELXIE follows the line. It stops:
 //               lost      no line for ROAD_LOST_MS (it left the road, or was lifted): "I'm lost"
 //               finish    on the finish pad (ROAD_PAD_SENSORS black for ROAD_PAD_MS)

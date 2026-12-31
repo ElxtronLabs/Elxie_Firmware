@@ -21,7 +21,7 @@ constexpr int32_t ROAD_LINE_MIN_DEG = 300;  // a lap with one: over the line aga
 constexpr int32_t ROAD_LINE_MISS_DEG = 420; // turned this far since the line: ELXIE missed it, the lap counts anyway
 constexpr uint8_t ROAD_LAPS_BONUS = 3;      // 4.2 bonus: laps in one run
 constexpr uint16_t ROAD_LONGER_PCT = 150;   // 4.3 bonus: a finish that took this % of the first one's time
-constexpr int32_t ROAD_CURVE_MIN_DEG = 45;  // robot side: a turn this big while following is a curve
+constexpr int32_t ROAD_CURVE_MIN_DEG = 35;  // robot side (ELXIE cuts the inside of an S: a 60 degree bend turns it about 44): a turn this big, up to a straight or a turn the other way, is a curve
 constexpr uint8_t ROAD_CURVES_BEND = 1;     // 4.3 second star: curves on the road
 constexpr uint32_t ROAD_FURTHER_MS = 500;   // 4.4 second star: "further" = followed this much longer than at the last break
 constexpr uint8_t ROAD_CURVES_BONUS = 3;    // 4.7 bonus: curves on the road
