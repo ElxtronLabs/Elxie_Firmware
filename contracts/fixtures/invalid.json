@@ -558,6 +558,7 @@
       "id": "ir1",
       "name": "mission.setRule",
       "data": {
+        "attemptId": "41",
         "if": "objectInFront",
         "then": "dance"
       }
@@ -571,8 +572,136 @@
       "id": "ir2",
       "name": "mission.setRule",
       "data": {
+        "attemptId": "41",
         "then": "stop"
       }
+    }
+  },
+  {
+    "note": "mission.setRule without an attemptId",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "ir3",
+      "name": "mission.setRule",
+      "data": {
+        "if": "objectInFront",
+        "then": "stop"
+      }
+    }
+  },
+  {
+    "note": "mission.join without an attemptId",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "ij1",
+      "name": "mission.join",
+      "data": {}
+    }
+  },
+  {
+    "note": "mission.start for a mission that is not a rule mission",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "ig1",
+      "name": "mission.start",
+      "data": {
+        "missionId": "3.1",
+        "profileId": "5"
+      }
+    }
+  },
+  {
+    "note": "mission.start without a profile",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "ig2",
+      "name": "mission.start",
+      "data": {
+        "missionId": "3.3"
+      }
+    }
+  },
+  {
+    "note": "mission.input with an unknown input",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "cmd",
+      "id": "ii1",
+      "name": "mission.input",
+      "data": {
+        "attemptId": "41",
+        "input": "jump"
+      }
+    }
+  },
+  {
+    "note": "mission.stateChanged without a phase",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "mission.stateChanged",
+      "data": {
+        "attemptId": "41",
+        "missionId": "3.4",
+        "seq": 12,
+        "player": "app",
+        "rule": null,
+        "scene": "monster",
+        "anotherIdea": false,
+        "count": 0,
+        "goal": 3,
+        "stars": 0,
+        "guardMs": null,
+        "wait": null,
+        "note": "none"
+      }
+    }
+  },
+  {
+    "note": "mission.stateChanged with 4 stars",
+    "since": "0.6.0",
+    "frame": {
+      "v": 1,
+      "type": "event",
+      "name": "mission.stateChanged",
+      "data": {
+        "attemptId": "41",
+        "missionId": "3.4",
+        "seq": 12,
+        "player": "app",
+        "phase": "picking",
+        "rule": null,
+        "scene": "monster",
+        "anotherIdea": false,
+        "count": 0,
+        "goal": 3,
+        "stars": 4,
+        "guardMs": null,
+        "wait": null,
+        "note": "none"
+      }
+    }
+  },
+  {
+    "note": "mission.getState reply without mission",
+    "since": "0.6.0",
+    "to": "mission.getState",
+    "frame": {
+      "v": 1,
+      "type": "res",
+      "id": "iq1",
+      "ok": true,
+      "data": {}
     }
   }
 ]

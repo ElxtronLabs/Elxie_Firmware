@@ -101,13 +101,11 @@ enum class RuleAction : uint8_t
     BEEP = 2,
     FACE = 3, // a surprised face
     SPIN = 4,
-    // From here on: robot menu only. The app's mission.setRule (contract 0.4.0) knows 1..4.
     BACK = 5,  // rolls backward for a second
     HAPPY = 6, // a happy show
     GO = 7     // rolls on (3.4 only)
 };
 constexpr uint8_t RULE_ACTION_MAX = 7;
-constexpr uint8_t RULE_ACTION_APP_MAX = 4;
 
 // Mission 3.4 (Silly Rules): the scenes of the story. The child acts them out in front of ELXIE.
 enum class Scene : uint8_t

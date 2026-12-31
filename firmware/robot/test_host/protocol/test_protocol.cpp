@@ -104,7 +104,15 @@ struct FakeApi : Api
     void stop() override { stops++; }
     Err honk(uint16_t d) override { honks++; lastDur = d; return honkErr; }
     Err setLedColor(uint8_t r, uint8_t g, uint8_t b) override { leds++; lastR = r; lastG = g; lastB = b; return ledErr; }
-    Err setMissionRule(uint8_t action) override { rules++; lastRule = action; return ruleErr; }
+    int joins = 0, inputs = 0;
+    uint32_t lastAttempt = 0;
+    mission::RuleInput lastInput = mission::RuleInput::GO_ON;
+    bool missionOpen = false;
+    mission::RuleMissionView view;
+    bool ruleMission(mission::RuleMissionView &out) override { out = view; return missionOpen; }
+    Err joinMission(uint32_t attempt) override { joins++; lastAttempt = attempt; return ruleErr; }
+    Err setMissionRule(uint32_t attempt, mission::RuleAction action) override { rules++; lastAttempt = attempt; lastRule = (uint8_t)action; return ruleErr; }
+    Err missionInput(uint32_t attempt, mission::RuleInput input) override { inputs++; lastAttempt = attempt; lastInput = input; return ruleErr; }
     bool rulesOn = false;
     bool missionRules() override { return rulesOn; }
     SensorSample sensors() override { return sample; }
@@ -843,29 +851,89 @@ static void feedback_commands()
     CHECK(!strcmp(err(r), "INVALID_MESSAGE"));
 }
 
-static void mission_rule_command()
+static const char *kHello12 = R"({"v":1,"type":"cmd","id":"h","name":"device.hello","data":{"client":{"name":"t","version":"1"},"protocol":{"major":1,"minor":2}}})";
+static mission::RuleMissionView missionView()
+{
+    mission::RuleMissionView v;
+    v.attemptId = 41; v.missionId = mission::MissionId::M3_4; v.seq = 7; v.player = mission::RulePlayer::APP;
+    v.phase = mission::RulePhase::PICKING; v.scene = 3; v.goal = 3;
+    return v;
+}
+static void rule_mission_commands()
 {
     Rig t;
-    JsonDocument r = t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"stop"})", "r1"));
-    CHECK(r["ok"] == true && t.api.lastRule == 1);
-    r = t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"spin"})", "r2"));
-    CHECK(r["ok"] == true && t.api.lastRule == 4);
-    r = t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"dance"})", "r3"));
-    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.rules == 2);
-    r = t.send(cmd("mission.setRule", R"({"if":"lineSeen","then":"beep"})", "r4"));
-    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.rules == 2);
-    r = t.send(cmd("mission.setRule", R"({"then":"beep"})", "r5"));
-    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.rules == 2);
-    // the capability is advertised only by a robot that plays Adventure 3
-    Rig h(false);
-    h.api.rulesOn = true;
-    r = h.send(R"({"v":1,"type":"cmd","id":"h","name":"device.hello","data":{"client":{"name":"t","version":"1"},"protocol":{"major":1,"minor":0}}})");
-    bool cap = false;
-    for (JsonVariant c : r["data"]["capabilities"].as<JsonArray>()) cap |= !strcmp(c | "", "mission.rule");
-    CHECK(cap && r["data"]["capabilities"].size() == 7);
-    t.api.ruleErr = Err::INVALID_STATE; // no rule mission open on the robot
-    r = t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"face"})", "r6"));
-    CHECK(!strcmp(err(r), "INVALID_STATE") && t.api.lastRule == 3);
+    // every action, in the order of RuleAction
+    const char *actions[] = {"stop", "beep", "face", "spin", "back", "happy", "go"};
+    for (int i = 0; i < 7; i++)
+    {
+        JsonDocument r = t.send(cmd("mission.setRule", (std::string(R"({"attemptId":"41","if":"objectInFront","then":")") + actions[i] + "\"}").c_str(), "r1"));
+        CHECK(r["ok"] == true && t.api.lastRule == i + 1 && t.api.lastAttempt == 41);
+    }
+    const char *inputs[] = {"goOn", "changeRule", "yes", "no", "leave"};
+    for (int i = 0; i < 5; i++)
+    {
+        JsonDocument r = t.send(cmd("mission.input", (std::string(R"({"attemptId":"4294967295","input":")") + inputs[i] + "\"}").c_str(), "i1"));
+        CHECK(r["ok"] == true && (int)t.api.lastInput == i && t.api.lastAttempt == 4294967295u);
+    }
+    JsonDocument r = t.send(cmd("mission.join", R"({"attemptId":"41"})", "j1"));
+    CHECK(r["ok"] == true && t.api.joins == 1);
+    for (const char *bad : {R"({"attemptId":"41","if":"objectInFront","then":"dance"})", R"({"attemptId":"41","if":"lineSeen","then":"beep"})",
+                            R"({"attemptId":"41","then":"beep"})", R"({"if":"objectInFront","then":"beep"})"})
+    {
+        r = t.send(cmd("mission.setRule", bad, "r2"));
+        CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.rules == 7);
+    }
+    for (const char *bad : {R"({})", R"({"attemptId":41})", R"({"attemptId":"0"})", R"({"attemptId":"041"})", R"({"attemptId":"4x"})", R"({"attemptId":"-1"})", R"({"attemptId":"4294967296"})", R"({"attemptId":""})"})
+    {
+        r = t.send(cmd("mission.join", bad, "j2"));
+        CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.joins == 1);
+    }
+    r = t.send(cmd("mission.input", R"({"attemptId":"41","input":"jump"})", "i2"));
+    CHECK(!strcmp(err(r), "INVALID_MESSAGE") && t.api.inputs == 5);
+    t.api.ruleErr = Err::INVALID_STATE; // another attempt, or not now
+    r = t.send(cmd("mission.setRule", R"({"attemptId":"9","if":"objectInFront","then":"face"})", "r6"));
+    CHECK(!strcmp(err(r), "INVALID_STATE"));
+    r = t.send(cmd("mission.join", R"({"attemptId":"9"})", "j3"));
+    CHECK(!strcmp(err(r), "INVALID_STATE"));
+}
+
+static void rule_mission_state()
+{
+    // Advertised, and told, only to an app that plays the missions (minor 2): an older one refuses the hello.
+    Rig old(false);
+    old.api.rulesOn = true;
+    JsonDocument r = old.send(kHello);
+    CHECK(r["ok"] == true && !advertises(r, "mission.rule") && !old.p.appPlaysMissions());
+    size_t n = old.rec.control.size();
+    old.p.notifyMission(missionView());
+    CHECK(old.rec.control.size() == n);
+
+    Rig t(false);
+    t.p.notifyMission(missionView());
+    CHECK(t.rec.control.empty()); // before hello
+    r = t.send(kHello12);
+    CHECK(!advertises(r, "mission.rule")); // a robot that does not play them
+    t.api.rulesOn = true;
+    r = t.send(kHello12);
+    CHECK(advertises(r, "mission.rule") && t.p.appPlaysMissions());
+    r = t.send(cmd("mission.getState", "{}", "q1", "query"));
+    CHECK(r["ok"] == true && r["data"]["mission"].isNull());
+    t.api.missionOpen = true;
+    t.api.view = missionView();
+    r = t.send(cmd("mission.getState", "{}", "q2", "query"));
+    JsonVariant m = r["data"]["mission"];
+    CHECK(!strcmp(m["attemptId"] | "", "41") && !strcmp(m["missionId"] | "", "3.4") && !strcmp(m["scene"] | "", "cat") && m["rule"].isNull() && m["guardMs"].isNull() && m["wait"].isNull());
+    // the event carries the same fields
+    mission::RuleMissionView v = missionView();
+    v.missionId = mission::MissionId::M3_5; v.scene = -1; v.phase = mission::RulePhase::RUNNING; v.rule = mission::RuleAction::GO;
+    v.guarding = true; v.guardMs = 0; v.note = mission::RuleNote::SAVE_FAILED;
+    n = t.rec.control.size();
+    t.p.notifyMission(v);
+    r = Rig::parse(t.rec.control[n]);
+    CHECK(!strcmp(r["name"] | "", "mission.stateChanged") && !strcmp(r["data"]["rule"] | "", "go") && r["data"]["scene"].isNull());
+    CHECK(r["data"]["guardMs"] == 0 && !r["data"]["guardMs"].isNull() && !strcmp(r["data"]["note"] | "", "saveFailed"));
+    t.p.onDisconnect();
+    CHECK(!t.p.appPlaysMissions());
 }
 
 static void telemetry_status_always_sensors_only_for_the_owner()
@@ -1044,7 +1112,11 @@ static void fixtures(const std::string &dir)
 
     // This engine implements P2. The registry checker validates forward fixtures
     // until the P3 handlers and authorization are wired into a runtime suite.
-    auto futureFixture = [](JsonObject fixture) { return fixture["since"].is<const char *>(); };
+    // 0.6.0 (missions from the app) is implemented except mission.start.
+    auto futureFixture = [](JsonObject fixture) {
+        const char *since = fixture["since"] | "";
+        return *since && (strcmp(since, "0.6.0") || !strcmp(fixture["frame"]["name"] | "", "mission.start"));
+    };
     int accepted = 0, rejected = 0;
     {
         // every valid frame the app can send is understood: no INVALID_MESSAGE / UNKNOWN_COMMAND
@@ -1077,7 +1149,7 @@ static void fixtures(const std::string &dir)
             Rig t;
             t.p.onFrame(frameText(it).c_str(), t.now);
             const FakeApi &a = t.api;
-            const bool touched = a.starts || a.stopFreeRides || a.acquires || a.releases || a.drives || a.stops || a.honks || a.leds || a.rules;
+            const bool touched = a.starts || a.stopFreeRides || a.acquires || a.releases || a.drives || a.stops || a.honks || a.leds || a.rules || a.joins || a.inputs;
             bool badReply = false;
             for (const std::string &f : t.rec.control)
             {
@@ -1109,7 +1181,7 @@ int main(int argc, char **argv)
     vital_empty_and_unchanged_sync(); vital_incomplete_reconnect_and_later_sync();
     vital_explicit_status_is_atomic_and_capability_scoped(); vital_status_fields_and_freshness();
     free_ride_entry_and_exit(); acquire_drive_release(); invalid_drive_frames_never_reach_the_robot();
-    feedback_commands(); mission_rule_command(); telemetry_status_always_sensors_only_for_the_owner();
+    feedback_commands(); rule_mission_commands(); rule_mission_state(); telemetry_status_always_sensors_only_for_the_owner();
     subscribe_when_app_already_owns_and_unsubscribe(); seq_wraps_and_nothing_streams_without_hello();
     events_only_after_hello_and_in_contract_shape(); disconnect_forgets_handshake_and_subscriptions();
     unknown_and_malformed_frames(); fixtures(dir);
@@ -1125,7 +1197,29 @@ int main(int argc, char **argv)
         t.send(cmd("control.acquire", "{}", "a1"));
         t.send(cmd("feedback.honk", R"({"durationMs":300})", "k1"));
         t.send(cmd("feedback.setLedColor", R"({"r":1,"g":2,"b":3})", "l1"));
-        t.send(cmd("mission.setRule", R"({"if":"objectInFront","then":"beep"})", "m1"));
+        t.api.rulesOn = true;
+        t.send(kHello12);
+        t.send(cmd("mission.setRule", R"({"attemptId":"41","if":"objectInFront","then":"beep"})", "m1"));
+        t.send(cmd("mission.join", R"({"attemptId":"41"})", "m2"));
+        t.send(cmd("mission.input", R"({"attemptId":"41","input":"goOn"})", "m3"));
+        t.send(cmd("mission.getState", "{}", "m4", "query"));
+        t.api.missionOpen = true;
+        t.api.view = missionView();
+        t.send(cmd("mission.getState", "{}", "m5", "query"));
+        // every word the robot can say, checked against the contract
+        for (int i = 0; i < 12; i++)
+        {
+            mission::RuleMissionView v = missionView();
+            v.missionId = static_cast<mission::MissionId>((int)mission::MissionId::M3_3 + i % 3);
+            v.player = static_cast<mission::RulePlayer>(i % 3);
+            v.phase = static_cast<mission::RulePhase>(i % 9);
+            v.rule = static_cast<mission::RuleAction>(i % 8);
+            v.scene = (int8_t)(i % 6 - 1);
+            v.wait = static_cast<mission::RuleWait>(i % 6);
+            v.note = static_cast<mission::RuleNote>(i);
+            v.guarding = i % 2; v.guardMs = 4294967295u;
+            t.event([&] { t.p.notifyMission(v); });
+        }
         t.event([&] { t.p.notifyOwnerChanged(Owner::APP, OwnerReason::ACQUIRED, 17); });
         t.tick(0); t.tick(300); t.tick(1000);
         t.api.sample = SensorSample{};

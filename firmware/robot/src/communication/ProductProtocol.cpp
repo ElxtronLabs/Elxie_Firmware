@@ -250,6 +250,67 @@ void addGroups(JsonArray a, uint8_t mask)
     if (mask & G_SENSORS)
         a.add("sensors");
 }
+
+// ---- missions 3.3-3.5: the contract's words, in the order of the enums in RuleMissionView.h
+const char *const kRuleActions[] = {"stop", "beep", "face", "spin", "back", "happy", "go"}; // RuleAction 1..7
+const char *const kMissionInputs[] = {"goOn", "changeRule", "yes", "no", "leave"};
+const char *const kPlayers[] = {"none", "app", "remote"};
+const char *const kPhases[] = {"inviting", "picking", "running", "waiting", "result", "asking", "saving", "done", "ended"};
+const char *const kScenes[] = {"monster", "rock", "friend", "cat", "clearRoad"};
+const char *const kWaits[] = {"tooClose", "nobodyThere", "lifted", "stopped", "appLost"}; // RuleWait 1..5
+const char *const kNotes[] = {"none", "ruleAccepted", "ruleRefused", "worked", "justForFun", "blocked", "sceneSolved",
+                              "sceneWrong", "keepClear", "starLater", "starEarned", "saveFailed"};
+static_assert(sizeof kRuleActions / sizeof *kRuleActions == mission::RULE_ACTION_MAX, "every rule action has a word");
+static_assert(sizeof kScenes / sizeof *kScenes == mission::SCENE_COUNT, "every scene has a word");
+
+template <size_t N> int indexOf(const char *const (&words)[N], const char *word)
+{
+    for (size_t i = 0; i < N; i++)
+        if (!strcmp(words[i], word))
+            return (int)i;
+    return -1;
+}
+
+// An attempt id as the robot sends it: decimal, no leading zero, 1..2^32-1.
+bool attemptIn(JsonVariantConst v, uint32_t &out)
+{
+    const char *s = nullptr;
+    if (!strIn(v, 1, 10, s) || *s == '0')
+        return false;
+    uint64_t n = 0;
+    for (; *s; s++)
+    {
+        if (*s < '0' || *s > '9')
+            return false;
+        n = n * 10 + (uint64_t)(*s - '0');
+    }
+    if (n > UINT32_MAX)
+        return false;
+    out = (uint32_t)n;
+    return true;
+}
+
+void addMission(JsonObject x, const mission::RuleMissionView &v)
+{
+    static const char *const kIds[] = {"3.3", "3.4", "3.5"};
+    x["attemptId"] = idString(v.attemptId);
+    x["missionId"] = kIds[(uint8_t)v.missionId - (uint8_t)mission::MissionId::M3_3];
+    x["seq"] = v.seq;
+    x["player"] = kPlayers[(uint8_t)v.player];
+    x["phase"] = kPhases[(uint8_t)v.phase];
+    x["rule"] = v.rule == mission::RuleAction::NONE ? nullptr : kRuleActions[(uint8_t)v.rule - 1];
+    x["scene"] = v.scene < 0 ? nullptr : kScenes[v.scene];
+    x["anotherIdea"] = v.anotherIdea;
+    x["count"] = v.count;
+    x["goal"] = v.goal;
+    x["stars"] = v.stars;
+    if (v.guarding)
+        x["guardMs"] = v.guardMs;
+    else
+        x["guardMs"] = nullptr;
+    x["wait"] = v.wait == mission::RuleWait::NONE ? nullptr : kWaits[(uint8_t)v.wait - 1];
+    x["note"] = kNotes[(uint8_t)v.note];
+}
 } // namespace
 
 void Protocol::begin(Api *api, Sink *sink)
@@ -265,6 +326,7 @@ void Protocol::onDisconnect()
     if (fixture_) fixture_->close();
 #endif
     helloDone_ = false;
+    clientMinor_ = 0;
     autoStatus_ = false;
     linkPending_ = false;
     syncStarted_ = false;
@@ -325,7 +387,7 @@ void Protocol::onFrame(const char *text, uint32_t now)
     }
 
     // name -> expected type
-    enum { HELLO, GET_STATE, START_FR, STOP_FR, ACQUIRE, DRIVE, STOP, RELEASE, HONK, LED, SET_RULE, SUB, UNSUB, BEGIN_LINK, LINK, SYNC_BEGIN, SYNC_PAGE, SYNC_FINISH, SYNC_ACK, NONE } op = NONE;
+    enum { HELLO, GET_STATE, START_FR, STOP_FR, ACQUIRE, DRIVE, STOP, RELEASE, HONK, LED, MISSION_STATE, MISSION_JOIN, SET_RULE, MISSION_INPUT, SUB, UNSUB, BEGIN_LINK, LINK, SYNC_BEGIN, SYNC_PAGE, SYNC_FINISH, SYNC_ACK, NONE } op = NONE;
     char expect = 'c'; // c cmd, q query, s stream
     if (!strcmp(name, "device.hello")) op = HELLO;
     else if (!strcmp(name, "device.getState")) { op = GET_STATE; expect = 'q'; }
@@ -337,7 +399,10 @@ void Protocol::onFrame(const char *text, uint32_t now)
     else if (!strcmp(name, "control.release")) op = RELEASE;
     else if (!strcmp(name, "feedback.honk")) op = HONK;
     else if (!strcmp(name, "feedback.setLedColor")) op = LED;
+    else if (!strcmp(name, "mission.getState")) { op = MISSION_STATE; expect = 'q'; }
+    else if (!strcmp(name, "mission.join")) op = MISSION_JOIN;
     else if (!strcmp(name, "mission.setRule")) op = SET_RULE;
+    else if (!strcmp(name, "mission.input")) op = MISSION_INPUT;
     else if (!strcmp(name, "profile.beginLink")) op = BEGIN_LINK;
     else if (!strcmp(name, "profile.link")) op = LINK;
     else if (!strcmp(name, "sync.begin")) { op = SYNC_BEGIN; expect = 'q'; }
@@ -435,6 +500,7 @@ void Protocol::onFrame(const char *text, uint32_t now)
             return;
         }
         helloDone_ = true;
+        clientMinor_ = (uint8_t)minor;
         JsonDocument out;
         JsonObject d = out["data"].to<JsonObject>();
         JsonObject p = d["protocol"].to<JsonObject>();
@@ -464,7 +530,7 @@ void Protocol::onFrame(const char *text, uint32_t now)
         caps.add("telemetry.sensors");
         caps.add("feedback.honk");
         caps.add("feedback.led");
-        if (api_->missionRules())
+        if (api_->missionRules() && appPlaysMissions()) // older apps refuse a capability they do not know
             caps.add("mission.rule");
         if (api_->companion().available)
             caps.add("profile.active");
@@ -682,26 +748,39 @@ void Protocol::onFrame(const char *text, uint32_t now)
         reply(true, out);
         return;
     }
-    case SET_RULE:
+    case MISSION_STATE:
     {
-        // Adventure 3: "IF <condition> THEN <action>". One condition so far.
-        static const char *const kActions[] = {"stop", "beep", "face", "spin"}; // RuleAction 1..4
-        const char *cond = nullptr, *then = nullptr;
-        if (!strIn(data["if"], 1, 24, cond) || strcmp(cond, "objectInFront") || !strIn(data["then"], 1, 8, then))
+        JsonDocument out;
+        JsonObject d = out["data"].to<JsonObject>();
+        mission::RuleMissionView view;
+        if (api_->ruleMission(view))
+            addMission(d["mission"].to<JsonObject>(), view);
+        else
+            d["mission"] = nullptr;
+        reply(true, out);
+        return;
+    }
+    case MISSION_JOIN:
+    case SET_RULE:
+    case MISSION_INPUT:
+    {
+        uint32_t attempt = 0;
+        const char *cond = nullptr, *word = nullptr;
+        int choice = 0;
+        bool good = attemptIn(data["attemptId"], attempt);
+        if (op == SET_RULE) // "IF <condition> THEN <action>". One condition so far.
+            good = good && strIn(data["if"], 1, 24, cond) && !strcmp(cond, "objectInFront") && strIn(data["then"], 1, 8, word) &&
+                   (choice = indexOf(kRuleActions, word)) >= 0;
+        else if (op == MISSION_INPUT)
+            good = good && strIn(data["input"], 1, 12, word) && (choice = indexOf(kMissionInputs, word)) >= 0;
+        if (!good)
         {
             fail("INVALID_MESSAGE");
             return;
         }
-        uint8_t action = 0;
-        for (uint8_t i = 0; i < 4; i++)
-            if (!strcmp(then, kActions[i]))
-                action = (uint8_t)(i + 1);
-        if (!action)
-        {
-            fail("INVALID_MESSAGE");
-            return;
-        }
-        const Err e = api_->setMissionRule(action);
+        const Err e = op == MISSION_JOIN ? api_->joinMission(attempt)
+                      : op == SET_RULE   ? api_->setMissionRule(attempt, static_cast<mission::RuleAction>(choice + 1))
+                                         : api_->missionInput(attempt, static_cast<mission::RuleInput>(choice));
         if (e != Err::OK)
         {
             failErr(e);
@@ -1073,6 +1152,18 @@ void Protocol::notifyActivityChanged(Activity activity)
     d["type"] = "event";
     d["name"] = "device.stateChanged";
     d["data"]["activity"] = activityName(activity);
+    sink_->sendControl(dump(d));
+}
+
+void Protocol::notifyMission(const mission::RuleMissionView &view)
+{
+    if (!sink_ || !appPlaysMissions())
+        return;
+    JsonDocument d;
+    d["v"] = 1;
+    d["type"] = "event";
+    d["name"] = "mission.stateChanged";
+    addMission(d["data"].to<JsonObject>(), view);
     sink_->sendControl(dump(d));
 }
 

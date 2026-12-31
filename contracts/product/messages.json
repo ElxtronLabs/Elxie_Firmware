@@ -1,7 +1,7 @@
 {
   "contract": "elxie-product",
-  "version": "0.5.0",
-  "scope": "Companion product BLE: device state, card linking, progress sync, Free Ride and telemetry, Adventure 3 rules",
+  "version": "0.6.0",
+  "scope": "Companion product BLE: device state, card linking, progress sync, Free Ride and telemetry, Adventure 3 rule missions",
   "limits": {
     "maxAppToRobotFrameBytes": 512
   },
@@ -66,7 +66,8 @@
       "PROFILE_LIMIT",
       "LINK_EXPIRED",
       "STORAGE_FAILURE",
-      "TRANSFER_EXPIRED"
+      "TRANSFER_EXPIRED",
+      "ADVENTURE_LOCKED"
     ],
     "syncMode": [
       "delta",
@@ -79,7 +80,66 @@
       "stop",
       "beep",
       "face",
-      "spin"
+      "spin",
+      "back",
+      "happy",
+      "go"
+    ],
+    "ruleMission": [
+      "3.3",
+      "3.4",
+      "3.5"
+    ],
+    "missionPlayer": [
+      "none",
+      "app",
+      "remote"
+    ],
+    "missionPhase": [
+      "inviting",
+      "picking",
+      "running",
+      "waiting",
+      "result",
+      "asking",
+      "saving",
+      "done",
+      "ended"
+    ],
+    "missionScene": [
+      "monster",
+      "rock",
+      "friend",
+      "cat",
+      "clearRoad"
+    ],
+    "missionWait": [
+      "tooClose",
+      "nobodyThere",
+      "lifted",
+      "stopped",
+      "appLost"
+    ],
+    "missionNote": [
+      "none",
+      "ruleAccepted",
+      "ruleRefused",
+      "worked",
+      "justForFun",
+      "blocked",
+      "sceneSolved",
+      "sceneWrong",
+      "keepClear",
+      "starLater",
+      "starEarned",
+      "saveFailed"
+    ],
+    "missionInput": [
+      "goOn",
+      "changeRule",
+      "yes",
+      "no",
+      "leave"
     ]
   },
   "messages": [
@@ -398,10 +458,143 @@
       ]
     },
     {
+      "name": "mission.getState",
+      "type": "query",
+      "from": "app",
+      "data": {},
+      "res": {
+        "mission": {
+          "type": "object",
+          "nullable": true,
+          "fields": {
+            "attemptId": {
+              "type": "string",
+              "minLen": 1,
+              "maxLen": 10
+            },
+            "missionId": {
+              "type": "enum",
+              "enum": "ruleMission"
+            },
+            "seq": {
+              "type": "int",
+              "min": 0,
+              "max": 65535
+            },
+            "player": {
+              "type": "enum",
+              "enum": "missionPlayer"
+            },
+            "phase": {
+              "type": "enum",
+              "enum": "missionPhase"
+            },
+            "rule": {
+              "type": "enum",
+              "enum": "ruleAction",
+              "nullable": true
+            },
+            "scene": {
+              "type": "enum",
+              "enum": "missionScene",
+              "nullable": true
+            },
+            "anotherIdea": {
+              "type": "bool"
+            },
+            "count": {
+              "type": "int",
+              "min": 0,
+              "max": 255
+            },
+            "goal": {
+              "type": "int",
+              "min": 1,
+              "max": 255
+            },
+            "stars": {
+              "type": "int",
+              "min": 0,
+              "max": 3
+            },
+            "guardMs": {
+              "type": "int",
+              "min": 0,
+              "max": 4294967295,
+              "nullable": true
+            },
+            "wait": {
+              "type": "enum",
+              "enum": "missionWait",
+              "nullable": true
+            },
+            "note": {
+              "type": "enum",
+              "enum": "missionNote"
+            }
+          }
+        }
+      },
+      "errors": [
+        "INVALID_STATE"
+      ]
+    },
+    {
+      "name": "mission.start",
+      "type": "cmd",
+      "from": "app",
+      "data": {
+        "missionId": {
+          "type": "enum",
+          "enum": "ruleMission"
+        },
+        "profileId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 36
+        }
+      },
+      "res": {
+        "attemptId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 10
+        }
+      },
+      "errors": [
+        "INVALID_STATE",
+        "BUSY",
+        "INVALID_PROFILE",
+        "ADVENTURE_LOCKED",
+        "STORAGE_FAILURE"
+      ]
+    },
+    {
+      "name": "mission.join",
+      "type": "cmd",
+      "from": "app",
+      "data": {
+        "attemptId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 10
+        }
+      },
+      "res": {},
+      "errors": [
+        "INVALID_STATE"
+      ]
+    },
+    {
       "name": "mission.setRule",
       "type": "cmd",
       "from": "app",
       "data": {
+        "attemptId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 10
+        },
         "if": {
           "type": "enum",
           "enum": "ruleCondition"
@@ -409,6 +602,26 @@
         "then": {
           "type": "enum",
           "enum": "ruleAction"
+        }
+      },
+      "res": {},
+      "errors": [
+        "INVALID_STATE"
+      ]
+    },
+    {
+      "name": "mission.input",
+      "type": "cmd",
+      "from": "app",
+      "data": {
+        "attemptId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 10
+        },
+        "input": {
+          "type": "enum",
+          "enum": "missionInput"
         }
       },
       "res": {},
@@ -509,6 +722,78 @@
         "reason": {
           "type": "enum",
           "enum": "stopReason"
+        }
+      }
+    },
+    {
+      "name": "mission.stateChanged",
+      "type": "event",
+      "from": "robot",
+      "data": {
+        "attemptId": {
+          "type": "string",
+          "minLen": 1,
+          "maxLen": 10
+        },
+        "missionId": {
+          "type": "enum",
+          "enum": "ruleMission"
+        },
+        "seq": {
+          "type": "int",
+          "min": 0,
+          "max": 65535
+        },
+        "player": {
+          "type": "enum",
+          "enum": "missionPlayer"
+        },
+        "phase": {
+          "type": "enum",
+          "enum": "missionPhase"
+        },
+        "rule": {
+          "type": "enum",
+          "enum": "ruleAction",
+          "nullable": true
+        },
+        "scene": {
+          "type": "enum",
+          "enum": "missionScene",
+          "nullable": true
+        },
+        "anotherIdea": {
+          "type": "bool"
+        },
+        "count": {
+          "type": "int",
+          "min": 0,
+          "max": 255
+        },
+        "goal": {
+          "type": "int",
+          "min": 1,
+          "max": 255
+        },
+        "stars": {
+          "type": "int",
+          "min": 0,
+          "max": 3
+        },
+        "guardMs": {
+          "type": "int",
+          "min": 0,
+          "max": 4294967295,
+          "nullable": true
+        },
+        "wait": {
+          "type": "enum",
+          "enum": "missionWait",
+          "nullable": true
+        },
+        "note": {
+          "type": "enum",
+          "enum": "missionNote"
         }
       }
     },

@@ -8,8 +8,8 @@
 //   3.2 Freeze!     Echo Discovery first. Then ELXIE moves a little forward and back (green light)
 //                   and freezes while a hand is in front (red light).
 //   3.3-3.5 Rules   the rule picker: "IF something in front THEN <action>". Joystick left/right or
-//                   head tap = next action, A = send. The app may send the rule instead
-//                   (mission.setRule). In 3.3 and 3.4 ELXIE then rolls forward and does the action
+//                   head tap = next action, A = send. With the app connected the child may
+//                   play there instead (it joins; else the remote plays). In 3.3 and 3.4 ELXIE then rolls forward and does the action
 //                   when something is in front; in 3.5 it stands still and guards.
 //   3.4 Silly Rules the mission gives a scene ("A monster!"), the child picks what ELXIE should do and
 //                   acts it out. A clear road: nothing may be in front; after CLEAR_ROAD_MS of rolling
@@ -21,6 +21,8 @@
 //                   lifted or tilted while driving, and with remote A + B held. The cliff guard stays on.
 #pragma once
 #include <stdint.h>
+
+#include "../games/missions/RuleMissionView.h"
 
 namespace mission {
 class ProfilePort;
@@ -38,9 +40,14 @@ void tick(uint32_t dtMs);      // from app::tick while active
 void service();                // every Blocks loop pass, also when not active: finishes a pending save
 bool savePending();            // a result is being saved (a profile switch must wait)
 bool takeLeave();              // true once when Bat Ears is done (back to the menu)
-// A rule from the app (mission.setRule): action = mission::RuleAction (1 stop .. 4 spin;
-// the other commands are on the robot only). 3.3 takes only STOP from the app (contract 0.4.0).
-// True when a rule mission (3.3-3.5) is open and took it; false otherwise.
-bool appRule(uint8_t action);
+
+// 3.3-3.5 in the app (contracts/product/MISSION_RULES.md). False: not this attempt, not now, or the app
+// does not play. The commands are the child's buttons; the mission engine judges as with the remote.
+void setAppLink(bool up);                         // an app that plays these missions is there
+bool appState(mission::RuleMissionView& out);     // the state now; false when no rule mission is open
+bool takeAppState(mission::RuleMissionView& out); // true once per change: tell the app
+bool appJoin(uint32_t attempt);
+bool appRule(uint32_t attempt, uint8_t action);   // action = mission::RuleAction
+bool appInput(uint32_t attempt, mission::RuleInput input);
 
 }  // namespace batears

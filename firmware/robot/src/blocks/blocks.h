@@ -13,6 +13,8 @@ class ProgressPort;
 }
 #include <stdint.h>
 
+#include "../games/missions/RuleMissionView.h"
+
 class BLEServer;
 class BLEAdvertising;
 class LedController;
@@ -43,9 +45,13 @@ void setMissionPorts(mission::ProfilePort* profile, mission::ProgressPort* progr
 bool missionSavePending();  // an adventure result is still being saved (profile switches wait)
 // Adventure 3 (Bat Ears): from the Games menu. missionId = mission::MissionId (11..15 = 3.1..3.5).
 void openBatEars(uint8_t missionId);
-// A rule from the app (mission.setRule), action = mission::RuleAction 1..4. False when no rule
-// mission (3.3-3.5) is open on the robot, or it did not take the rule.
-bool setSenseRule(uint8_t action);
+// Missions 3.3-3.5 in the app: see bat_ears.h.
+void setMissionAppLink(bool up);
+bool missionState(mission::RuleMissionView& out);
+bool takeMissionState(mission::RuleMissionView& out);
+bool missionJoin(uint32_t attempt);
+bool missionRule(uint32_t attempt, uint8_t action);
+bool missionInput(uint32_t attempt, mission::RuleInput input);
 // Adventure 4 (Road Runner): from the Games menu. missionId = mission::MissionId (16..22 = 4.1..4.7).
 void openRoadRunner(uint8_t missionId);
 // USB serial factory commands (calmag, compass?, tilttest, tilt). Returns false if the

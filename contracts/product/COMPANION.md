@@ -1,8 +1,8 @@
-# Companion product BLE contract — 0.5.0
+# Companion product BLE contract — 0.6.0
 
 **Status:** P3 specification for firmware, UI and gameplay review. Product behavior confirmed 2026-12-20. The running firmware still implements the P2 Free Ride contract. Device claim and session authorization must be agreed before any protected P3 operation is enabled on hardware.
 
-[Message registry](messages.json) defines the fields, types and errors. [Valid](../fixtures/valid.json) and [invalid](../fixtures/invalid.json) fixtures describe individual frames. All product messages use the existing newline-delimited UTF-8 JSON envelope. Wire version is `1.1` in the hello payload, with `v: 1` in the envelope. P3 clients require the advertised capabilities for the operation they perform. No legacy product BLE fallback. The binary Blocks protocol and service are outside this contract.
+[Message registry](messages.json) defines the fields, types and errors. [Valid](../fixtures/valid.json) and [invalid](../fixtures/invalid.json) fixtures describe individual frames. All product messages use the existing newline-delimited UTF-8 JSON envelope. Wire version is `1.1` in the hello payload (`1.2` for apps that play the [rule missions](MISSION_RULES.md)), with `v: 1` in the envelope. P3 clients require the advertised capabilities for the operation they perform. No legacy product BLE fallback. The binary Blocks protocol and service are outside this contract.
 
 ## 1. Link a child profile
 
