@@ -16,7 +16,9 @@ constexpr uint32_t ROAD_GOAL_MS = 15000;    // 4.1: follow the line this long in
 constexpr uint32_t ROAD_RESUME_MS = 5000;   // 4.1 second star: follow this long after a roadblock
 constexpr uint32_t ROAD_MIN_MS = 2000;      // a run must have followed this long for a finish or a
                                             // "left the road" to count (not just put down and picked up)
-constexpr int32_t ROAD_LAP_DEG = 350;       // a lap: the heading turned this far while following
+constexpr int32_t ROAD_LAP_DEG = 360;       // a lap without a start line: the heading turned this far while following
+constexpr int32_t ROAD_LINE_MIN_DEG = 300;  // a lap with one: over the line again, and turned at least this far since the last time
+constexpr int32_t ROAD_LINE_MISS_DEG = 420; // turned this far since the line: ELXIE missed it, the lap counts anyway
 constexpr uint8_t ROAD_LAPS_BONUS = 3;      // 4.2 bonus: laps in one run
 constexpr uint16_t ROAD_LONGER_PCT = 150;   // 4.3 bonus: a finish that took this % of the first one's time
 constexpr int32_t ROAD_CURVE_MIN_DEG = 45;  // robot side: a turn this big while following is a curve

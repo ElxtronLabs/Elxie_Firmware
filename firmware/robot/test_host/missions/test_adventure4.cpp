@@ -127,6 +127,63 @@ void round_and_round()
     CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_2) == 2);
 }
 
+// A strip of tape across the circle: laps count there and nowhere else.
+void start_line()
+{
+    RoadSim s;
+    s.open(MissionId::M4_2);
+    s.start();
+    s.follow(500, 5);
+    s.road.marks = 1; // over the line soon after the start: the lap begins here
+    s.follow(5000, 350); // an uneven circle: turned 355 degrees, but not back at the line yet
+    s.follow(1000, 8);
+    CHECK(s.count(FeedbackKind::ROAD_LAP) == 0);
+    s.road.marks = 2;
+    s.follow(100, 0);
+    CHECK(s.lastArg(FeedbackKind::ROAD_LAP) == 1);
+    s.road.marks = 3; // a dark spot just after it: no lap
+    s.follow(3000, 200);
+    CHECK(s.count(FeedbackKind::ROAD_LAP) == 1);
+    s.follow(3000, 150);
+    s.road.marks = 4;
+    s.follow(100, 0);
+    CHECK(s.lastArg(FeedbackKind::ROAD_LAP) == 2);
+    s.follow(6000, 425); // missed the line: the lap counts a little later
+    CHECK(s.lastArg(FeedbackKind::ROAD_LAP) == 3);
+    s.wait(200);
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_2) == 2);
+
+    RoadSim t; // put down half way round: the line starts the lap, not the place ELXIE was put
+    t.open(MissionId::M4_2);
+    t.start();
+    t.follow(3000, -180);
+    t.road.marks = 1;
+    t.follow(3000, -190);
+    CHECK(t.count(FeedbackKind::ROAD_LAP) == 0);
+    t.follow(3000, -168);
+    t.road.marks = 2;
+    t.follow(100, 0);
+    CHECK(t.lastArg(FeedbackKind::ROAD_LAP) == 1);
+
+    RoadSim u; // put down on the line: crossed for the first time a lap later
+    u.open(MissionId::M4_2);
+    u.start();
+    u.follow(6000, 358);
+    u.road.marks = 1;
+    u.follow(100, 0);
+    CHECK(u.lastArg(FeedbackKind::ROAD_LAP) == 1);
+    u.follow(1000, 20);
+    CHECK(u.count(FeedbackKind::ROAD_LAP) == 1); // not twice
+
+    RoadSim v; // no line: whole turns, the error does not add up
+    v.open(MissionId::M4_2);
+    v.start();
+    v.follow(12000, 715);
+    CHECK(v.lastArg(FeedbackKind::ROAD_LAP) == 1);
+    v.follow(200, 5);
+    CHECK(v.lastArg(FeedbackKind::ROAD_LAP) == 2);
+}
+
 void build_a_road()
 {
     RoadSim s;
@@ -366,6 +423,7 @@ void run_adventure4_tests()
     follow_the_line();
     follow_needs_the_lost_check();
     round_and_round();
+    start_line();
     build_a_road();
     road_repair();
     too_fast();

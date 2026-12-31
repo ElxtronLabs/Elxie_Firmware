@@ -148,6 +148,8 @@
 #define ROAD_SPEED_FAST    55      // % Fast: must be able to leave the circle, "Too Fast!"
 #define ROAD_LOST_MS       300     // no line seen this long while following = lost ("I'm lost")
 #define ROAD_PAD_SENSORS   6       // this many of the 8 line sensors on black = the finish pad ...
+#define ROAD_LINE_TICKS    2       // start line of a circle: ROAD_PAD_SENSORS on black for this many control ticks ...
+#define ROAD_LINE_MS       450     // ... and no longer than this (longer: lifted, or a dark patch)
 #define ROAD_PAD_GAP_MS    50      // a gap between the strips of the pad: shorter than this does not count
 #define ROAD_PAD_MM        50.0f   // ... over this length (a tape across the road is no pad; 45 took some crossings for one). 4.3, 4.4, 4.7 only
 #define ROAD_NO_ROAD_MS    1000    // the other missions have no pad: black this long = lifted or off the road, lost

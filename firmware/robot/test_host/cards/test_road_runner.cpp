@@ -41,7 +41,7 @@ RemoteLink remote;
 
 Motion motion;
 static float followPct = 0;
-uint32_t Motion::followLine(float speed, float) { followPct = speed; outL_ = outR_ = speed; mode_ = FOLLOW; return ++token_; }
+uint32_t Motion::followLine(float speed, float, float) { followPct = speed; outL_ = outR_ = speed; mode_ = FOLLOW; return ++token_; }
 static road::Mode followMode = road::Mode::ANY;
 uint32_t Motion::followRoad(float speed, float, float mmPerS, road::Mode mode) { assert(mmPerS > 0); followMode = mode; road_.start(speed, mmPerS, mode); return followLine(speed, 0); }
 uint32_t Motion::surfaceCheck() { surface_.start(S().yaw); mode_ = SURFACE; return ++token_; }
@@ -205,6 +205,32 @@ static void round_and_round() {
   step(4500);
   assert(store.best[16] == 3 && left);
   printf("4.2 Round and Round: *** saved (both ways, 3 laps)\n");
+}
+
+static void start_line() {  // seen by the sensors: a short strip of black counts, being lifted does not
+  store.best[16] = 0;
+  openMission(17);
+  tap();
+  rate = 45;
+  step(500);
+  see(8); step(150); online();    // over the line: the lap starts here, 22 degrees in
+  step(7600);
+  assert(lastBig != "Lap 1!" && lastBig != "Well done!");  // turned 360 degrees, not at the line yet
+  step(300);
+  see(8); step(150); online(); step(50);
+  assert(lastBig == "Well done!");  // over it again: one lap
+  press(REMOTE_BTN_B); afterRun();
+  tap();
+  rate = 45;
+  step(7000);  // 315 degrees, then lifted with all sensors black
+  const std::string before = lastBig;
+  see(8); step(900); online();
+  assert(following() && lastBig.find("Lap") == std::string::npos);
+  press(REMOTE_BTN_B); afterRun();
+  press(REMOTE_BTN_B); step(5000);
+  assert(left);
+  rate = 0;
+  printf("4.2 start line: laps count at the line\n");
 }
 
 static void too_fast_with_the_speed_picker() {
@@ -454,6 +480,7 @@ int main() {
   roadblock();
   lifted_reads_black();
   round_and_round();
+  start_line();
   too_fast_with_the_speed_picker();
   road_repair();
   my_road_trip_with_three_curves();

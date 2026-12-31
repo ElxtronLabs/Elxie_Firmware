@@ -75,7 +75,10 @@ uint32_t Motion::moveUntil(bool forward, float speed, uint8_t until) {
   return newJob(UNTIL);
 }
 
-uint32_t Motion::followLine(float speed, float secs) {
+uint32_t Motion::followLine(float speed, float secs, float kick) {
+  kick_ = kick;
+  kickEnd_ = millis() + ROAD_KICK_MS;
+  followPos_ = 0;
   speed_ = clampSpeed(fabsf(speed));
   endMs_ = millis() + (secs > 0 ? (uint32_t)(constrain(secs, 0.0f, 600.0f) * 1000.0f) : FOLLOW_MAX_MS);
   timed_ = secs > 0;
@@ -195,9 +198,13 @@ void Motion::update(uint32_t dtMs) {
         if (on >= FOLLOW_JUNCTION_N) { stop(); break; }
       }
       // line position -100 (left) .. +100 (right): steer toward it
-      const float corr = FOLLOW_KP * s.linePosition / 100.0f * speed_;
-      tl = constrain(speed_ + corr, -speed_, (float)MOTOR_MAX_SPEED);
-      tr = constrain(speed_ - corr, -speed_, (float)MOTOR_MAX_SPEED);
+      int wide = 0;  // over a strip across the road (timed runs only): steer as before it
+      for (int i = 0; i < 8 && timed_; ++i) wide += sensors.lineAt(i) ? 1 : 0;
+      if (wide < ROAD_PAD_SENSORS) followPos_ = s.linePosition;
+      const float v = kick_ > speed_ && (int32_t)(now - kickEnd_) < 0 ? kick_ : speed_;
+      const float corr = FOLLOW_KP * followPos_ / 100.0f * speed_;
+      tl = constrain(v + corr, -speed_, (float)MOTOR_MAX_SPEED);
+      tr = constrain(v - corr, -speed_, (float)MOTOR_MAX_SPEED);
       break;
     }
     case ROAD: {

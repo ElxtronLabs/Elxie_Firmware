@@ -174,6 +174,7 @@ struct RoadState
     uint8_t speed = 0;      // 1 slow, 2 medium, 3 fast
     int32_t turnDeg = 0;    // gyro heading change since the run started (signed, not wrapped)
     uint8_t curves = 0;     // curves driven in this run (turns of CURVE_MIN_DEG or more)
+    uint8_t marks = 0;      // strips of tape across the road driven over in this run: the start line of a circle
 };
 
 // What the robot observed since the last step. Wheel values are what the motion gate let through

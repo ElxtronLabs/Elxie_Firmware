@@ -81,11 +81,27 @@ void Mission4xRoad::live(Ms now, const RoadState &road, MissionStep &out)
         return;
     if (road.curves > curves_)
         curves_ = road.curves;
-    const int32_t turned = road.turnDeg < 0 ? -road.turnDeg : road.turnDeg;
-    const uint8_t laps = (uint8_t)(turned / cfg::ROAD_LAP_DEG > 255 ? 255 : turned / cfg::ROAD_LAP_DEG);
-    if (laps > laps_)
+    // A lap ends where it began: at the start line (a strip of tape across the road) if there is one, which is exact.
+    // The heading alone is not: on an uneven circle it can be all the way round before ELXIE is.
+    const int32_t since0 = road.turnDeg - lapFrom_;
+    const int32_t turned = since0 < 0 ? -since0 : since0;
+    bool lapDone = false;
+    if (road.marks != marks_)
     {
-        laps_ = laps;
+        marks_ = road.marks;
+        lapDone = turned >= cfg::ROAD_LINE_MIN_DEG;
+        if (lapDone || !lined_)
+            lapFrom_ = road.turnDeg; // the first time over the line starts the lap
+        lined_ = true;
+    }
+    else if (turned >= (lined_ ? cfg::ROAD_LINE_MISS_DEG : cfg::ROAD_LAP_DEG))
+    {
+        lapDone = true;
+        lapFrom_ += since0 < 0 ? -360 : 360;
+    }
+    if (lapDone && laps_ < 255)
+    {
+        laps_++;
         if (id_ == MissionId::M4_2 || id_ == MissionId::M4_5 || id_ == MissionId::M4_6)
         {
             lastProgress_ = now;
@@ -236,6 +252,9 @@ MissionStep Mission4xRoad::step(Ms now, const Observation &obs)
         speed_ = e.speed;
         runStart_ = now;
         laps_ = curves_ = 0;
+        marks_ = 0;
+        lined_ = false;
+        lapFrom_ = 0;
         goal_ = false;
         asking_ = false;
         resumed_ = blocked_;

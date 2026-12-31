@@ -286,6 +286,26 @@ int main() {
   sweep("4.4 mended road", {{0, 0, 0, 3000}}, 1800, [](const Sim& s) { return !s.lost; });
   sweep("4.4 bend, 45 degrees", {stem, {0, 500, -2121, 2621}}, 1300, [](const Sim& s) { return !s.lost && fabsf(s.yaw - 45) < 20; });
   g_breaks = false;
+  // a start line across the circle (4.2) does not throw ELXIE off it
+  {
+    Road ring = {{140, 60, 260, 60}};
+    for (int a = 0; a < 360; a += 5) {
+      const float p = a * (float)M_PI / 180, q = (a + 5) * (float)M_PI / 180;
+      ring.push_back({200 * cosf(p), 200 * sinf(p), 200 * cosf(q), 200 * sinf(q)});
+    }
+    int ok = 0, n = 0;
+    for (int dir : {1, -1})
+      for (float pitch : {8.0f, 10.0f, 12.0f})
+        for (float err : {0.55f, 1.0f, 1.3f}) {
+          Sim c; c.mode = road::Mode::CIRCLE; c.pitch = pitch; c.speedErr = err; c.x = 200; c.h = dir * 90;
+          c.run(ring, (int)(1257 * 2.5f * 1000 / (ROAD_MMPS_PER_PCT * kSpeed * err)));
+          ++n;
+          ok += !c.lost && !c.pad && c.yaw * dir >= 700;
+        }
+    printf("  %-34s %d / %d\n", "4.2 circle with a start line", ok, n);
+    runs += n;
+    fails += n - ok;
+  }
   // 15 % on the grid mat, whose corners are 30 cm apart: ELXIE settles between them
   kSpeed = 15;
   sweep("15 %: grid mat, 6 m", mat, 6000, [](const Sim& s) {

@@ -77,7 +77,7 @@ Output Follower::spin(const Input& in, int8_t dir, float base) {
 // The wheel on the outside of the bend faster, the inside one slower, by how far the tape is off the middle.
 Output Follower::centre(const Input& in) {
   if (in.seen) {
-    lastPos_ = in.position;
+    if (count(in.black) < ROAD_PAD_SENSORS) lastPos_ = in.position;  // over a start line: as before it
     searching_ = false;
   } else if (!breaks_ && branchSide_ != 0 && mm_ < 2 * ROAD_AXLE_MM) {
     lastPos_ = branchSide_;  // it seemed to go on past a branch but ended: a hairpin, the branch was the road

@@ -16,7 +16,7 @@ namespace mission
 //                          lost" when lifted or off the line). ★2 a counted run ended BLOCKED (a hand:
 //                          ROAD_BLOCK) and the next run followed ROAD_RESUME_MS. ★3 after ★, another run
 //                          follows ROAD_GOAL_MS and the child answers yes to "a different spot?" (ROAD_ASK).
-//   4.2 Round and Round   ★ one lap in a run (ROAD_LAP_DEG of heading while following). ★2 a lap in
+//   4.2 Round and Round   ★ one lap in a run (from start line to start line, else ROAD_LAP_DEG of heading). ★2 a lap in
 //                          each direction. ★3 ROAD_LAPS_BONUS laps in one run.
 //   4.3 Build a Road      ★ a counted finish. ★2 a counted finish with ROAD_CURVES_BEND curves or more.
 //                          ★3 a later finish that took ROAD_LONGER_PCT % of the first finish's time.
@@ -66,6 +66,9 @@ private:
     uint8_t speed_ = 0;
     Ms runStart_ = 0;
     uint8_t laps_ = 0;
+    uint8_t marks_ = 0;          // start line crossings seen in this run
+    bool lined_ = false;         // this run has crossed the start line: laps are counted there
+    int32_t lapFrom_ = 0;        // turnDeg where this lap began
     uint8_t curves_ = 0;
     bool goal_ = false;
     bool resumed_ = false;       // 4.1 / 4.7: this run goes on after a hand stopped the last one

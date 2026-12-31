@@ -155,6 +155,8 @@ static uint32_t g_traceAt = 0;
 static uint8_t g_faint = 0;    // darkest reading that was not black (floor, covered lines), serial, for tuning
 static uint16_t g_padSeenMm = 0;  // the longest black under ROAD_PAD_SENSORS sensors in this run, and under 4 or more:
 static uint8_t g_padSeenMax = 0;   // its most sensors (shown in test builds when a run misses the pad)
+static uint8_t g_marks = 0, g_lineTicks = 0;  // start line crossings in this run; the black being crossed
+static uint32_t g_lineSince = 0;
 static uint32_t g_padMs = 0;   // black this long under most sensors = the pad (or no road at all)
 static uint32_t g_bandSince = 0;  // the black band being crossed (serial, for tuning)
 static uint8_t g_bandMax = 0;     // its most sensors, 0 = none
@@ -217,6 +219,7 @@ static void startRun(uint32_t now) {
   g_runStart = g_straightSince = now;
   g_lostPending = g_padPending = false;
   g_padSeenMm = g_padSeenMax = 0;
+  g_marks = g_lineTicks = 0;
   g_straightPending = true;
   g_yaw0 = g_refYaw = s.yaw;
   g_curves = 0;
@@ -230,7 +233,7 @@ static void startRun(uint32_t now) {
   const uint8_t pct = speedPct();
   const float mmps = roadMmPerS(pct);
   g_padMs = hasPad() ? (uint32_t)(ROAD_PAD_MM * 1000.0f / mmps) : ROAD_NO_ROAD_MS;
-  g_followToken = corners() ? motion.followRoad(pct, 600, mmps, roadMode()) : motion.followLine(pct, 600);
+  g_followToken = corners() ? motion.followRoad(pct, 600, mmps, roadMode()) : motion.followLine(pct, 600, ROAD_KICK_PCT);
   road::Pid pid;
   pid.p = g_tune[1].value;
   pid.i = g_tune[2].value;
@@ -466,6 +469,19 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
     g_bandMax = 0;
   }
   if (!turning && now - g_runStart >= ROAD_START_MS && black > g_padSeenMax) g_padSeenMax = black;
+  // The start line of a circle (4.2, 4.5, 4.6): a strip of tape across the road, counted when it is behind the bar.
+  if (g_index == 1 || pickSpeed()) {
+    if (black >= ROAD_PAD_SENSORS) {
+      if (g_lineTicks == 0) g_lineSince = now;
+      if (g_lineTicks < 255) g_lineTicks++;
+    } else if (g_lineTicks) {
+      if (g_lineTicks >= ROAD_LINE_TICKS && now - g_lineSince <= ROAD_LINE_MS) {
+        g_marks++;
+        Serial.printf("[RoadRunner] start line %u, turned %ld deg\n", (unsigned)g_marks, (long)lroundf(s.yaw - g_yaw0));
+      }
+      g_lineTicks = 0;
+    }
+  }
   // Strips of tape side by side leave thin gaps: a short one does not start the count again.
   if (!turning && black >= ROAD_PAD_SENSORS && now - g_runStart >= ROAD_START_MS) {
     if (!g_padPending) {
@@ -530,6 +546,7 @@ static void stepRunner(uint32_t now) {
   obs.road.speed = g_speed;
   obs.road.turnDeg = g_state == RUN ? (int32_t)lroundf(s.yaw - g_yaw0) : 0;
   obs.road.curves = g_curves;
+  obs.road.marks = g_marks;
   if (g_fifoN) {
     obs.roadEvent = g_fifo[0];
     for (uint8_t i = 1; i < g_fifoN; ++i) g_fifo[i - 1] = g_fifo[i];
