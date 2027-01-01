@@ -87,6 +87,91 @@ void CurveCounter::update(float yaw, uint32_t dtMs) {
   if (pastN_ < 3) ++pastN_;
 }
 
+// The middle of the dark sensors, only those up to 2.5 sensors from it: the whole road tape, not a strip beside it.
+float tapeNear(const uint8_t line[8], float last) {
+  float at = (last + 100) * 7 / 200;
+  int8_t start = -1;
+  for (int8_t i = 0; i < 8; ++i)  // the sensor on the road nearest to where the tape was
+    if (line[i] > ROAD_LINE_FLOOR && (start < 0 || fabsf(i - at) < fabsf(start - at))) start = i;
+  if (start < 0) return last;
+  if (fabsf(start - at) > 1) at = start;
+  for (uint8_t k = 0; k < 3; ++k) {
+    float sum = 0, weighted = 0;
+    for (uint8_t i = 0; i < 8; ++i) {
+      if (fabsf(i - at) > 2.5f || line[i] <= ROAD_CIRCLE_FLOOR) continue;
+      sum += line[i] - ROAD_CIRCLE_FLOOR;
+      weighted += i * (float)(line[i] - ROAD_CIRCLE_FLOOR);
+    }
+    if (sum <= 0) break;
+    at = weighted / sum;
+  }
+  return at * 200 / 7 - 100;
+}
+
+bool strip(uint8_t black) {
+  if (count(black) >= ROAD_BRANCH_SENSORS) return true;
+  const uint8_t starts = black & (uint8_t)~(black << 1);  // the left end of every group of black sensors
+  return count(starts) >= 2;
+}
+
+uint8_t LineCounter::sensors() const { return count(seen_); }
+
+// A strip w wide, crossed at the slant a at speed v: every sensor is on it for w / (v cos a), and it reaches the next
+// sensor p tan a / v later. Both together give v without knowing a. Only the outer sensors: the road is under the others.
+void LineCounter::measure() {
+  mmPerS_ = slant_ = 0;
+  float dwell = 0, least = 1e9f, l = 0, r = 0, lAt = 0, rAt = 0;
+  uint8_t nl = 0, nr = 0;
+  static const uint8_t kOuter[4] = {0, 1, 6, 7};
+  for (uint8_t i : kOuter) {
+    if (!(seen_ & (1u << i)) || on_[i] < from_ || off_[i] <= on_[i]) continue;
+    dwell = fmaxf(dwell, off_[i] - on_[i]);  // the longest: one at the strip's end only clips it
+    least = fminf(least, off_[i] - on_[i]);
+    const float mid = (on_[i] + off_[i]) / 2.0f;
+    if (i < 4) { l += mid; lAt += i; ++nl; }
+    else { r += mid; rAt += i; ++nr; }
+  }
+  if (!nl || !nr || dwell > 1.6f * least) return;  // they do not agree: the road was under one of them too
+  const float stay = dwell / ROAD_TAPE_MM;  // ms per mm
+  const float skew = (r / nr - l / nl) / (rAt / nr - lAt / nl) / ROAD_SENSOR_MM;
+  const float sin = skew / stay;
+  if (fabsf(sin) > 0.5f) return;  // past 30 degrees the sensor spacing decides too much
+  mmPerS_ = 1000.0f / (stay * sqrtf(1 - sin * sin));
+  slant_ = asinf(sin) * 57.2958f;
+}
+
+bool LineCounter::close() {
+  open_ = false;
+  if (ticks_ < ROAD_LINE_TICKS || sensors() < ROAD_LINE_SENSORS || full_ > ROAD_LINE_MS || last_ - from_ > ROAD_LINE_MAX_MS) return false;
+  measure();
+  return true;
+}
+
+bool LineCounter::update(uint8_t black, uint32_t dtMs) {
+  t_ += dtMs;
+  for (uint8_t i = 0; i < 8; ++i) {
+    const uint8_t bit = (uint8_t)(1u << i);
+    if (black & ~was_ & bit) on_[i] = t_;
+    if (was_ & ~black & bit) off_[i] = t_;
+  }
+  was_ = black;
+  if (strip(black)) {
+    if (!open_) {
+      open_ = true;
+      from_ = t_;
+      full_ = 0;
+      seen_ = ticks_ = 0;
+    }
+    last_ = t_;
+    seen_ |= black;
+    if (ticks_ < 255) ++ticks_;
+    if (count(black) >= ROAD_PAD_SENSORS) full_ += dtMs;
+    return false;
+  }
+  // gone over both ends of the bar: it is past. Else it may be hidden behind the road, half way
+  return open_ && t_ - last_ >= ((seen_ & 0x81) == 0x81 ? ROAD_LINE_PAST_MS : ROAD_LINE_GAP_MS) && close();
+}
+
 void Follower::start(float speedPct, float mmPerS, Mode mode) {
   *this = Follower();
   mode_ = mode;
@@ -120,16 +205,62 @@ Output Follower::spin(const Input& in, int8_t dir, float base) {
   return {-pct * dir, pct * dir};
 }
 
+// On a circle: where the road is (lastPos_), with perhaps a strip of tape across it. The strip comes onto the bar at one end
+// (at a slant), merges with the road and leaves at the other end. Merged, ELXIE goes round as on average before (hold_): its
+// black would pull it to one side. Apart, ELXIE keeps to the road.
+void Follower::overStrip(const Input& in) {
+  const uint8_t n = count(in.black);
+  const bool wide = n >= ROAD_BRANCH_SENSORS, apart = !wide && strip(in.black);
+  if (wide || apart) {
+    if (clearMs_ >= slowMs(ROAD_LINE_GAP_MS)) {  // a new one
+      stripFrom_ = 0;
+      merged_ = false;
+    }
+    clearMs_ = 0;
+    if (!stripFrom_ && !merged_) {  // the black that is not the road: on which side of it?
+      int8_t side = 0;
+      for (uint8_t i = 0; i < 8; ++i) {
+        const float off = i - (lastPos_ + 100) * 7 / 200;
+        if ((in.black & (1u << i)) && fabsf(off) > 1.6f) side += off > 0 ? 1 : -1;
+      }
+      stripFrom_ = side < 0 ? -1 : side > 0 ? 1 : 0;
+    }
+  } else if (clearMs_ < ROAD_LINE_LONG_AGO) {
+    clearMs_ += in.dtMs;
+  }
+  if (!apart && clearMs_ < slowMs(ROAD_LINE_GAP_MS)) merged_ = true;
+  stripMs_ = wide ? stripMs_ + in.dtMs : 0;
+  hold_ = n >= ROAD_PAD_SENSORS || (wide && stripMs_ <= slowMs(ROAD_LINE_HOLD_MS));
+  if (hold_) {
+    heldPos_ = in.position;
+    return;
+  }
+  if (apart && merged_ && stripFrom_) {
+    uint8_t i = stripFrom_ < 0 ? 0 : 7;
+    while (!(in.black & (1u << i))) i = (uint8_t)(i - stripFrom_);
+    lastPos_ = i * 200 / 7.0f - 100;
+  }
+  lastPos_ = tapeNear(in.line, lastPos_);
+}
+
 // The wheel on the outside of the bend faster, the inside one slower, by how far the tape is off the middle.
 Output Follower::centre(const Input& in) {
   const bool rollIn = leaving_ && rollInMs_ < ROAD_LEAVE_MS;
   if (rollIn) rollInMs_ += in.dtMs;
   const bool tooFast = leaving_ && !rollIn;  // no looking for the road either: off it is off it
   if (in.seen) {
-    if (count(in.black) < ROAD_PAD_SENSORS) lastPos_ = in.position;  // over a start line: as before it
+    if (mode_ == Mode::CIRCLE && in.line) {
+      overStrip(in);
+    } else if (count(in.black) < ROAD_PAD_SENSORS) {
+      lastPos_ = in.position;  // over a start line: as before it
+    }
     searching_ = false;
   } else if (!breaks_ && branchSide_ != 0 && mm_ < 2 * ROAD_AXLE_MM) {
     lastPos_ = branchSide_;  // it seemed to go on past a branch but ended: a hairpin, the branch was the road
+  }
+  if (!in.seen && hold_) {  // it was no strip but a sharp corner: the road went to that side
+    hold_ = false;
+    lastPos_ = heldPos_;
   }
   if (tooFast) searching_ = false;
   if (!tooFast && !in.seen && fabsf(lastPos_) >= (breaks_ ? ROAD_BREAK_SIDE : ROAD_CIRCLE_SIDE)) {  // a sharp bend: the tape slipped off this end
@@ -163,8 +294,29 @@ Output Follower::centre(const Input& in) {
   const float rate = (e - slow_) * 1000.0f / ROAD_PID_D_MS;
   slow_ += rate * dt;
   float corr = pid_.p * e + pid_.i * sum_ + pid_.d * rate;
+  if (mode_ == Mode::CIRCLE) {
+    // A circle needs the same steering all the way: learned, so that the tape is under the middle and not at the end of the bar.
+    if (in.seen && !hold_ && !tooFast && stallMs_ < ROAD_STALL_MS / 2 && clearMs_ >= slowMs(ROAD_LINE_GAP_MS))
+      turn_ = clampPct(turn_ + ROAD_TURN_GAIN * e * dt, -ROAD_TURN_MAX, ROAD_TURN_MAX);
+    corr += turn_;
+  }
+  if (hold_) corr = avg_;
+  else if (mode_ != Mode::CIRCLE || clearMs_ >= slowMs(ROAD_LINE_GAP_MS)) avg_ += (corr - avg_) * (dt / ROAD_STEER_AVG_S < 1 ? dt / ROAD_STEER_AVG_S : 1);
   if (tooFast) corr = clampPct(corr, -steerMax_, steerMax_);
   float v = rollIn ? ROAD_SPEED_SLOW : speed_;
+  if (mode_ == Mode::CIRCLE && in.yawOk && !tooFast) {  // on a circle the heading always changes: if not, ELXIE is stuck, push on
+    if (fabsf(in.yaw - stallYaw_) >= ROAD_STALL_DEG) {
+      if (kickMs_ >= ROAD_KICK_MS) stallKick_ = 0;
+      stallMs_ = 0;
+      stallYaw_ = in.yaw;
+    } else if ((stallMs_ += in.dtMs) >= (fabsf(in.outRight - in.outLeft) >= ROAD_STALL_STEER ? ROAD_STALL_MS : ROAD_STALL_SLOW_MS)) {
+      stallMs_ = 0;
+      stallKick_ = stallKick_ < kick_ ? kick_ : fminf(stallKick_ + ROAD_STALL_STEP, ROAD_STALL_MAX);
+      kickMs_ = 0;
+      if (pushes_ < 255) ++pushes_;
+    }
+    if (kickMs_ < ROAD_KICK_MS && stallKick_ > v) v = stallKick_;
+  }
   if (kickMs_ < ROAD_KICK_MS) {
     kickMs_ += in.dtMs;
     if (kick_ > v) v = kick_;

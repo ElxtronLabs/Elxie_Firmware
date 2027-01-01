@@ -14,35 +14,67 @@ void SurfaceCheck::start(float yaw) {
   n_ = from_ = to_ = 0;
   leg_ = 0;
   noTurn_ = false;
+  legEnd_[0] = legEnd_[1] = legEnd_[2] = target_ = 0;
+  coast_ = ROAD_SURFACE_COAST_DEG;
   yaw0_ = checkYaw_ = yaw;
   boost_ = 0;
   legMs_ = checkMs_ = 0;
   pauseMs_ = 0;
 }
 
+// The heading with the tape under the two middle sensors, from the long turn. 0 (the start) if that is not clear.
+float SurfaceCheck::tapeYaw() const {
+  uint16_t lo = 0xFFFF, hi = 0;
+  auto mid = [this](uint16_t k) { return (uint16_t)((raw_[3][k] + raw_[4][k]) / 2); };
+  for (uint16_t k = from_; k < to_; ++k) {
+    lo = std::min(lo, mid(k));
+    hi = std::max(hi, mid(k));
+  }
+  if (to_ <= from_ || hi - lo < ROAD_SURFACE_MIN_RAW) return 0;
+  const uint16_t dark = (uint16_t)(hi - (hi - lo) * 2 / 5);
+  float first = 0, last = 0;
+  bool any = false;
+  for (uint16_t k = from_; k < to_; ++k) {
+    if (mid(k) < dark) continue;
+    if (!any) first = yawAt_[k];
+    last = yawAt_[k];
+    any = true;
+  }
+  const float at = (first + last) / 2;
+  if (!any || fabsf(first - last) > ROAD_SURFACE_DEG) return 0;  // a crossing, or another tape
+  return std::max(-ROAD_SURFACE_CENTRE_DEG, std::min(at, ROAD_SURFACE_CENTRE_DEG));
+}
+
 Output SurfaceCheck::update(float yaw, const uint16_t raw[8], uint32_t dtMs) {
   if (done()) return {};
   if (n_ < MAX_SAMPLES) {
     for (uint8_t i = 0; i < 8; ++i) raw_[i][n_] = raw[i];
+    yawAt_[n_] = yaw - yaw0_;
     ++n_;
   }
   if (pauseMs_ > 0) {  // wheels at rest between two turns
     pauseMs_ = pauseMs_ > dtMs ? pauseMs_ - dtMs : 0;
     if (pauseMs_ == 0) {
+      legEnd_[leg_] = yaw - yaw0_;
+      coast_ = std::max(2.0f, std::min(fabsf(yaw - cutYaw_), ROAD_SURFACE_COAST_MAX));
       ++leg_;
       if (leg_ == 1) from_ = n_;
-      if (leg_ == 2) to_ = n_;
+      if (leg_ == 2) {
+        to_ = n_;
+        target_ = tapeYaw();
+      }
       legMs_ = checkMs_ = 0;
       checkYaw_ = yaw;
       boost_ = 0;
     }
     return {};
   }
-  static const float kTarget[3] = {ROAD_SURFACE_DEG, -ROAD_SURFACE_DEG, 0};
+  const float kTarget[3] = {ROAD_SURFACE_DEG, -ROAD_SURFACE_DEG, target_};
   const float dir = leg_ == 1 ? -1.0f : 1.0f;  // + = left
   legMs_ += dtMs;
   checkMs_ += dtMs;
-  if ((yaw0_ + kTarget[leg_] - yaw) * dir <= ROAD_SURFACE_COAST_DEG) {
+  if ((yaw0_ + kTarget[leg_] - yaw) * dir <= coast_) {
+    cutYaw_ = yaw;
     pauseMs_ = ROAD_PAUSE_MS;
     return {};
   }

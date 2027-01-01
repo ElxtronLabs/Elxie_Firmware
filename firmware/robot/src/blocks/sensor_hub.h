@@ -8,6 +8,7 @@
 #include "platform.h"
 
 #include "blocks_config.h"
+#include "gyro_zero.h"
 
 struct SensorState {
   uint16_t irRaw[16];
@@ -33,6 +34,8 @@ struct SensorState {
   bool magOk;
   bool cornerObject[4]; // corner IR sees an object (FL, FR, BL, BR)
   int16_t magRaw[3];
+  float gyroZero;       // deg/s, what the gyro reads standing still
+  bool gyroReady;       // ... and ELXIE did stand still when it was measured
 };
 
 struct IrCalibration {
@@ -52,6 +55,8 @@ class SensorHub {
   void begin();
   void calibrateGyro(uint16_t ms = 1000);  // robot must be still
   void update(uint32_t dtMs);
+  void setDriving(bool on) { driving_ = on; }  // wheels on: no moment to measure the gyro's zero
+  void keepGyroZero(bool on) { rezero_ = on; }  // measure it again whenever ELXIE stands still (Adventure 4); else only once
   const SensorState& state() const { return s_; }
 
   bool lineAt(uint8_t i) const { return s_.line[i] >= LINE_THRESHOLD; }
@@ -107,7 +112,6 @@ class SensorHub {
   bool calibrating_ = false;
   bool surface_ = false;
   uint16_t surfWhite_[8] = {}, surfBlack_[8] = {};
-  float gyroBias_[3] = {0, 0, 0};
   uint32_t shakeUntil_ = 0;
   uint32_t lastTrig_ = 0;
   float usHistory_[3] = {US_MAX_CM, US_MAX_CM, US_MAX_CM};
@@ -127,6 +131,9 @@ class SensorHub {
   uint32_t magN_ = 0;
   float soundSmooth_ = 0;
   float lastLinePos_ = 0;
+  GyroZero gyroZero_;
+  bool driving_ = false, rezero_ = false;
+  void zeroGyro(const int16_t r[7], uint32_t dtMs);
 };
 
 extern SensorHub sensors;

@@ -23,8 +23,8 @@ namespace mission
 //   4.4 Road Repair       ★ a counted lost run, then a counted finish (a fix). ★2 before that finish
 //                          a second lost run got ROAD_FURTHER_MS further than the first (two breaks).
 //                          ★3 after ★, another fix and the child answers yes to "a different fix?".
-//   4.5 Too Fast!         ★ a counted lost run at one speed, then a lap at a lower speed. ★2 the
-//                          first speed that failed in this attempt came after a lap at a lower one.
+//   4.5 Too Fast!         ★ a counted lost run at one speed, then a lap at a lower speed. ★2 any
+//                          counted lost run that came after a lap at a lower speed in this attempt.
 //                          ★3 a lap at the speed just below one that has already failed.
 //   4.6 Twisty Turn       ★ as 4.5 (judged on its own, decision 2026-12-28). ★2 a lap in each
 //                          direction, at any speeds. ★3 with ★, laps at two different speeds, or a
@@ -34,8 +34,9 @@ namespace mission
 //                          counted finish with ROAD_CURVES_BONUS curves or more. The runs before and
 //                          after a toll gate are one trip: following time and curves add up.
 // ROAD_STARS (arg: stars so far) whenever the stars go up. A second star's goal met before ★ is
-// remembered (ROAD_EXTRA) and awarded together with ★. ★3 ends the attempt; LEAVE ends it with the
-// stars so far (none: cancelled). ROAD_TRY (arg: RoadEnd) for a run that changed nothing. HINT_NUDGE
+// remembered (ROAD_EXTRA) and awarded together with ★. 4.1-4.4: ★3 ends the attempt. 4.5-4.7: only all
+// three stars end it, so that ★2 can still be won after ★3. LEAVE ends it with the stars so far (none:
+// cancelled). ROAD_TRY (arg: RoadEnd) for a run that changed nothing. HINT_NUDGE
 // (arg 0) after HINT_NUDGE_MS without a run.
 // Evidence bits: BASE, OTHER, BONUS.
 class Mission4xRoad : public Mission

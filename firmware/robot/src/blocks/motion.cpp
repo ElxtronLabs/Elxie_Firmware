@@ -126,6 +126,7 @@ void Motion::update(uint32_t dtMs) {
   const SensorState& s = sensors.state();
   const uint32_t now = millis();
   float tl = 0, tr = 0;
+  sensors.setDriving(outL_ != 0 || outR_ != 0);
 
   switch (mode_) {
     case TIMED: {
@@ -213,6 +214,7 @@ void Motion::update(uint32_t dtMs) {
       const road::View view = road::look(s.line);
       in.black = view.black;
       in.clear = view.clear;
+      in.line = s.line;
       in.seen = view.seen;
       if (view.seen) roadPos_ = view.position;
       in.position = view.seen ? roadPos_ : (roadPos_ < 0 ? -100.0f : (roadPos_ > 0 ? 100.0f : 0.0f));

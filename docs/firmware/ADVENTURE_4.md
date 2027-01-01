@@ -31,7 +31,7 @@ The first pat drives one lap at Slow and measures the circle ("Learning...", the
 | Medium (the 29 cm circle) | 20 to 40 cm | 12 %, stays | 20 %, stays | 55 %, leaves |
 | Easy | from 40 cm | 12 %, stays | 20 %, stays | 35 %, stays |
 
-- Radius = speed x time for one turn of the gyro. The speed comes from the start line (time over the tape), else from `gridcal speed`, else a guess that can be far off: use a start line.
+- Measured from the start line back to it, else for one turn of the gyro from 1 s after the start. Radius = speed x time. The speed comes from the start line (time over the tape, corrected for a slant up to 30°), else from `gridcal speed`, else a guess that can be far off: use a start line.
 - "Leaves" is made to happen: ELXIE rolls in at Slow for 2.2 s (a run counts from 2 s), speeds up, and gets only 30 % of the steering the curve needs (`ROAD_LEAVE_*`).
 - Smallest circle: 10 cm radius. Without a gyro there is no learning lap and the circle is taken as medium.
 - On an easy circle nothing would leave the road, so 4.5 and 4.6 could not be won: ELXIE asks for a smaller circle, and the next pat learns that one (decision 31 Dec 2026). On a tight one only Slow stays: the 4.6 bonus is then a Slow lap after both Medium and Fast left.
@@ -48,15 +48,15 @@ The first pat drives one lap at Slow and measures the circle ("Learning...", the
    - **safety**: something within 8 cm in front ("Too close!"), A + B held, an edge detected, a connected remote drops out, or tilted while driving ("Put me down").
    Something in front is also the 4.1 roadblock and the 4.7 toll gate ("Roadblock!" / "Toll gate!"): take the hand away and pat. That starts a new run, which the mission joins to the one before.
    After 2 s ELXIE is ready again. **Nothing resumes by itself**: each run starts with a tap or A.
-4. Remote **B** while ready leaves the mission (the stars earned so far are saved first).
+4. Remote **B** while ready, or right after a run, leaves the mission: the stars earned so far are saved first; with none it just exits. During a run the first B stops ELXIE and the next one leaves. At the question in step 5, B is "no"; press it again to leave.
 5. When ELXIE asks "**A different spot?**" (4.1) / "**A different fix?**" (4.4): pat its head (or A) = yes, B or 8 s = no.
-6. The attempt ends at the bonus, or when the child leaves with a win. 4.7 (the checkride) shows "ELXIE Licence!".
+6. The attempt ends at the bonus (4.1-4.4) or with all three stars (4.5-4.7), or when the child leaves with a win. 4.7 (the checkride) shows "ELXIE Licence!".
 
 ## Missions
 
-The rules follow the *Star Guide, Adventures 3 and 4* (29 Dec 2026). Everything for one star is done in one attempt, and an attempt saves stars only when it includes the first one: a second star's goal met before it is remembered and awarded with it. The bonus ends the attempt.
+The rules follow the *Star Guide, Adventures 3 and 4* (29 Dec 2026), except the second star of 4.5 and the end of 4.5-4.7 (changed 1 Jan 2027). Everything for one star is done in one attempt, and an attempt saves stars only when it includes the first one: a second star's goal met before it is remembered and awarded with it. In 4.1-4.4 the bonus ends the attempt. In 4.5-4.7 it does not: play goes on until all three stars are won or the child leaves with B.
 
-A finish, "left the road", or a stop for a hand counts only after **2 s of following** (not just put down and picked up). A lap (4.2, 4.5, 4.6) = from the **start line** back to it, in one run: a strip of tape across the road, about 10 cm wide. ELXIE starts about 10 cm behind it. It counts when 6 of the 8 line sensors were on black for at most 0.45 s and ELXIE has turned 300° or more since the last time; missed once, the lap counts at 420°. Without a start line a lap is every full 360° of gyro heading, which is not exact on an uneven circle.
+A finish, "left the road", or a stop for a hand counts only after **2 s of following** (not just put down and picked up). A lap (4.2, 4.5, 4.6) = from the **start line** back to it, in one run: a strip of tape across the road, about 10 cm wide. ELXIE starts about 10 cm behind it. ELXIE may cross it at a slant: it is seen when the black goes over 6 or more of the 8 line sensors, all at once or one after the other, within 4 s (`road::LineCounter`, `ROAD_LINE_*`; tested on the PC up to 40°). Black under 6 or more at once for over 0.7 s is no line (lifted). Over the strip ELXIE keeps to the road, or goes round as before. A crossing is a lap when ELXIE has turned 300° or more since the last one; missed once, the lap counts at 390°. Without a start line a lap is every full 360° of gyro heading, which is not exact on an uneven circle.
 
 | Mission | First star | Second star | Bonus star |
 |---|---|---|---|
@@ -64,7 +64,7 @@ A finish, "left the road", or a stop for a hand counts only after **2 s of follo
 | 4.2 Round and Round | One lap of the circle | A lap in each direction | 3 laps in one run |
 | 4.3 Build a Road | ELXIE reaches the finish pad on the child's taped road | A finish on a road with 1 curve or more | A later finish that took 1.5 times as long as the first (a longer road) |
 | 4.4 Road Repair | ELXIE got lost (the broken road), then reached the finish pad (fixed) | Lost twice before that finish, the second time at least 0.5 s further (2 breaks) | Another lost-then-fixed, and "a different fix?" answered yes |
-| 4.5 Too Fast! | Left the big circle at one speed, then a lap at a lower speed | The first speed that failed came after a lap at a lower speed | A lap at the speed just below one that has already failed |
+| 4.5 Too Fast! | Left the big circle at one speed, then a lap at a lower speed | A speed left the circle after a lap at a lower speed (any speed, not only the first that failed) | A lap at the speed just below one that has already failed |
 | 4.6 Twisty Turn | As 4.5, on the small circle (judged on its own, decision 2026-12-28) | A lap in each direction, at any speeds that work | With the first star: laps at 2 different speeds, or a Slow lap after both Medium and Fast left the circle (a tight circle, where only Slow stays) |
 | 4.7 My Road Trip (checkride) | ELXIE travels from start to the finish pad on the child's own road | A hand stops ELXIE on the way (toll gate), a pat pays, and that next run reaches the pad | The road had 3 curves or more; curves before and after the toll gate add up |
 

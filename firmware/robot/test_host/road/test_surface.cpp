@@ -30,6 +30,7 @@ struct Case {
   SurfaceResult want;
   Raw* tape = &kTape;
   float off = 0;  // the tape this far off the middle (mm)
+  bool centred = false;  // must end with the tape under the middle
 };
 
 static int fails = 0, runs = 0;
@@ -59,6 +60,7 @@ static int pct(float raw, float w, float b) { return (int)fminf(100, fmaxf(0, (r
 
 static void check(const Case& c) {
   int bad = 0, n = 0, wrongBefore = 0;
+  float worst = 0;
   for (float pitch : {8.0f, 10.0f, 12.0f})
     for (float x0 : {-12.0f, 0.0f, 12.0f})
       for (float stall : {35.0f, 65.0f})
@@ -83,18 +85,22 @@ static void check(const Case& c) {
           for (int i = 0; i < 8; ++i) { sw[i] = (uint16_t)kMatWhite[i]; sb[i] = (uint16_t)kMatBlack[i]; }
           road::Surface f{};
           const SurfaceResult r = s.result(sw, sb, &f);
-          bool ok = r == c.want && ms < 4000 && most < 60 && fabsf(h) < 15;
+          bool ok = r == c.want && ms < 4000 && most < 60 && fabsf(h) < 32;
           if (r == SurfaceResult::OK)
             for (int i = 0; i < 8; ++i) {
               for (float x = 0; x < 14; x += 1) ok &= pct(t.table(i, x, 0), f.white[i], f.black[i]) <= ROAD_CIRCLE_FLOOR;
               ok &= pct((*c.tape)[i], f.white[i], f.black[i]) >= 65;
               wrongBefore += pct(t.table(i, 0, 0), sw[i], sb[i]) >= ROAD_LINE_FLOOR;
             }
+          // the end: the tape under the middle (within 1 cm), so that ELXIE starts straight on it
+          const float under = asinf(-t.x0 / GRID_SENSOR_OFFSET_MM) * 180 / (float)M_PI;
+          if (c.centred) { ok &= fabsf(h - under) < 12; worst = fmaxf(worst, fabsf(h - under)); }
           ++n;
           if (!ok && !bad++) printf("    first failure: pitch %.0f x0 %.0f stall %.0f speed %.1f -> result %d, %d ms, heading %.0f (most %.0f), saw %02x\n",
                                     pitch, x0, stall, speed, (int)r, ms, h, most, f.sawTape);
         }
   printf("  %-36s %d / %d%s\n", c.name, n - bad, n, wrongBefore ? "   (saved calibration: table read as road)" : "");
+  if (c.centred) printf("      ends at most %.0f degrees beside the tape\n", worst);
   runs += n;
   fails += bad;
 }
@@ -103,10 +109,10 @@ int main() {
   const SurfaceResult ok = SurfaceResult::OK;
   const Case cases[] = {
       {"grid mat / white table", &kMatWhite, 0, 20, STRAIGHT, ok},
-      {"light wood", &kWood, 0, 60, STRAIGHT, ok},
+      {"light wood", &kWood, 0, 60, STRAIGHT, ok, &kTape, 0, true},
       {"grid mat, printed lines", &kMat, 0, 20, STRAIGHT, ok, &kLines},
-      {"light wood, tape left of the middle", &kWood, 0, 60, STRAIGHT, ok, &kTape, -14},
-      {"light wood, tape right of the middle", &kWood, 0, 60, STRAIGHT, ok, &kTape, 14},
+      {"light wood, tape left of the middle", &kWood, 0, 60, STRAIGHT, ok, &kTape, -10, true},
+      {"light wood, tape right of the middle", &kWood, 0, 60, STRAIGHT, ok, &kTape, 10, true},
       {"light wood, a bend", &kWood, 0, 60, BEND, ok},
       {"light wood, a crossing ahead", &kWood, 0, 60, CROSSING, ok},
       {"light wood, on a start pad", &kWood, 0, 60, START_PAD, SurfaceResult::NO_ROAD},

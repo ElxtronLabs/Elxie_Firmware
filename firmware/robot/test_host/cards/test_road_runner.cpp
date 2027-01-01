@@ -19,6 +19,7 @@
 #include "sound.h"
 #include "vm/opcodes_gen.h"
 #include "../../src/games/missions/Ports.h"
+#include "../../src/games/missions/adventure4/Adventure4Config.h"
 
 static unsigned long t = 0;
 unsigned long millis() { return t; }
@@ -233,6 +234,110 @@ static void start_line() {  // seen by the sensors: a short strip of black count
   printf("4.2 start line: laps count at the line\n");
 }
 
+// The start line crossed at a slant: a strip 3 sensors wide goes over the bar from left to right, never under most of it.
+static void slanted_line() {
+  for (int at = -2; at <= 8; ++at) {
+    for (int i = 0; i < 8; ++i) S().line[i] = (i == 3 || i == 4 || (i >= at && i < at + 3)) ? 100 : 0;
+    step(60);
+  }
+  online(); step(60);
+}
+static void start_line_at_a_slant() {
+  const Store saved = store;
+  store.best[16] = 0;
+  openMission(17);
+  tap();
+  rate = 45;
+  step(500);
+  slanted_line();
+  step(6900);
+  assert(lastBig != "Well done!");  // not there yet
+  slanted_line();
+  assert(lastBig == "Well done!");  // one lap
+  press(REMOTE_BTN_B); afterRun();
+  press(REMOTE_BTN_B); step(5000);
+  assert(left);
+  // 4.5: the learning lap is measured from the line to the line, and ends there
+  S().imuOk = S().gyroReady = true; S().accelZ = 1; S().yaw = 0;
+  openMission(20);
+  tap(); step(2000);
+  assert(following());
+  rate = 45;
+  slanted_line();
+  const float from = S().yaw;
+  step(7200);
+  assert(following());
+  slanted_line();
+  assert(!following() && fabsf(S().yaw - from - 360) < 15 && lastSmall == "now pick a speed");
+  afterRun(); step(1000);
+  press(REMOTE_BTN_B); step(5000);
+  assert(left);
+  S().imuOk = false;
+  rate = 0;
+  store = saved;
+  printf("4.2 and 4.5 start line at a slant: seen\n");
+}
+
+// 4.5 learning lap: put down just past the line it ends on the line, and never while ELXIE is still over it.
+static void learning_ends_at_the_line() {
+  const Store saved = store;
+  for (int dir : {1, -1}) {
+    S().imuOk = true; S().gyroReady = false; S().accelZ = 1; S().yaw = 0;
+    openMission(20);
+    tap(); step(2000);
+    assert(!following() && motion.mode_ == Motion::IDLE);  // no sweep before the gyro's zero is known
+    S().gyroReady = true;
+    tap(); step(2000);
+    assert(following());
+    const float from = S().yaw;
+    rate = 45 * dir;
+    step(7200);  // 324 degrees: the line for the first time
+    assert(following());
+    slanted_line(); step(50);
+    assert(!following() && lastSmall == "now pick a speed" && fabsf(S().yaw - from) < 360);
+    afterRun(); step(1000);
+    press(REMOTE_BTN_B); step(5000);
+    // the line first seen after an eighth, then crossed slowly from 375 degrees on: it still ends behind the line
+    openMission(20);
+    S().yaw = 0;
+    tap(); step(2000);
+    rate = 45 * dir;
+    step(600);
+    slanted_line();
+    const float line = S().yaw;
+    step(7700);
+    see(8); step(700);
+    assert(following() && fabsf(S().yaw - line) > mission::cfg::ROAD_LINE_MISS_DEG - 15);
+    online(); step(100);
+    assert(!following() && lastSmall == "now pick a speed");
+    afterRun(); step(1000);
+    press(REMOTE_BTN_B); step(5000);
+  }
+  S().imuOk = false;
+  rate = 0;
+  store = saved;
+  printf("4.5 learning lap: ends at the line\n");
+}
+
+// Too fast and off the circle for a moment: it has left, whatever the sensors see next.
+static void left_means_left() {
+  const Store saved = store;
+  openMission(20);
+  joy(-100);  // Fast, on a circle that does not hold it
+  tap();
+  rate = 60;
+  step(3000);
+  see(0); step(150);
+  const bool stopped = !following();
+  see(2); step(300);
+  assert(stopped && !following() && lastBig == "Too fast!");
+  afterRun();
+  press(REMOTE_BTN_B); step(5000);
+  rate = 0;
+  store = saved;
+  printf("4.5 too fast: other tape is not the road\n");
+}
+
 static void too_fast_with_the_speed_picker() {
   openMission(20);
   assert(lastBig == "< Slow >");
@@ -259,9 +364,17 @@ static void too_fast_with_the_speed_picker() {
   assert(followPct == ROAD_SPEED_MEDIUM);
   rate = 50;
   step(7400);  // Medium laps, Fast failed: the fastest that works **
-  step(4500);
-  assert(store.best[19] == 2 && left);
-  printf("4.5 Too Fast!: ** saved (Fast failed, Medium laps)\n");
+  assert(following() && lastSmall == "2 of 3 stars! Go on" && store.best[19] == 0);  // the bonus does not end it
+  press(REMOTE_BTN_B); afterRun();
+  joy(100);  // Fast again, now after slower laps: the second star
+  assert(lastBig == "< Fast >");
+  tap();
+  rate = 60;
+  step(3000);
+  see(0); step(400);
+  step(5000);
+  assert(store.best[19] == 3 && left);
+  printf("4.5 Too Fast!: *** saved (Fast first, Medium laps, Fast again)\n");
 }
 
 // 4.5 / 4.6 with a gyro: one lap at Slow measures the circle, then the speeds fit it. It is no run for the mission.
@@ -277,7 +390,7 @@ static void learn(float radiusMm, const char* name, bool good = true) {
 }
 static void learns_the_circle() {
   const Store saved = store;
-  S().imuOk = true;
+  S().imuOk = S().gyroReady = true;
   S().accelZ = 1;
   openMission(20);
   assert(lastBig == "Pat to go" && lastSmall == "I learn the circle");
@@ -360,8 +473,11 @@ static void my_road_trip_with_three_curves() {
   see(8);  // the finish pad
   step(600);  // 6 cm of black at the base speed
   step(6500);
+  assert(store.best[21] == 0 && !left);  // ** earned, the attempt goes on for the toll gate
+  press(REMOTE_BTN_B);  // leave with **: saved
+  step(6500);
   assert(store.best[21] == 2 && left);
-  printf("4.7 My Road Trip: ** saved (3 curves), the Licence\n");
+  printf("4.7 My Road Trip: ** saved on leaving (3 curves), the Licence\n");
 }
 
 static void winding_road() {  // curves with short straights, and curves that follow each other directly
@@ -376,7 +492,8 @@ static void winding_road() {  // curves with short straights, and curves that fo
     }
     step(1000);
     see(8); step(600); step(6500);
-    if (!left) { press(REMOTE_BTN_B); step(5000); }
+    assert(!left);  // ** earned: B saves and leaves
+    press(REMOTE_BTN_B); step(6500);
     assert(left && store.best[21] == 2);
   }
   printf("4.7 My Road Trip: ** saved (3 curves without long straights)\n");
@@ -405,6 +522,46 @@ static void toll_gate() {
   step(6500);
   assert(store.best[21] == 3 && left);
   printf("4.7 My Road Trip: *** saved (toll gate, 1 + 2 curves)\n");
+}
+
+// B leaves every mission, in Ready and right after a run: the stars so far are saved, without any it just exits.
+static void b_leaves_every_mission() {
+  const Store saved = store;
+  for (uint8_t id = 16; id <= 22; ++id) {
+    for (bool ready : {false, true}) {
+      store.best[id - 1] = 0;
+      openMission(id);  // no star: a short run, stopped
+      tap(); step(1000);
+      int commits = store.commits;
+      press(REMOTE_BTN_B);
+      assert(!following() && !left);  // the first B only stops the run
+      if (ready) afterRun();
+      press(REMOTE_BTN_B); step(100);
+      assert(left && store.commits == commits && store.best[id - 1] == 0);
+
+      openMission(id);  // the first star
+      const bool speeds = id == 20 || id == 21;
+      if (speeds) joy(-100);  // Fast
+      tap();
+      if (id == 16) { step(15200); see(0); step(400); }
+      if (id == 17) { rate = 45; step(8200); press(REMOTE_BTN_B); }
+      if (id == 19 || speeds) {  // lost first
+        step(3000); see(0); step(450); afterRun();
+        if (speeds) joy(100);  // Slow
+        tap();
+      }
+      if (speeds) { rate = 40; step(9300); press(REMOTE_BTN_B); }
+      if (id == 18 || id == 19 || id == 22) { step(4000); see(8); step(650); }
+      assert(!following() && !left && store.best[id - 1] == 0);
+      if (ready) afterRun();
+      commits = store.commits;
+      press(REMOTE_BTN_B); step(6500);
+      assert(left && store.commits == commits + 1 && store.best[id - 1] == 1);
+    }
+  }
+  store = saved;
+  online(); rate = 0;
+  printf("B leaves 4.1-4.7: stars saved, or just out\n");
 }
 
 static void safety_and_ready() {
@@ -473,7 +630,7 @@ static void safety_and_ready() {
 static bool checking() { return motion.mode_ == Motion::SURFACE; }
 static void surface_check() {
   const Store saved = store;
-  S().imuOk = true;
+  S().imuOk = S().gyroReady = true;
   S().accelZ = 1;
   const IrCalibration cal = sensors.calibration();
   for (uint8_t id = 16; id <= 22; ++id) {
@@ -555,6 +712,9 @@ int main() {
   lifted_reads_black();
   round_and_round();
   start_line();
+  start_line_at_a_slant();
+  learning_ends_at_the_line();
+  left_means_left();
   too_fast_with_the_speed_picker();
   learns_the_circle();
   road_repair();
@@ -562,6 +722,7 @@ int main() {
   winding_road();
   toll_gate();
   safety_and_ready();
+  b_leaves_every_mission();
   surface_check();
   printf("road runner tests passed\n");
   return 0;

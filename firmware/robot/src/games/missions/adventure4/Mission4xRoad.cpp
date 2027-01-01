@@ -43,7 +43,9 @@ void Mission4xRoad::earn(MissionStep &out, uint8_t objectives)
     }
     evidence_ = met_;
     out.add(FeedbackKind::ROAD_STARS, objectiveStars(evidence_));
-    if (evidence_ & EVIDENCE_BONUS)
+    // 4.5-4.7: the bonus can come before the second star, so play goes on until all three are won (or LEAVE)
+    const bool all = id_ == MissionId::M4_5 || id_ == MissionId::M4_6 || id_ == MissionId::M4_7;
+    if (all ? evidence_ == OBJECTIVE_MASK : (evidence_ & EVIDENCE_BONUS) != 0)
         finish(out);
 }
 
@@ -98,7 +100,7 @@ void Mission4xRoad::live(Ms now, const RoadState &road, MissionStep &out)
             lapFrom_ = road.turnDeg; // the first time over the line starts the lap
         lined_ = true;
     }
-    else if (turned >= (lined_ ? cfg::ROAD_LINE_MISS_DEG : cfg::ROAD_LAP_DEG))
+    else if (turned >= (lined_ ? cfg::ROAD_LINE_MISS_DEG : cfg::ROAD_LAP_DEG) + (road.crossing ? cfg::ROAD_LINE_WAIT_DEG : 0))
     {
         lapDone = true;
         lapFrom_ += since0 < 0 ? -360 : 360;
@@ -213,8 +215,8 @@ void Mission4xRoad::ended(const RoadEvent &e, MissionStep &out)
         if (e.end == RoadEnd::LOST && counted && laps_ == 0)
         {
             progress = !(failSpeeds_ & speedBit(speed_));
-            // the first speed to fail, after a lap at a lower one
-            const bool climbed = !failSpeeds_ && (lapSpeeds_ & (uint8_t)(speedBit(speed_) - 1));
+            // this speed failed after a lap at a lower one
+            const bool climbed = (lapSpeeds_ & (uint8_t)(speedBit(speed_) - 1)) != 0;
             failSpeeds_ |= speedBit(speed_);
             out.add(FeedbackKind::ROAD_LOST, speed_);
             if (id_ == MissionId::M4_5 && climbed)

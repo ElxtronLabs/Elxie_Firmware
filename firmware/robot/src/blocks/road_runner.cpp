@@ -62,6 +62,8 @@ static bool g_learnFrom = false;  // the measured lap has begun
 static float g_learnYaw = 0, g_learnMmps = 0;
 static uint32_t g_learnAt = 0;
 static uint8_t g_learnLines = 0;  // start line crossings that measured the speed
+static bool g_learnEnd = false;  // put down just past the line, and now over it: round, near enough
+static bool g_learnLined = false, g_learnRound = false;  // the measured lap began at the start line; it is back there
 static bool mustLearn() { return pickSpeed() && !g_curveKnown && sensors.state().imuOk; }
 static road::Curve curve() { return road::curveOf(g_radiusMm); }
 
@@ -172,8 +174,11 @@ static uint32_t g_traceAt = 0;
 static uint8_t g_faint = 0;    // darkest reading that was not black (floor, covered lines), serial, for tuning
 static uint16_t g_padSeenMm = 0;  // the longest black under ROAD_PAD_SENSORS sensors in this run, and under 4 or more:
 static uint8_t g_padSeenMax = 0;   // its most sensors (shown in test builds when a run misses the pad)
-static uint8_t g_marks = 0, g_lineTicks = 0;  // start line crossings in this run; the black being crossed
-static uint32_t g_lineSince = 0;
+static uint8_t g_marks = 0;  // start line crossings in this run
+static road::LineCounter g_line;
+static bool g_tooFast = false;  // this run is made to leave the circle
+static uint8_t g_pushes = 0, g_holdStill = 0;
+static float g_lineYaw = 0;  // heading at the last one
 static uint32_t g_padMs = 0;   // black this long under most sensors = the pad (or no road at all)
 static uint32_t g_bandSince = 0;  // the black band being crossed (serial, for tuning)
 static uint8_t g_bandMax = 0;     // its most sensors, 0 = none
@@ -234,14 +239,15 @@ static void startRun(uint32_t now) {
   e.speed = g_speed;
   g_learning = mustLearn();
   if (!g_learning && !queue(e)) return;
-  g_learnFrom = false;
+  g_learnFrom = g_learnLined = g_learnRound = g_learnEnd = false;
   g_learnMmps = 0;
   g_learnLines = 0;
   g_blocked = false;
   g_runStart = now;
   g_lostPending = g_padPending = false;
   g_padSeenMm = g_padSeenMax = 0;
-  g_marks = g_lineTicks = 0;
+  g_marks = g_pushes = 0;
+  g_line.start();
   g_yaw0 = s.yaw;
   g_counter.start(s.yaw, (float)mcfg::ROAD_CURVE_MIN_DEG);
   g_curves = 0;
@@ -256,7 +262,8 @@ static void startRun(uint32_t now) {
   const float mmps = roadMmPerS(pct);
   g_padMs = hasPad() ? (uint32_t)(ROAD_PAD_MM * 1000.0f / mmps) : ROAD_NO_ROAD_MS;
   g_followToken = motion.followRoad(pct, 600, mmps, roadMode());
-  if (pickSpeed() && !g_learning && !road::curveHolds(curve(), g_speed))
+  g_tooFast = pickSpeed() && !g_learning && !road::curveHolds(curve(), g_speed);
+  if (g_tooFast)
     motion.setRoadLeave(pct * ROAD_TRACK_MM / (2 * g_radiusMm) * ROAD_LEAVE_STEER);
   road::Pid pid;
   pid.p = g_tune[1].value;
@@ -411,6 +418,9 @@ static void checkTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) 
   const road::SurfaceResult r = motion.surfaceState().result(white, black, &f);
   Serial.printf("[RoadRunner] surface check took %lu ms: %s\n", (unsigned long)(now - g_checkStart), r == road::SurfaceResult::OK ? "ok" : r == road::SurfaceResult::NO_ROAD ? "no road seen"
                 : r == road::SurfaceResult::UNCLEAR ? "table too patterned" : "could not turn");
+  const road::SurfaceCheck& c = motion.surfaceState();
+  Serial.printf("[RoadRunner]   turns: %ld, %ld, %ld deg (tape at %ld), gyro zero %.2f deg/s\n", (long)lroundf(c.legDeg(0)), (long)lroundf(c.legDeg(1)),
+                (long)lroundf(c.legDeg(2)), (long)lroundf(c.tapeDeg()), sensors.state().gyroZero);
   switch (r) {
     case road::SurfaceResult::NO_ROAD: checkFailed("I can't see", "put me on the road"); return;
     case road::SurfaceResult::UNCLEAR: checkFailed("Hard to see!", "try a plain table"); return;
@@ -424,7 +434,7 @@ static void checkTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) 
   startRun(now);
 }
 
-// The learning lap: from 1 s after the start until ELXIE has turned once round. Radius = way / full turn, the way from
+// The learning lap: from the start line back to it, else from 1 s after the start until ELXIE has turned once round. Radius = way / full turn, the way from
 // the speed: measured on the start line if there is one, else gridcal's, else the guess.
 static void learnTick(uint32_t now) {
   const float yaw = sensors.state().yaw;
@@ -434,16 +444,19 @@ static void learnTick(uint32_t now) {
     g_learnYaw = yaw;
     g_learnAt = now;
   }
-  if (fabsf(yaw - g_learnYaw) < 360.0f) {
+  const float turned = fabsf(yaw - g_learnYaw);
+  const float enough = (g_learnLined ? (float)mcfg::ROAD_LINE_MISS_DEG : 360.0f) + (g_line.crossing() ? (float)mcfg::ROAD_LINE_WAIT_DEG : 0.0f);
+  if (!g_learnRound && !g_learnEnd && turned < enough) {
     if (now - g_learnAt < ROAD_LEARN_MAX_MS) return;
     endRun(now, RoadEnd::STOPPED);
     face.message("No circle?", "put me on a circle");
     return;
   }
   const float mmps = g_learnLines ? g_learnMmps / g_learnLines : roadMmPerS(ROAD_SPEED_SLOW);
-  const float radius = mmps * (now - g_learnAt) / 1000.0f / (2 * (float)M_PI);
+  const float lapMs = (now - g_learnAt) * (g_learnRound ? 1.0f : 360.0f / turned);
+  const float radius = mmps * lapMs / 1000.0f / (2 * (float)M_PI);
   const road::Curve c = road::curveOf(radius);
-  Serial.printf("[RoadRunner] circle learned: %lu ms round at %ld mm/s (%s), radius %ld mm = %s\n", (unsigned long)(now - g_learnAt),
+  Serial.printf("[RoadRunner] circle learned (turned %ld deg%s): %lu ms round at %ld mm/s (%s), radius %ld mm = %s\n", (long)lroundf(turned), g_learnRound ? ", line to line" : "", (unsigned long)lroundf(lapMs),
                 (long)lroundf(mmps), g_learnLines ? "start line" : "saved or guessed", (long)lroundf(radius), road::curveName(c));
   endRun(now, RoadEnd::STOPPED);
   if (c == road::Curve::EASY) {  // every speed would stay on it, so no star could be won: the next pat learns another one
@@ -504,7 +517,8 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
       g_lostPending = true;
       g_lostSince = now;
     }
-    if (now - g_lostSince >= (motion.roadState().searching() ? ROAD_CIRCLE_SEARCH_MS : ROAD_LOST_MS)) {
+    const bool left = g_tooFast && now - g_runStart >= ROAD_LEAVE_MS;
+    if (now - g_lostSince >= (uint32_t)(left ? ROAD_LEAVE_LOST_MS : motion.roadState().searching() ? ROAD_CIRCLE_SEARCH_MS : ROAD_LOST_MS)) {
       endRun(now, RoadEnd::LOST);
       return;
     }
@@ -527,21 +541,31 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   }
   if (!turning && now - g_runStart >= ROAD_START_MS && black > g_padSeenMax) g_padSeenMax = black;
   // The start line of a circle (4.2, 4.5, 4.6): a strip of tape across the road, counted when it is behind the bar.
+  // At a slant too: the sensors then go black one after the other.
   if (g_index == 1 || pickSpeed()) {
-    if (black >= ROAD_PAD_SENSORS) {
-      if (g_lineTicks == 0) g_lineSince = now;
-      if (g_lineTicks < 255) g_lineTicks++;
-    } else if (g_lineTicks) {
-      if (g_lineTicks >= ROAD_LINE_TICKS && now - g_lineSince <= ROAD_LINE_MS) {
-        g_marks++;
-        if (g_learning) {
+    if (g_line.update(road::look(s.line).black, dtMs)) {
+      g_marks++;
+      if (g_learning) {
+        if (g_line.mmPerS() > 0) {
           const float guess = roadMmPerS(ROAD_SPEED_SLOW);
-          g_learnMmps += constrain(ROAD_TAPE_MM * 1000.0f / (now - g_lineSince), guess * 0.4f, guess * 1.8f);
+          g_learnMmps += constrain(g_line.mmPerS(), guess * 0.4f, guess * 1.8f);
           g_learnLines++;
         }
-        Serial.printf("[RoadRunner] start line %u, turned %ld deg\n", (unsigned)g_marks, (long)lroundf(s.yaw - g_yaw0));
+        if (!g_learnLined && fabsf(s.yaw - g_yaw0) < 90) {  // the first time over it, soon after the start: measure from here
+          g_learnFrom = g_learnLined = true;
+          g_learnYaw = s.yaw;
+          g_learnAt = now;
+        } else if (g_learnLined && fabsf(s.yaw - g_learnYaw) >= mcfg::ROAD_LINE_MIN_DEG) {
+          g_learnRound = true;
+        } else if (!g_learnLined && g_learnFrom && fabsf(s.yaw - g_yaw0) >= mcfg::ROAD_LINE_MIN_DEG) {
+          g_learnEnd = true;
+        }
       }
-      g_lineTicks = 0;
+      // Once round must be about 360 degrees from line to line: anything else is the gyro, or a line missed.
+      Serial.printf("[RoadRunner] start line %u: %u sensors in %lu ms, slant %ld deg, %ld mm/s (0 = not measured), turned %ld deg, %ld since the last\n",
+                    (unsigned)g_marks, (unsigned)g_line.sensors(), (unsigned long)g_line.crossMs(), (long)lroundf(g_line.slantDeg()),
+                    (long)lroundf(g_line.mmPerS()), (long)lroundf(s.yaw - g_yaw0), (long)lroundf(s.yaw - (g_marks > 1 ? g_lineYaw : g_yaw0)));
+      g_lineYaw = s.yaw;
     }
   }
   // Strips of tape side by side leave thin gaps: a short one does not start the count again.
@@ -562,6 +586,10 @@ static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
   }
   g_counter.update(s.yaw, dtMs);
   countCurves();
+  if (motion.roadState().pushes() != g_pushes) {
+    g_pushes = motion.roadState().pushes();
+    Serial.printf("[RoadRunner] stuck at %ld deg: push %u\n", (long)lroundf(s.yaw - g_yaw0), (unsigned)g_pushes);
+  }
   if (g_learning) learnTick(now);
   if (g_state == RUN && motion.done(g_followToken)) endRun(now, RoadEnd::STOPPED);  // the follow job ended by itself (10 min limit)
 }
@@ -600,6 +628,7 @@ static void stepRunner(uint32_t now) {
   obs.road.turnDeg = g_state == RUN ? (int32_t)lroundf(s.yaw - g_yaw0) : 0;
   obs.road.curves = g_curves;
   obs.road.marks = g_marks;
+  obs.road.crossing = g_state == RUN && g_line.crossing();
   if (g_fifoN) {
     obs.roadEvent = g_fifo[0];
     for (uint8_t i = 1; i < g_fifoN; ++i) g_fifo[i - 1] = g_fifo[i];
@@ -650,7 +679,7 @@ static void stepRunner(uint32_t now) {
         Serial.println("[RoadRunner] second star goal met, waiting for the first star");
         break;
       case FeedbackKind::ROAD_STARS:
-        if (r.phase == Phase::RUNNING) {  // the bonus ends the attempt: "Saving..." follows
+        if (r.phase == Phase::RUNNING) {  // the star that ends the attempt: "Saving..." follows
           snprintf(small, sizeof small, "%u of 3 stars! Go on", (unsigned)f.arg);
           reward(now, "Well done!", small);
         }
@@ -761,6 +790,7 @@ void start(uint8_t missionId) {
 }
 
 void end() {
+  sensors.keepGyroZero(false);
   if (g_state == OFF) return;
   motion.stop();
   sensors.clearSurface();  // the next mission may be on another table
@@ -777,6 +807,7 @@ void service() {
 void onCard(int8_t) {}
 
 void tick(uint32_t dtMs) {
+  sensors.keepGyroZero(g_state == READY || g_state == AFTER);
   if (g_state == OFF) return;
   const uint32_t now = millis();
   const SensorState& s = sensors.state();
@@ -837,6 +868,10 @@ void tick(uint32_t dtMs) {
         drawBase();
       } else if (aPress || touchPress) {
         if (g_blocked && sensors.surfaceKnown() && roadSeen()) startRun(now);  // still on the same road
+        else if (sensors.state().imuOk && !sensors.state().gyroReady && g_holdStill < 2) {  // its gyro's zero is not known yet
+          ++g_holdStill;  // (a gyro that is never quiet: go on with what there is)
+          flash("Hold still", "let go, then pat", sfx::BEEP, 1500);
+        }
         else if (sensors.state().imuOk) startCheck(now);
         else if (!roadSeen()) flash("I can't see", "the road under me", sfx::ERROR, 1500);  // no gyro: the saved calibration
         else startRun(now);
@@ -852,7 +887,9 @@ void tick(uint32_t dtMs) {
       runTick(now, bPress, a, b, dtMs);
       break;
     case AFTER:
-      if (g_blocked && (aPress || touchPress) && roadSeen() && !handInFront()) startRun(now);  // no need to wait
+      if (bPress) {  // leave, as in Ready: no need to wait
+        if (queueKind(RoadEvent::Kind::LEAVE)) g_leaving = true;
+      } else if (g_blocked && (aPress || touchPress) && roadSeen() && !handInFront()) startRun(now);  // no need to wait
       else if ((int32_t)(now - g_until) >= 0) toReady();
       break;
     case ASK:  // pat (or A) = yes; B or no pat in ROAD_ASK_MS = no

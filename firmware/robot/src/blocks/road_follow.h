@@ -25,7 +25,8 @@ enum class Phase : uint8_t { TRACK, BRANCH, LOOK, ROLL, PAUSE, TURN, SETTLE, BAC
 enum class Choice : uint8_t { NONE, STRAIGHT, LEFT, RIGHT, T_LEFT, T_RIGHT };
 const char* choiceName(Choice c);
 
-// ANY: every road, bends of any angle and the junctions above. CIRCLE: 4.2, 4.5, 4.6, no corners or junctions looked for.
+// ANY: every road, bends of any angle and the junctions above. CIRCLE: 4.2, 4.5, 4.6, no corners or junctions
+// looked for: the only other tape is a start line across it, perhaps at a slant (LineCounter).
 enum class Mode : uint8_t { ANY, CIRCLE };
 
 // What the line sensors (0 = white .. 100 = black) say about the road. The floor is never road,
@@ -65,11 +66,40 @@ class CurveCounter {
   uint8_t count_ = 0;
 };
 
+// On a circle: where the tape nearest to `last` is (-100 .. +100), whatever else is under the bar.
+float tapeNear(const uint8_t line[8], float last);
+
+// More black under the bar than the road alone: a strip of tape across it. Wide, or beside the road (at a slant).
+bool strip(uint8_t black);
+
+// The start line of a circle (4.2, 4.5, 4.6). ELXIE may cross it at a slant: then the strip sweeps over the bar from one
+// end to the other and is never under most sensors at once.
+class LineCounter {
+ public:
+  void start() { *this = LineCounter(); }
+  bool update(uint8_t black, uint32_t dtMs);  // true once per crossing, when it is behind the bar
+  float mmPerS() const { return mmPerS_; }    // speed over the last one, 0 = not measured
+  float slantDeg() const { return slant_; }   // of the last one, if the speed was measured
+  bool crossing() const { return open_ && ticks_ >= ROAD_LINE_TICKS && t_ - last_ < ROAD_LINE_GAP_MS; }  // over a strip now
+  uint32_t crossMs() const { return last_ - from_; }
+  uint8_t sensors() const;                    // how many the last strip went over
+
+ private:
+  bool close();
+  void measure();
+  uint32_t t_ = 0, from_ = 0, last_ = 0, full_ = 0;
+  uint32_t on_[8] = {}, off_[8] = {};  // when each sensor last came onto black, and off it
+  uint8_t was_ = 0, seen_ = 0, ticks_ = 0;
+  bool open_ = false;
+  float mmPerS_ = 0, slant_ = 0;
+};
+
 struct Input {
   uint8_t clear = 0;       // View::clear
   uint8_t black = 0;       // bit i = line sensor i on black (0 = left end of the bar)
   float position = 0;      // -100 (left) .. +100 (right)
   float yaw = 0;           // degrees, positive = left
+  const uint8_t* line = nullptr;  // the 8 sensors themselves (0..100): on a circle, to tell the road from a strip beside it
   bool seen = true;        // the road is under the bar
   bool yawOk = false;      // gyro there; without it a turn is limited by time only
   float outLeft = 0, outRight = 0;  // what the wheels got last tick, %
@@ -104,6 +134,7 @@ class Follower {
   bool turning() const { return phase_ >= Phase::ROLL && phase_ <= Phase::BACK; }
   float mmPerS() const { return mmPerS_; }  // measured on the tapes crossed so far
   bool searchedOut() const { return searchedOut_; }  // LOST because looking to the side found nothing
+  uint8_t pushes() const { return pushes_; }  // stuck on a circle and pushed on
   bool stuck() const { return stuck_; }  // LOST because the wheels could not turn ELXIE
   Choice lastChoice() const { return choice_; }
   float turnedDeg() const { return turned_; }   // the last turn, + = the way it chose
@@ -114,9 +145,12 @@ class Follower {
   void decide(Choice c) { choice_ = c; ++choices_; }
   void beginTurn(const Input& in);
   Output centre(const Input& in);
+  void overStrip(const Input& in);
+  uint32_t slowMs(uint32_t ms) const { return speed_ > ROAD_SPEED_SLOW ? (uint32_t)(ms * ROAD_SPEED_SLOW / speed_) : ms; }  // a time at Slow
   Output spin(const Input& in, int8_t dir, float base);
   Phase phase_ = Phase::TRACK;
   Choice choice_ = Choice::NONE;
+  uint8_t pushes_ = 0;
   uint8_t choices_ = 0;
   Mode mode_ = Mode::ANY;
   bool searching_ = false, searchedOut_ = false, breaks_ = false;
@@ -138,6 +172,16 @@ class Follower {
   float sum_ = 0, slow_ = 0;  // I: the error added up; D: the error, a little behind
   bool pidOn_ = false;
   float lastPos_ = 0;   // where the tape was last seen
+  uint32_t stripMs_ = 0;  // CIRCLE: over a strip across the road this long
+  bool hold_ = false;     // ... and steering as on average before it:
+  float avg_ = 0;         // that steering, %
+  float turn_ = 0;        // CIRCLE: the steady steering this circle needs, %, learned on the way
+  uint32_t stallMs_ = 0;  // stuck? since stallYaw_
+  float stallYaw_ = 0, stallKick_ = 0;
+  float heldPos_ = 0;     // where the black was meanwhile
+  int8_t stripFrom_ = 0;  // the strip came onto the bar at this end: -1 left, +1 right, 0 both or none
+  bool merged_ = false;   // it has reached the road: from now on the road is the tape on that side
+  uint32_t clearMs_ = ROAD_LINE_LONG_AGO;  // since the strip was last seen
   float speed_ = 0, mmPerS_ = 0;
   float mm_ = 0;        // driven since the branch's leading edge
   float lookMm_ = 0;    // driven since the branch was behind the bar

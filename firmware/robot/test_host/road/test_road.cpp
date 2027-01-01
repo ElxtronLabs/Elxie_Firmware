@@ -44,8 +44,15 @@ struct Sim {
   int gapMs = 0;
   std::vector<Choice> choices;
   road::CurveCounter curves;
+  road::LineCounter line;          // start line crossings: the heading at each, the speed measured
+  std::vector<float> lines, speeds;
+  float noise = 0;                 // on every sensor reading
+  unsigned seed = 1;
   road::Follower f;
   bool breaks = g_breaks;
+  float steer = 1;                 // a real ELXIE turns less than the wheels' difference says: about a third at Slow
+  float stickAt = -1, stickPct = 0;  // stuck after this many degrees, until a wheel pushes this hard (%)
+  float side = 0; int sideN = 0;   // where the tape was under the bar on average, after 3 s
   float leave = -1;                // 4.5 / 4.6: too fast, at most this much steering
 
   void run(const Road& r, int maxMs, float speed = kSpeed) {
@@ -69,15 +76,22 @@ struct Sim {
           const float q = tapeDistance(g_faint, x + c * GRID_SENSOR_OFFSET_MM - s * side, y + s * GRID_SENSOR_OFFSET_MM + c * side);
           line[i] = (uint8_t)fmaxf(line[i], fminf(62, 62 - (q - 4) * 8));
         }
+        if (noise > 0) {
+          seed = seed * 1103515245u + 12345u;
+          line[i] = (uint8_t)fminf(100, fmaxf(0, line[i] + (((seed >> 16) & 1023) / 511.5f - 1) * noise));
+        }
         n += line[i] >= LINE_THRESHOLD;
       }
       const road::View view = road::look(line);
       in.seen = view.seen;
+      if (this->line.update(view.black, 10)) { lines.push_back(yaw); if (this->line.mmPerS() > 0) speeds.push_back(this->line.mmPerS()); }
+      in.line = line;
       const bool seen = view.seen;
       in.black = view.black;
       in.clear = view.clear;
       if (seen) lastPos = view.position;
       in.position = seen ? lastPos : (lastPos < 0 ? -100 : lastPos > 0 ? 100 : 0);
+      if (seen && ms > 3000 && n < 5) { side += view.position; ++sideN; }
       in.yaw = yaw; in.yawOk = gyro; in.outLeft = outL; in.outRight = outR; in.dtMs = 10;
       const road::Output o = f.update(in);
       if (f.choices() != told) { told = f.choices(); choices.push_back(f.lastChoice()); }
@@ -87,7 +101,7 @@ struct Sim {
       if (n >= ROAD_PAD_SENSORS && !f.turning() && ms >= ROAD_START_MS) { padMs += 10; gapMs = 0; }
       else if (f.turning() || (gapMs += 10) > ROAD_PAD_GAP_MS) padMs = 0;
       else if (padMs > 0) padMs += 10;
-      if (noLineMs >= (f.searching() ? ROAD_CIRCLE_SEARCH_MS : ROAD_LOST_MS)) lost = true;
+      if (noLineMs >= (leave >= 0 && ms >= ROAD_LEAVE_MS ? ROAD_LEAVE_LOST_MS : f.searching() ? ROAD_CIRCLE_SEARCH_MS : ROAD_LOST_MS)) lost = true;
       if (padMs >= (mode == road::Mode::CIRCLE ? ROAD_NO_ROAD_MS : ROAD_PAD_MM * 1000 / f.mmPerS())) pad = true;
       auto ramp = [](float out, float t) {  // as Motion::update
         const float st = MOTOR_RAMP_PER_S * 0.01f;
@@ -103,7 +117,11 @@ struct Sim {
       if (spot && fabsf(outR) > 60) pushed |= outR > 0 ? 1 : 2;
       const bool held = heldCorner && pushed != 3;
       // 95 mm track; on the spot the tyres scrub: far slower (about 180 deg/s at 50 %)
-      const float wTo = spot ? (held || fabsf(outR) < stall ? 0 : (wr - outL) * k * 0.3f / 95) : (wr - outL) * k / 95;
+      const float wTo = spot ? (held || fabsf(outR) < stall ? 0 : (wr - outL) * k * 0.3f / 95) : (wr - outL) * k / 95 * steer;
+      if (stickAt >= 0 && fabsf(yaw) >= stickAt) {
+        if (fmaxf(outL, outR) >= stickPct) stickAt = -1;
+        else { outL = o.left; outR = o.right; v = w = 0; continue; }
+      }
       v += ((outL + wr) / 2 * k - v) * 0.2f;  // about 50 ms behind
       w += (wTo - w) * 0.2f;
       h += w * 0.01f * 180 / (float)M_PI;
@@ -313,6 +331,108 @@ int main() {
     runs += n;
     fails += n - ok;
   }
+  // The same at a slant, both ways, 10 cm ahead of the start: on the road, every crossing counted once, a lap = 360 degrees.
+  for (float radius : {150.0f, 220.0f, 290.0f})
+    for (int slant : {-40, -30, -20, -10, 0, 10, 20, 30, 40}) {
+      int ok = 0, n = 0;
+      for (int dir : {1, -1})
+        for (float pitch : {8.0f, 10.0f})
+          for (float err : {0.55f, 1.0f, 1.3f}) {
+            Road ring;
+            for (int a = 0; a < 360; a += 5) {
+              const float p = a * (float)M_PI / 180, q = (a + 5) * (float)M_PI / 180;
+              ring.push_back({radius * cosf(p), radius * sinf(p), radius * cosf(q), radius * sinf(q)});
+            }
+            const float at = dir * 150 / radius, t = at + slant * (float)M_PI / 180;
+            ring.push_back({radius * cosf(at) - 60 * cosf(t), radius * sinf(at) - 60 * sinf(t), radius * cosf(at) + 60 * cosf(t), radius * sinf(at) + 60 * sinf(t)});
+            Sim c; c.mode = road::Mode::CIRCLE; c.pitch = pitch; c.speedErr = err; c.x = radius; c.h = dir * 90;
+            c.run(ring, (int)(2 * (float)M_PI * radius * 2.4f * 1000 / (ROAD_MMPS_PER_PCT * kSpeed * err)));
+            bool good = !c.lost && !c.pad && c.yaw * dir >= 700 && c.lines.size() >= 2 && c.lines.size() <= 3;
+            for (size_t k = 1; k < c.lines.size(); ++k) good &= fabsf(fabsf(c.lines[k] - c.lines[k - 1]) - 360) <= 25;
+            for (float v : c.speeds) good &= v > 0.55f * 144 * err && v < 2.2f * 144 * err;
+            if (!good && ok == n) printf("    first failure: dir %d pitch %.0f speed x%.2f -> lost %d yaw %.0f, %zu lines, last speed x%.2f\n", dir, pitch, err, c.lost, c.yaw, c.lines.size(), c.speeds.empty() ? 0 : c.speeds.back() / (144 * err));
+            ++n;
+            ok += good;
+          }
+      printf("  start line, %.0f mm circle, slant %3d  %d / %d\n", radius, slant, ok, n);
+      runs += n;
+      fails += n - ok;
+    }
+  // Creeping, a long strip, a crooked start, uneven wheels, noisy sensors: ELXIE does not take the strip for the road.
+  {
+    int ok = 0, n = 0;
+    for (int slant : {-40, -30, -15, 0, 15, 30, 40})
+      for (int dir : {1, -1})
+        for (float pitch : {8.0f, 10.0f})
+          for (float err : {0.35f, 0.55f, 1.0f})
+            for (float pct : {(float)ROAD_SPEED_SLOW, (float)ROAD_SPEED_MEDIUM}) {
+              const float radius = 290;
+              Road ring;
+              for (int a = 0; a < 360; a += 5) {
+                const float p = a * (float)M_PI / 180, q = (a + 5) * (float)M_PI / 180;
+                ring.push_back({radius * cosf(p), radius * sinf(p), radius * cosf(q), radius * sinf(q)});
+              }
+              const float at = dir * 130 / radius, t = at + slant * (float)M_PI / 180;
+              ring.push_back({radius * cosf(at) - 140 * cosf(t), radius * sinf(at) - 140 * sinf(t), radius * cosf(at) + 60 * cosf(t), radius * sinf(at) + 60 * sinf(t)});
+              Sim c; c.mode = road::Mode::CIRCLE; c.pitch = pitch; c.speedErr = err; c.x = radius; c.noise = 8; c.seed = 13 + 77 * n;
+              c.h = dir * 90 + (n % 2 ? 12 : -12); c.rightGain = n % 4 < 2 ? 0.9f : 1.1f;
+              c.run(ring, (int)(2 * (float)M_PI * radius * 2.4f * 1000 / (ROAD_MMPS_PER_PCT * pct * err)), pct);
+              const bool good = !c.lost && !c.pad && c.yaw * dir >= 700 && c.lines.size() >= 2 && c.lines.size() <= 3;
+              if (!good && ok == n) printf("    first failure: slant %d dir %d pitch %.0f speed %.0f x%.2f -> lost %d yaw %.0f, %zu lines\n", slant, dir, pitch, pct, err, c.lost, c.yaw, c.lines.size());
+              ++n;
+              ok += good;
+            }
+    printf("  start line, rough and slow          %d / %d\n", ok, n);
+    runs += n;
+    fails += n - ok;
+  }
+  // ELXIE as it really steers, both ways round: the tape comes to the middle, and when it gets stuck it pushes on.
+  for (float radius : {150.0f, 290.0f})
+    for (float pct : {(float)ROAD_SPEED_SLOW, (float)ROAD_SPEED_MEDIUM}) {
+      if (radius < 200 && pct > ROAD_SPEED_SLOW) continue;
+      int ok = 0, n = 0;
+      float worst = 0;
+      for (int dir : {1, -1})
+        for (float steer : {0.25f, 0.35f, 0.5f, 1.0f})
+          for (float pitch : {8.0f, 10.0f})
+            for (float weak : {0.9f, 1.0f, 1.1f})
+              for (float err : {0.7f, 1.0f})
+              for (float stick : {-1.0f, 165.0f}) {
+                if (radius < 200 && steer < 0.3f) continue;  // one wheel stopped is not enough for it
+                Road ring;
+                for (int a = 0; a < 360; a += 5) {
+                  const float p = a * (float)M_PI / 180, q = (a + 5) * (float)M_PI / 180;
+                  ring.push_back({radius * cosf(p), radius * sinf(p), radius * cosf(q), radius * sinf(q)});
+                }
+                const float at = dir * 130 / radius;
+                ring.push_back({(radius - 60) * cosf(at), (radius - 60) * sinf(at), (radius + 60) * cosf(at), (radius + 60) * sinf(at)});
+                Sim c; c.mode = road::Mode::CIRCLE; c.pitch = pitch; c.x = radius; c.h = dir * 90; c.steer = steer; c.rightGain = weak; c.speedErr = err;
+                c.noise = 5; c.seed = 7 + 31 * n; c.stickAt = stick; c.stickPct = 36;
+                c.run(ring, (int)(2 * (float)M_PI * radius * 2.5f * 1000 / (ROAD_MMPS_PER_PCT * pct * err)) + 3000, pct);
+                const float off = c.sideN ? fabsf(c.side / c.sideN) : 100;
+                worst = fmaxf(worst, off);
+                const bool good = !c.lost && !c.pad && c.yaw * dir >= 700 && off < 25 && c.lines.size() >= 2 && (stick > 0 || !c.f.pushes());
+                if (!good && ok == n) printf("    first failure: dir %d steer %.2f pitch %.0f right x%.1f speed x%.1f stick %.0f -> lost %d yaw %.0f after %d ms, tape at %.0f, %zu lines, %d pushes\n", dir, steer, pitch, weak, err, stick, c.lost, c.yaw, c.ms, off, c.lines.size(), c.f.pushes());
+                ++n;
+                ok += good;
+              }
+      printf("  as it steers, %.0f mm circle, %2.0f %%   %d / %d (tape at most %.0f off the middle)\n", radius, pct, ok, n, worst);
+      runs += n;
+      fails += n - ok;
+    }
+  // circles without a start line: none is seen
+  for (float radius : {100.0f, 150.0f, 290.0f})
+    for (float err : {0.55f, 1.0f, 1.3f}) {
+      Road ring;
+      for (int a = 0; a < 360; a += 5) {
+        const float p = a * (float)M_PI / 180, q = (a + 5) * (float)M_PI / 180;
+        ring.push_back({radius * cosf(p), radius * sinf(p), radius * cosf(q), radius * sinf(q)});
+      }
+      Sim c; c.mode = road::Mode::CIRCLE; c.speedErr = err; c.x = radius;
+      c.run(ring, (int)(2 * (float)M_PI * radius * 2.4f * 1000 / (ROAD_MMPS_PER_PCT * kSpeed * err)));
+      ++runs;
+      if (c.lost || !c.lines.empty()) { ++fails; printf("  start line seen on a %.0f mm circle without one (%zu) FAILED\n", radius, c.lines.size()); }
+    }
   // 4.3 / 4.7: the curves of a road, as ELXIE really steers along it. Arcs (+ = left, degrees) with straights between.
   {
     struct Winding { const char* name; float radius, straight; std::vector<int> arcs; int curves; };
@@ -368,7 +488,7 @@ int main() {
               Sim s; s.mode = road::Mode::CIRCLE; s.pitch = pitch; s.speedErr = err; s.rightGain = weak; s.x = radius; s.h = dir * 90;
               if (!holds) s.leave = pct * ROAD_TRACK_MM / (2 * radius) * ROAD_LEAVE_STEER;
               s.run(ring, holds ? (int)(2 * (float)M_PI * radius * 2.5f * 1000 / (ROAD_MMPS_PER_PCT * pct * err)) : 12000, pct);
-              const bool good = holds ? !s.lost && !s.pad && s.yaw * dir >= 700 : s.lost && s.ms - ROAD_LOST_MS >= 2000 && s.yaw * dir < 360;
+              const bool good = holds ? !s.lost && !s.pad && s.yaw * dir >= 700 : s.lost && s.ms - ROAD_LEAVE_LOST_MS >= 2000 && s.yaw * dir < 360;
               if (!good && ok == n) printf("    first failure: dir %d pitch %.0f speed x%.2f right x%.2f -> lost %d yaw %.0f after %d ms\n", dir, pitch, err, weak, s.lost, s.yaw, s.ms);
               ++n;
               ok += good;

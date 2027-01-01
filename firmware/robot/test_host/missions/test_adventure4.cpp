@@ -240,11 +240,35 @@ void too_fast_medium_also_fails()
     s.run1(RoadEnd::LOST, 3000, 1, 400); // slow laps below fast: ★
     CHECK(s.lastArg(FeedbackKind::ROAD_STARS) == 1);
     s.run1(RoadEnd::LOST, 1000, 2, 30); // too short to count as leaving the road
-    s.run1(RoadEnd::LOST, 3000, 2, 100); // medium fails too, but not as the first speed: no second star
-    CHECK(s.run.phase() == Phase::RUNNING && s.count(FeedbackKind::ROAD_STARS) == 1);
+    s.run1(RoadEnd::LOST, 3000, 2, 100); // medium fails too, after a slow lap: the second star, though fast failed first
+    CHECK(s.run.phase() == Phase::RUNNING && s.lastArg(FeedbackKind::ROAD_STARS) == 2);
     s.run1(RoadEnd::LOST, 3000, 1, 400); // a lap at slow, just below it
-    CHECK(s.run.phase() == Phase::COMPLETED);
-    CHECK(s.store.kids[101].evidence[19] == (OBJECTIVE_COMPLETION | OBJECTIVE_BONUS));
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_5) == 3);
+}
+
+void too_fast_fast_first()
+{
+    RoadSim s; // the first and the bonus star in one lap: play goes on for the second
+    s.open(MissionId::M4_5);
+    s.run1(RoadEnd::LOST, 3000, 3, 100);
+    s.run1(RoadEnd::STOPPED, 6000, 2, 360);
+    CHECK(s.run.phase() == Phase::RUNNING && s.lastArg(FeedbackKind::ROAD_STARS) == 2 && s.store.commits == 0);
+    s.run1(RoadEnd::LOST, 1000, 3, 30); // too short to count as leaving the road
+    CHECK(s.run.phase() == Phase::RUNNING);
+    s.run1(RoadEnd::LOST, 3000, 3, 100); // fast leaves again, now after a slower lap
+    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_5) == 3);
+    RoadSim t; // leaving instead saves the first and the bonus star
+    t.open(MissionId::M4_5);
+    t.run1(RoadEnd::LOST, 3000, 3, 100);
+    t.run1(RoadEnd::STOPPED, 6000, 2, 360);
+    t.leave();
+    CHECK(t.run.phase() == Phase::COMPLETED);
+    CHECK(t.store.kids[101].evidence[19] == (OBJECTIVE_COMPLETION | OBJECTIVE_BONUS));
+    RoadSim u; // a lap at a faster speed is no slower lap
+    u.open(MissionId::M4_5);
+    u.run1(RoadEnd::STOPPED, 6000, 2, 360);
+    u.run1(RoadEnd::LOST, 3000, 1, 100);
+    CHECK(u.count(FeedbackKind::ROAD_EXTRA) == 0);
 }
 
 void too_fast_step_by_step()
@@ -282,8 +306,9 @@ void twisty_turn()
     t.run1(RoadEnd::LOST, 3000, 2, 90);
     CHECK(t.run.phase() == Phase::RUNNING);
     t.run1(RoadEnd::STOPPED, 5000, 1, 360);
-    CHECK(t.run.phase() == Phase::COMPLETED);
-    CHECK(t.store.kids[101].evidence[20] == (OBJECTIVE_COMPLETION | OBJECTIVE_BONUS));
+    CHECK(t.run.phase() == Phase::RUNNING && t.lastArg(FeedbackKind::ROAD_STARS) == 2);
+    t.run1(RoadEnd::STOPPED, 5000, 1, -360); // the other way round, after the bonus
+    CHECK(t.run.phase() == Phase::COMPLETED && t.best(MissionId::M4_6) == 3);
     // both ways before any speed failed: remembered until the first star
     RoadSim u;
     u.open(MissionId::M4_6);
@@ -408,7 +433,17 @@ void my_road_trip()
     s.run1(RoadEnd::FINISH, 9000, 1, 90, 2);
     CHECK(s.lastArg(FeedbackKind::ROAD_STARS) == 1);
     s.run1(RoadEnd::FINISH, 12000, 1, 180, 3);
-    CHECK(s.run.phase() == Phase::COMPLETED && s.best(MissionId::M4_7) == 2);
+    CHECK(s.run.phase() == Phase::RUNNING && s.lastArg(FeedbackKind::ROAD_STARS) == 2);
+    s.leave(); // the first and the bonus star are saved
+    CHECK(s.run.phase() == Phase::COMPLETED);
+    CHECK(s.store.kids[101].evidence[21] == (OBJECTIVE_COMPLETION | OBJECTIVE_BONUS));
+    RoadSim t; // the toll gate after the bonus
+    t.open(MissionId::M4_7);
+    t.run1(RoadEnd::FINISH, 12000, 1, 180, 3);
+    CHECK(t.run.phase() == Phase::RUNNING);
+    t.run1(RoadEnd::BLOCKED, 4000);
+    t.run1(RoadEnd::FINISH, 6000);
+    CHECK(t.run.phase() == Phase::COMPLETED && t.best(MissionId::M4_7) == 3);
 }
 
 void hints_leave_and_switch()
@@ -439,6 +474,7 @@ void run_adventure4_tests()
     road_repair();
     too_fast();
     too_fast_medium_also_fails();
+    too_fast_fast_first();
     too_fast_step_by_step();
     twisty_turn();
     roadblock();

@@ -49,6 +49,10 @@
 #define MOTOR_MAX_SPEED    100     // global cap in % (lower it for younger kids)
 #define MOTOR_RAMP_PER_S   400.0f  // max change in %/s (smooth starts, protects gears)
 
+#define GYRO_STILL_MS      400     // the gyro's zero: ELXIE must stand still this long ...
+#define GYRO_STILL_DPS     1.5f    // ... with readings no further apart than this
+#define GYRO_ZERO_MAX_DPS  20.0f   // more is turning, not the sensor's zero
+
 // Gyro turning
 #define TURN_KP            1.6f    // % speed per degree remaining
 #define TURN_MIN_SPEED     28.0f   // %, enough to overcome friction
@@ -156,11 +160,28 @@
 #define ROAD_LEARN_MAX_MS  60000   // not once round in this time: no circle
 #define ROAD_TRACK_MM      95.0f   // between the wheels (estimate)
 #define ROAD_LEAVE_MS      2200    // a speed too fast for the curve: roll in at Slow this long (a run counts from ROAD_MIN_MS) ...
+#define ROAD_LEAVE_LOST_MS 100     // ... and off the road this long it has left: other tape or a dark floor is not the road again
 #define ROAD_LEAVE_STEER   0.3f    // ... then speed up, with this share of the steering the curve needs: ELXIE drifts off
 #define ROAD_LOST_MS       300     // no line seen this long while following = lost ("I'm lost")
 #define ROAD_PAD_SENSORS   6       // this many of the 8 line sensors on black = the finish pad ...
-#define ROAD_LINE_TICKS    2       // start line of a circle: ROAD_PAD_SENSORS on black for this many control ticks ...
-#define ROAD_LINE_MS       450     // ... and no longer than this (longer: lifted, or a dark patch)
+#define ROAD_LINE_TICKS    2       // start line of a circle: more black than the road alone for this many control ticks ...
+#define ROAD_LINE_SENSORS  6       // ... that went over this many of the 8 sensors, all at once or (at a slant) one after the other
+#define ROAD_LINE_MS       700     // ROAD_PAD_SENSORS on black at once for longer than this: lifted, or a dark patch
+#define ROAD_LINE_MAX_MS   4000    // the whole crossing at Slow, at a slant. Long: ELXIE may creep at a third of the speed expected
+#define ROAD_LINE_GAP_MS   800     // at a slant the strip hides behind the road for this long in the middle of a crossing
+#define ROAD_LINE_PAST_MS  50      // no strip for this long after it went over both ends of the bar: it is behind
+#define ROAD_LINE_LONG_AGO 100000u // ms, no strip seen yet
+#define ROAD_LINE_HOLD_MS  2500    // over the strip ELXIE steers as before it, for this long at most
+#define ROAD_TURN_GAIN     5.0f    // circles: % per second of steady steering, learned while the tape is at the end of the bar: it comes to the middle
+#define ROAD_TURN_MAX      14.0f   // % of it at most
+#define ROAD_STALL_MS      400     // circles: steering hard (wheels ROAD_STALL_STEER % apart), but turned less than ROAD_STALL_DEG in this time = stuck:
+#define ROAD_STALL_SLOW_MS 1000    // (steering gently: in this time)
+#define ROAD_STALL_DEG     2.0f
+#define ROAD_STALL_STEER   8.0f
+#define ROAD_STALL_STEP    6.0f    // a push as at the start, this much harder each time ...
+#define ROAD_STALL_MAX     48.0f   // ... up to this
+#define ROAD_STEER_AVG_S   0.5f    // ... with its average steering over about this long
+#define ROAD_SENSOR_MM     10.0f   // between two line sensors (estimate): only for the slant of a start line
 #define ROAD_PAD_GAP_MS    50      // a gap between the strips of the pad: shorter than this does not count
 #define ROAD_PAD_MM        50.0f   // ... over this length (a tape across the road is no pad; 45 took some crossings for one). 4.3, 4.4, 4.7 only
 #define ROAD_NO_ROAD_MS    1000    // the other missions have no pad: black this long = lifted or off the road, lost
@@ -174,6 +195,8 @@
 // Raw readings, 29 Dec 2026: tape about 700 to 1500 above a light wooden table, the wood itself varies by up to 300.
 #define ROAD_SURFACE_DEG   30.0f   // this far to each side: the bar moves about 2.5 cm each way
 #define ROAD_SURFACE_COAST_DEG 8.0f // wheels off this much early
+#define ROAD_SURFACE_COAST_MAX 20.0f // measured in every turn, for the next one
+#define ROAD_SURFACE_CENTRE_DEG 25.0f // ends with the tape under the middle sensors, at most this far from the start
 #define ROAD_SURFACE_LEG_MS 1500   // one turn takes longer: the wheels cannot turn ELXIE
 #define ROAD_SURFACE_MIN_RAW 400   // tape must be this much darker than the table (the printed lines of the mat: from 540)
 #define ROAD_SURFACE_ROUGH 0.30f   // the table's own pattern, as a share of table to tape: more is too patterned

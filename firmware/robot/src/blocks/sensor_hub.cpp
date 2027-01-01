@@ -84,20 +84,42 @@ static bool readImuRaw(hal::I2cDev dev, int16_t out[7]) {
 
 void SensorHub::calibrateGyro(uint16_t ms) {
   if (!s_.imuOk) return;
-  double sum[3] = {0, 0, 0};
+  double sum = 0;
   int n = 0;
-  uint32_t end = millis() + ms;
+  float lo[3], hi[3];
+  const uint32_t end = millis() + ms;
   while ((int32_t)(millis() - end) < 0) {
     int16_t r[7];
     if (readImuRaw(imuDev_, r)) {
-      for (int k = 0; k < 3; ++k) sum[k] += r[4 + k] / 65.5;
+      for (int k = 0; k < 3; ++k) {
+        const float d = r[4 + k] / 65.5f;
+        lo[k] = n ? min(lo[k], d) : d;
+        hi[k] = n ? max(hi[k], d) : d;
+      }
+      sum += r[6] / 65.5;
       n++;
     }
     delayMs(4);
   }
-  if (n > 0)
-    for (int k = 0; k < 3; ++k) gyroBias_[k] = (float)(sum[k] / n);
+  if (n > 0) {
+    const float mean = (float)(sum / n), apart = max(hi[0] - lo[0], max(hi[1] - lo[1], hi[2] - lo[2]));
+    s_.gyroReady = apart <= GYRO_STILL_DPS && fabsf(mean) <= GYRO_ZERO_MAX_DPS;
+    if (fabsf(mean) <= GYRO_ZERO_MAX_DPS) s_.gyroZero = mean;  // more: turned in a hand
+    BLK_LOG(TAG, "gyro: zero %.2f deg/s, readings %.2f apart%s", mean, apart, s_.gyroReady ? "" : ": ELXIE moved, measured again when it stands still");
+  }
+  gyroZero_.reset();
   s_.yaw = 0;
+}
+
+void SensorHub::zeroGyro(const int16_t r[7], uint32_t dtMs) {
+  if (s_.gyroReady && !rezero_) {
+    gyroZero_.reset();
+    return;
+  }
+  const float dps[3] = {r[4] / 65.5f, r[5] / 65.5f, r[6] / 65.5f};
+  if (!gyroZero_.update(dps, dtMs, driving_)) return;
+  s_.gyroReady = true;
+  s_.gyroZero = gyroZero_.zero(2);
 }
 
 uint8_t SensorHub::normalize(uint16_t raw, int32_t w, int32_t b) {
@@ -166,7 +188,10 @@ void SensorHub::readImu(uint32_t dtMs) {
   uint32_t nowUs = micros();
   float dt = lastImuUs_ ? (nowUs - lastImuUs_) / 1e6f : 0.0f;
   lastImuUs_ = nowUs;
-  if (dt <= 0 || dt > 0.2f) dt = dtMs / 1000.0f;
+  if (dt <= 0 || dt > 0.2f) {
+    dt = dtMs / 1000.0f;
+    gyroZero_.reset();  // a break: start measuring the zero again
+  }
 
   float ax = r[0] / 16384.0f, ay = r[1] / 16384.0f, az = r[2] / 16384.0f;
   s_.accelZ += 0.3f * (az - s_.accelZ);
@@ -175,7 +200,8 @@ void SensorHub::readImu(uint32_t dtMs) {
 #if IMU_SWAP_PITCH_ROLL
   { float t = ax; ax = ay; ay = t; }  // sensor mounted turned 90 degrees
 #endif
-  float gz = r[6] / 65.5f - gyroBias_[2];
+  zeroGyro(r, (uint32_t)(dt * 1000));
+  float gz = r[6] / 65.5f - s_.gyroZero;
   s_.gyroZ = gz * IMU_YAW_SIGN;
   if (fabsf(s_.gyroZ) > 0.5f) s_.yaw += s_.gyroZ * dt;  // small dead band kills drift at rest
 

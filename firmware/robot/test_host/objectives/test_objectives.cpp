@@ -488,12 +488,10 @@ static void road_checkride_persistence() {
         finish.roadEvent.followMs = 3000;
         finish.road.curves = curves;
         robot.observe(finish);
-        if (curves == 0) {
-            CHECK(robot.run.phase() == Phase::RUNNING);
-            Observation leave;
-            leave.roadEvent.kind = RoadEvent::Kind::LEAVE;
-            robot.observe(leave);
-        }
+        CHECK(robot.run.phase() == Phase::RUNNING);  // 4.7 ends by itself only with all three stars
+        Observation leave;
+        leave.roadEvent.kind = RoadEvent::Kind::LEAVE;
+        robot.observe(leave);
         robot.saved();
     };
 
