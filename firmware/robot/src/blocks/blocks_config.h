@@ -156,6 +156,7 @@
 // Not robot-tested.
 #define ROAD_CURVE_TIGHT_MM 200.0f // radius below this = tight
 #define ROAD_CURVE_EASY_MM  400.0f // radius from this on = easy (the 29 cm circle is medium)
+#define ROAD_CURVE_SMALL_MM 150.0f // the child says it is a tight one: the small circle of the kit
 #define ROAD_CURVE_GUESS_MM 290.0f // no gyro, so no learning lap: this circle
 #define ROAD_LEARN_MAX_MS  60000   // not once round in this time: no circle
 #define ROAD_TRACK_MM      95.0f   // between the wheels (estimate)
@@ -176,6 +177,7 @@
 #define ROAD_TURN_MAX      14.0f   // % of it at most
 #define ROAD_STALL_MS      400     // circles: steering hard (wheels ROAD_STALL_STEER % apart), but turned less than ROAD_STALL_DEG in this time = stuck:
 #define ROAD_STALL_SLOW_MS 1000    // (steering gently: in this time)
+#define ROAD_STALL_WAIT_MS 1500    // not this soon after the start: ELXIE still sets off, nearly straight
 #define ROAD_STALL_DEG     2.0f
 #define ROAD_STALL_STEER   8.0f
 #define ROAD_STALL_STEP    6.0f    // a push as at the start, this much harder each time ...

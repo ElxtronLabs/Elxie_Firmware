@@ -230,6 +230,17 @@ int main() {
     laps += ok;
     rings += n;
   }
+  // stuck on a circle: no push while ELXIE still sets off, then one
+  {
+    road::Follower f;
+    f.start(12, 144, road::Mode::CIRCLE);
+    road::Input in;
+    in.seen = in.yawOk = true; in.dtMs = 10; in.position = 50; in.black = 0x60; in.outLeft = 20; in.outRight = 4;
+    int first = 0;
+    for (int ms = 10; ms <= 3000 && !first; ms += 10) { f.update(in); if (f.pushes()) first = ms; }
+    ++runs;
+    if (first < ROAD_STALL_WAIT_MS || first > ROAD_STALL_WAIT_MS + 50) { ++fails; printf("  first stall push after %d ms FAILED\n", first); }
+  }
   // the tape gone: from under the middle (lifted) no search; off one end, turn on the spot to that side
   for (float at : {-90.0f, 0.0f, 90.0f}) {
     road::Follower f;

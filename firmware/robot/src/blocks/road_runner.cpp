@@ -57,6 +57,7 @@ static bool pickSpeed() { return g_index == 4 || g_index == 5; }
 // 4.5 / 4.6: the first pat drives one lap at Slow that measures the circle; the three speeds are set from it. It is no
 // run for the mission. Kept until the mission ends, or the joystick is pushed up or down (another circle).
 static bool g_curveKnown = false, g_learning = false;
+static bool g_curveAsk = false;  // learned, and the child has not said yes yet: without wheel encoders it is only a guess
 static float g_radiusMm = ROAD_CURVE_GUESS_MM;
 static bool g_learnFrom = false;  // the measured lap has begun
 static float g_learnYaw = 0, g_learnMmps = 0;
@@ -115,6 +116,9 @@ static void drawBase() {
     case READY:
       if (mustLearn()) {
         face.message(roadLikely() ? "Pat to go" : "Put me on", roadLikely() ? "I learn the circle" : "the road");
+      } else if (g_curveAsk) {
+        snprintf(big, sizeof big, "%s?", road::curveName(curve()));
+        face.message(big, "pat: yes, < >: change");
       } else if (pickSpeed()) {
         snprintf(big, sizeof big, "< %s >", kSpeedName[g_speed]);
         face.message(big, roadLikely() ? "pat to go" : "put me on the road");
@@ -459,16 +463,29 @@ static void learnTick(uint32_t now) {
   Serial.printf("[RoadRunner] circle learned (turned %ld deg%s): %lu ms round at %ld mm/s (%s), radius %ld mm = %s\n", (long)lroundf(turned), g_learnRound ? ", line to line" : "", (unsigned long)lroundf(lapMs),
                 (long)lroundf(mmps), g_learnLines ? "start line" : "saved or guessed", (long)lroundf(radius), road::curveName(c));
   endRun(now, RoadEnd::STOPPED);
-  if (c == road::Curve::EASY) {  // every speed would stay on it, so no star could be won: the next pat learns another one
-    face.message("Too easy!", "try a smaller circle");
-    sound.playEffect(sfx::BEEP);
-    g_until = now + 4000;
+  g_radiusMm = radius;
+  g_curveKnown = g_curveAsk = true;
+  toReady();  // asks the child: is it that circle?
+  sound.playEffect(sfx::HAPPY);
+}
+
+// The child changes the circle ELXIE learned (joystick), or says yes to it (pat).
+static void changeCurve(int8_t step) {
+  static const float kRadius[3] = {ROAD_CURVE_SMALL_MM, ROAD_CURVE_GUESS_MM, ROAD_CURVE_EASY_MM};
+  g_radiusMm = kRadius[((uint8_t)curve() + 3 + step) % 3];
+  sound.playEffect(sfx::BEEP);
+  g_overlay = false;
+  drawBase();
+}
+static void acceptCurve() {
+  g_curveAsk = false;
+  Serial.printf("[RoadRunner] circle: %s, radius %ld mm\n", road::curveName(curve()), (long)lroundf(g_radiusMm));
+  if (curve() == road::Curve::EASY) {  // every speed would stay on it, so no star could be won: the next pat learns another one
+    g_curveKnown = false;
+    flash("Too easy!", "try a smaller circle", sfx::BEEP, 4000);
     return;
   }
-  g_radiusMm = radius;
-  g_curveKnown = true;
-  face.message(road::curveName(curve()), "now pick a speed");
-  sound.playEffect(sfx::HAPPY);
+  flash(road::curveName(curve()), "now pick a speed", sfx::HAPPY, 1500);
 }
 
 static void runTick(uint32_t now, bool bPress, bool a, bool b, uint32_t dtMs) {
@@ -686,6 +703,7 @@ static void stepRunner(uint32_t now) {
         Serial.printf("[RoadRunner] stars so far: %u\n", (unsigned)f.arg);
         break;
       case FeedbackKind::HINT_NUDGE:
+        if (g_curveAsk) break;  // the question stays on the screen
         if (g_state == READY) showHint();
         break;
       case FeedbackKind::CELEBRATE:
@@ -767,7 +785,7 @@ void start(uint8_t missionId) {
   g_status[0] = 0;
   g_overlay = false;
   g_speed = 1;
-  g_curveKnown = g_learning = false;
+  g_curveKnown = g_curveAsk = g_learning = false;
   g_radiusMm = ROAD_CURVE_GUESS_MM;
   resetInput();
   lights.off();
@@ -859,8 +877,11 @@ void tick(uint32_t dtMs) {
       } else if ((joyStep || joyStepY) && !pickSpeed()) {
         tune(joyStep, (int8_t)-joyStepY);  // up = the one before
       } else if (joyStepY && g_curveKnown) {  // another circle
-        g_curveKnown = false;
+        g_curveKnown = g_curveAsk = false;
         flash("New circle", "pat: I learn it", sfx::BEEP, 1500);
+      } else if (g_curveAsk && (joyStep || aPress || touchPress)) {
+        if (joyStep) changeCurve(joyStep);
+        else acceptCurve();
       } else if (joyStep && !mustLearn()) {
         g_speed = (uint8_t)((g_speed - 1 + 3 + joyStep) % 3 + 1);
         sound.playEffect(sfx::BEEP);

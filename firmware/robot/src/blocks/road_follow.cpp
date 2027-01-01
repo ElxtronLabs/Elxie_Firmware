@@ -305,11 +305,12 @@ Output Follower::centre(const Input& in) {
   if (tooFast) corr = clampPct(corr, -steerMax_, steerMax_);
   float v = rollIn ? ROAD_SPEED_SLOW : speed_;
   if (mode_ == Mode::CIRCLE && in.yawOk && !tooFast) {  // on a circle the heading always changes: if not, ELXIE is stuck, push on
+    if (runMs_ < ROAD_STALL_WAIT_MS) runMs_ += in.dtMs;
     if (fabsf(in.yaw - stallYaw_) >= ROAD_STALL_DEG) {
       if (kickMs_ >= ROAD_KICK_MS) stallKick_ = 0;
       stallMs_ = 0;
       stallYaw_ = in.yaw;
-    } else if ((stallMs_ += in.dtMs) >= (fabsf(in.outRight - in.outLeft) >= ROAD_STALL_STEER ? ROAD_STALL_MS : ROAD_STALL_SLOW_MS)) {
+    } else if ((stallMs_ += in.dtMs) >= (fabsf(in.outRight - in.outLeft) >= ROAD_STALL_STEER ? ROAD_STALL_MS : ROAD_STALL_SLOW_MS) && runMs_ >= ROAD_STALL_WAIT_MS) {
       stallMs_ = 0;
       stallKick_ = stallKick_ < kick_ ? kick_ : fminf(stallKick_ + ROAD_STALL_STEP, ROAD_STALL_MAX);
       kickMs_ = 0;

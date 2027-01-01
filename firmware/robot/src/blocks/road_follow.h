@@ -176,6 +176,7 @@ class Follower {
   bool hold_ = false;     // ... and steering as on average before it:
   float avg_ = 0;         // that steering, %
   float turn_ = 0;        // CIRCLE: the steady steering this circle needs, %, learned on the way
+  uint32_t runMs_ = 0;    // CIRCLE: since the start
   uint32_t stallMs_ = 0;  // stuck? since stallYaw_
   float stallYaw_ = 0, stallKick_ = 0;
   float heldPos_ = 0;     // where the black was meanwhile

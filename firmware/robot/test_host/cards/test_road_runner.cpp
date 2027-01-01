@@ -268,7 +268,7 @@ static void start_line_at_a_slant() {
   step(7200);
   assert(following());
   slanted_line();
-  assert(!following() && fabsf(S().yaw - from - 360) < 15 && lastSmall == "now pick a speed");
+  assert(!following() && fabsf(S().yaw - from - 360) < 15 && lastSmall == "pat: yes, < >: change");
   afterRun(); step(1000);
   press(REMOTE_BTN_B); step(5000);
   assert(left);
@@ -294,7 +294,7 @@ static void learning_ends_at_the_line() {
     step(7200);  // 324 degrees: the line for the first time
     assert(following());
     slanted_line(); step(50);
-    assert(!following() && lastSmall == "now pick a speed" && fabsf(S().yaw - from) < 360);
+    assert(!following() && lastSmall == "pat: yes, < >: change" && fabsf(S().yaw - from) < 360);
     afterRun(); step(1000);
     press(REMOTE_BTN_B); step(5000);
     // the line first seen after an eighth, then crossed slowly from 375 degrees on: it still ends behind the line
@@ -309,7 +309,7 @@ static void learning_ends_at_the_line() {
     see(8); step(700);
     assert(following() && fabsf(S().yaw - line) > mission::cfg::ROAD_LINE_MISS_DEG - 15);
     online(); step(100);
-    assert(!following() && lastSmall == "now pick a speed");
+    assert(!following() && lastSmall == "pat: yes, < >: change");
     afterRun(); step(1000);
     press(REMOTE_BTN_B); step(5000);
   }
@@ -384,8 +384,13 @@ static void learn(float radiusMm, const char* name, bool good = true) {
   assert(following() && followPct == ROAD_SPEED_SLOW && followMode == road::Mode::CIRCLE);
   rate = ROAD_MMPS_PER_PCT * ROAD_SPEED_SLOW / radiusMm * 180 / (float)M_PI;
   for (int i = 0; i < 600 && following(); ++i) step(100);
+  const std::string found = std::string(strcmp(name, "Too easy!") ? name : "Easy curve") + "?";
+  assert(!following() && lastBig == found && lastSmall == "pat: yes, < >: change");
+  afterRun();
+  assert(!following() && lastBig == found);  // waits for an answer
+  tap();
   assert(!following() && lastBig == name);
-  afterRun(); step(2000);
+  step(strcmp(name, "Too easy!") ? 1600 : 4100);
   assert(!following() && (good ? lastBig == "< Slow >" : lastSmall == "I learn the circle"));  // never drives on by itself
 }
 static void learns_the_circle() {
@@ -424,8 +429,31 @@ static void learns_the_circle() {
   rate = 100.0f / 290 * 180 / (float)M_PI;
   see(8); step(240); online();
   for (int i = 0; i < 600 && following(); ++i) step(100);
-  assert(lastBig == "Medium curve");  // 418 mm = easy by the guess
-  afterRun(); step(1000);
+  assert(lastBig == "Medium curve?");  // 418 mm = easy by the guess
+  afterRun(); step(60000);
+  assert(lastBig == "Medium curve?");  // no hint over the question
+  // read wrongly: the joystick puts it right, both ways round, and the speeds follow
+  joy(100); assert(lastBig == "Easy curve?");
+  joy(100); assert(lastBig == "Tight curve?");
+  joy(-100); assert(lastBig == "Easy curve?");
+  tap(); assert(lastBig == "Too easy!");
+  step(5000);
+  learn(500, "Too easy!", false);
+  S().yaw = 0;
+  tap(); step(2000);
+  rate = ROAD_MMPS_PER_PCT * ROAD_SPEED_SLOW / 500 * 180 / (float)M_PI;
+  for (int i = 0; i < 600 && following(); ++i) step(100);
+  assert(lastBig == "Easy curve?");
+  afterRun();
+  joy(-100); assert(lastBig == "Medium curve?");
+  joy(-100); assert(lastBig == "Tight curve?");
+  tap(); step(2000);
+  assert(lastBig == "< Slow >");
+  joy(100);
+  S().yaw = 0;
+  tap(); step(2000);
+  assert(following() && followPct == ROAD_SPEED_MEDIUM && motion.road_.leaving_);  // tight: Medium leaves it
+  press(REMOTE_BTN_B); step(2500);
   press(REMOTE_BTN_B); step(5000);
   assert(left);
   S().imuOk = false;

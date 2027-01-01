@@ -19,11 +19,13 @@ Every run starts with it, in all seven missions, so no calibration by hand is ne
 - Not repeated after a roadblock (4.1) or toll gate (4.7) stop: the pat goes on at once.
 - It refuses to drive when it sees no clear tape ("I can't see": no tape, a table nearly as dark as the tape, or ELXIE on a black pad: start on the road, not on a pad), a strongly patterned table ("Hard to see!") or no turn ("I can't turn"). Nothing is scored.
 - All the safety stops of a run apply. Without a gyro the check is skipped and the saved calibration is used.
+- It ends with the tape under the middle sensors, at most 25° from the start, so ELXIE starts straight. The wheels go off early by what the turn before rolled on (2 to 20°). Serial: `turns:` with the heading after each turn.
+- The gyro's zero is measured only while ELXIE stands still (400 ms, readings at most 1.5°/s apart; `GYRO_*`, `src/blocks/gyro_zero.h`), and again at every stop in Adventure 4. Not known yet: "Hold still" instead of the check, twice at most.
 - Needs matte black tape on a light, plain table, indoors. Robot test 29 Dec 2026: a good run on a light wooden table; other surfaces still to test.
 
 ## The learning lap (4.5 and 4.6)
 
-The first pat drives one lap at Slow and measures the circle ("Learning...", then "Tight curve" or "Medium curve"; an easy one: "Too easy! try a smaller circle"). It is no run for the mission: no stars, no lap. The three speeds are then set for this circle until the mission ends; joystick up or down before a run learns another circle.
+The first pat drives one lap at Slow and measures the circle ("Learning..."), then ELXIE asks, for example "Medium curve?": a pat says yes, the joystick left/right changes it (the small circle counts as 15 cm, the medium one as 29 cm). Without wheel encoders the size is only a guess from the lap time. Yes to an easy one: "Too easy! try a smaller circle". It is no run for the mission: no stars, no lap. The three speeds are then set for this circle until the mission ends; joystick up or down before a run learns another circle.
 
 | Curve | Radius | Slow | Medium | Fast |
 |---|---|---|---|---|
@@ -32,7 +34,9 @@ The first pat drives one lap at Slow and measures the circle ("Learning...", the
 | Easy | from 40 cm | 12 %, stays | 20 %, stays | 35 %, stays |
 
 - Measured from the start line back to it, else for one turn of the gyro from 1 s after the start. Radius = speed x time. The speed comes from the start line (time over the tape, corrected for a slant up to 30°), else from `gridcal speed`, else a guess that can be far off: use a start line.
+- Put down just past the line: the lap ends at the line too, once ELXIE has turned 300°. While ELXIE is over the line, a lap (also in the mission) waits up to 60° more for it.
 - "Leaves" is made to happen: ELXIE rolls in at Slow for 2.2 s (a run counts from 2 s), speeds up, and gets only 30 % of the steering the curve needs (`ROAD_LEAVE_*`).
+- After those 2.2 s, 0.1 s without tape = "Too fast!" (`ROAD_LEAVE_LOST_MS`): other tape or a dark floor is not taken for the road.
 - Smallest circle: 10 cm radius. Without a gyro there is no learning lap and the circle is taken as medium.
 - On an easy circle nothing would leave the road, so 4.5 and 4.6 could not be won: ELXIE asks for a smaller circle, and the next pat learns that one (decision 31 Dec 2026). On a tight one only Slow stays: the 4.6 bonus is then a Slow lap after both Medium and Fast left.
 - Values `ROAD_CURVE_*`, `ROAD_SPEED_*`. Robot, 31 Dec 2026: the learning lap called the 29 cm circle medium, and 4.6 worked; the values themselves are not measured.
@@ -78,6 +82,7 @@ Curves (4.3, 4.7): ELXIE counts a turn of 35° or more (`ROAD_CURVE_MIN_DEG`) th
 - 4.6 does not remember 4.5's speeds (confirmed 31 Dec 2026).
 - The robot has no "picked up" sensor any more (the bottom sensors moved into the card slot), so a lift is seen as the line disappearing: "I'm lost".
 - All missions use `Motion::followRoad` and follow any track (4.5 and 4.6 since 31 Dec 2026, see the learning lap): each wheel's speed corrected to keep the tape under the middle sensors (`ROAD_CIRCLE_*`), by a PID (`ROAD_PID_*`), a turn on the spot towards the tape (1 s at most) when it slips off one end, `[Road]` lines on serial while driving. 4.2, 4.5 and 4.6 look for no corners; the others add bends of any angle and junctions (`src/blocks/road_follow.h`, values `ROAD_*`): the road goes on ahead (side road, crossroads) = straight on; it does not and the branch was on one side = turn there on the spot; branches on both sides (end of a T) = right (`ROAD_T_LEFT`), then left if no road is there; no branch before the line ends (gap, dead end) = lost. Looking for a tape that slipped off one end stops after 100°, so ELXIE does not find the road it came on; in 4.4 it looks only if the tape went off the very end of the bar, and 45° at most, as the road is meant to be broken (`ROAD_SEARCH_DEG`, `ROAD_BREAK_*`). At a square corner ELXIE turns at least 72° before it takes the road, sooner when it comes fast (`ROAD_COAST_*`), and looks back after 108° so that it does not find the road it came on (`ROAD_SQUARE_*`, `ROAD_CORNER_*`). Robot test 29 Dec 2026 (4.1 on the grid mat, some lines covered): right turns of 87-90 degrees and crossings are good. Still to test on the robot: left turns, the finish pad, a gap in the road.
+- Circles (4.2, 4.5, 4.6): the steady steering a circle needs is learned on the way (`ROAD_TURN_*`, 5 % per second, 14 % at most), so the tape is under the middle. Heading not changed by 2° in 0.4 s (1 s when steering gently) = stuck, but not in the first 1.5 s (`ROAD_STALL_WAIT_MS`), when ELXIE still sets off nearly straight: a push of 30 %, then 6 % more each time, up to 48 % (`ROAD_STALL_*`). Values from the simulator, still to confirm on the robot.
 
 ## What you need
 
